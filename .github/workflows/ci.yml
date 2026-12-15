@@ -1,0 +1,135 @@
+# Builds the solution and runs every test, the server tests against PostgreSQL
+# and SQL Server running as containers beside the jobs.
+#
+# The release workflow calls this one first (workflow_call), so nothing is
+# packed or published unless all of it passes.
+#
+# The SQL Server job runs only where the repository variable ACCEPT_MSSQL_EULA
+# is Y. Starting Microsoft's SQL Server container accepts its licence terms
+# (https://go.microsoft.com/fwlink/?linkid=857698), and that is for whoever
+# owns the repository or the fork to do, once and knowingly, not for a file
+# they happened to clone:
+#
+#     gh variable set ACCEPT_MSSQL_EULA --body Y
+#
+# Without it the job is skipped and says so; the release workflow refuses to
+# publish from a repository where it has not run.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request replaces the run in progress.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The passwords in this file belong to the containers the jobs start and throw
+# away; they guard nothing else. Each is written where it is used (the
+# container, its health check, the tests' connection string), because a service
+# cannot read the job's env. Change them together.
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  test:
+    name: Unit tests and PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: isomerace
+          POSTGRES_USER: isomerace
+          POSTGRES_PASSWORD: ci-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U isomerace -d isomerace"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      # The whole solution, so that the benchmarks keep compiling too.
+      - name: Build
+        run: dotnet build Customation.IsomerAce.slnx -c Release
+
+      - name: Unit tests
+        run: dotnet test Customation.IsomerAce.UnitTests -c Release --no-build --logger "trx;LogFileName=unit.trx"
+
+      - name: PostgreSQL tests
+        env:
+          ISOMERACE_POSTGRES: Host=localhost;Port=5432;Database=isomerace;Username=isomerace;Password=ci-only-password
+        run: >-
+          dotnet test Customation.IsomerAce.IntegrationTests -c Release --no-build
+          --filter "FullyQualifiedName~PostgresTests" --logger "trx;LogFileName=postgres.trx"
+
+      - name: Keep the test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: "**/TestResults/*.trx"
+
+  sqlserver:
+    name: SQL Server
+    if: vars.ACCEPT_MSSQL_EULA == 'Y'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          # The acceptance the variable above stands for.
+          ACCEPT_EULA: Y
+          MSSQL_PID: Developer
+          MSSQL_SA_PASSWORD: Ci-only-Passw0rd!
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Ci-only-Passw0rd!' -Q 'select 1' -b"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+          --health-start-period 20s
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build
+        run: dotnet build Customation.IsomerAce.IntegrationTests -c Release
+
+      - name: SQL Server tests
+        env:
+          ISOMERACE_SQLSERVER: Server=localhost,1433;Database=tempdb;User Id=sa;Password=Ci-only-Passw0rd!;TrustServerCertificate=true
+        run: >-
+          dotnet test Customation.IsomerAce.IntegrationTests -c Release --no-build
+          --filter "FullyQualifiedName~SqlServerTests" --logger "trx;LogFileName=sqlserver.trx"
+
+      - name: Keep the test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-sqlserver
+          path: "**/TestResults/*.trx"

@@ -1,0 +1,88 @@
+namespace Customation.IsomerAce;
+
+/// <summary>
+/// A kind of source whose type does not say what it holds: what a row has
+/// depends on its table, what a reader has on the result it is on. Such a
+/// source brings its own way of finding the compiled method for the shape in
+/// front of it. A source whose type says everything (a class, a dictionary)
+/// needs no kind: the engine compiles one method for the pair of types.
+/// </summary>
+/// <remarks>
+/// This is how a layer outside the engine, such as the database layer, makes
+/// its sources usable through <see cref="Mapper{TTarget}"/> without the
+/// engine knowing about it.
+/// </remarks>
+internal abstract class SourceKind
+{
+    /// <summary>What a source of this kind is called in a message: "a DataRow".</summary>
+    public abstract string Name { get; }
+
+    /// <summary>Whether sources declared as <paramref name="sourceType"/> are of this kind.</summary>
+    public abstract bool Handles(Type sourceType);
+
+    /// <summary>
+    /// Maps the one item the source is, or is on. The shape is looked up on
+    /// each call. Null for a source that only holds many items.
+    /// </summary>
+    public abstract Func<TSource, TTarget>? One<TSource, TTarget>();
+
+    /// <summary>
+    /// Sets the members of an existing target from the one item the source
+    /// is, or is on. Null for a source that only holds many items.
+    /// </summary>
+    public abstract Action<TSource, TTarget>? Fill<TSource, TTarget>();
+
+    /// <summary>Maps every item the source holds. Null for a source that is one item.</summary>
+    public virtual Func<TSource, List<TTarget>>? Many<TSource, TTarget>() => null;
+
+    /// <summary>
+    /// The method for the shape <paramref name="sample"/> has, for callers
+    /// that map many items of one shape and want to look it up once.
+    /// </summary>
+    public abstract Func<TSource, TTarget> For<TSource, TTarget>(TSource sample);
+
+    /// <summary>
+    /// As <see cref="One"/>, for the length of one call that maps a sequence
+    /// of such sources. A kind whose sources mostly share a shape overrides it
+    /// to remember the last shape, which <see cref="One"/> cannot do: there a
+    /// shape may have changed between calls.
+    /// </summary>
+    public virtual Func<TSource, TTarget>? Session<TSource, TTarget>() => One<TSource, TTarget>();
+
+    /// <summary>
+    /// Maps a sequence of sources of this kind as a whole, for a target that
+    /// may collect from several of them; null to have each mapped on its own.
+    /// The sequence may be declared as objects; it is then looked at first,
+    /// so it must be one that can be read twice.
+    /// </summary>
+    public virtual List<TTarget>? Together<TSource, TTarget>(IEnumerable<TSource> sources) => null;
+}
+
+/// <summary>The source kinds there are. Filled when the library loads.</summary>
+internal static class SourceKinds
+{
+    private static readonly Lock Gate = new();
+    private static volatile SourceKind[] _kinds = [];
+
+    public static void Add(SourceKind kind)
+    {
+        lock (Gate)
+        {
+            _kinds = [.. _kinds, kind];
+        }
+    }
+
+    /// <summary>The kind that sources declared as <paramref name="sourceType"/> are of, or null for plain objects.</summary>
+    public static SourceKind? Find(Type sourceType)
+    {
+        foreach (SourceKind kind in _kinds)
+        {
+            if (kind.Handles(sourceType))
+            {
+                return kind;
+            }
+        }
+
+        return null;
+    }
+}

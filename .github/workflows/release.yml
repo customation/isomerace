@@ -1,0 +1,411 @@
+name: Release
+
+# Packs Customation.IsomerAce, signs it as Customation AS and pushes it to
+# nuget.org, after every test has passed against SQL Server and PostgreSQL.
+#
+# Signed with an SSL.com eSigner certificate through SSL.com's CodeSignTool.
+# The key is in SSL.com's cloud HSM and never reaches the runner: the tool
+# sends a hash and gets a signature back, which is what lets a machine that is
+# thrown away after the job sign at all.
+#
+# Two things are signed, in this order:
+#   1. the assembly (Authenticode), before it is packed, so the package does
+#      not wrap an unsigned program;
+#   2. the package (a NuGet author signature), which is what nuget.org and
+#      `dotnet nuget verify` check.
+#
+# REQUIREMENTS before this can run green:
+#   * A GitHub environment named 'release' on this repository, with
+#       ES_USERNAME / ES_PASSWORD / ES_CREDENTIAL_ID / ES_TOTP_SECRET
+#           the SSL.com eSigner credentials: the account login, the id of
+#           the certificate to sign with, and the TOTP secret eSigner gives
+#           when automated signing is switched on
+#       NUGET_USER
+#           the nuget.org profile name that owns the package (not an email)
+#     and a branch policy that admits main and the v* tags.
+#   * The repository variable ACCEPT_MSSQL_EULA set to Y, so that the gate
+#     includes the SQL Server tests (see ci.yml for what that accepts).
+#   * On nuget.org, under the account that owns the package:
+#       - the signing certificate registered (Account settings, Certificates;
+#         the .cer, public part only). nuget.org refuses an author-signed
+#         package whose certificate it has not been told about.
+#       - a Trusted Publishing policy: this repository's owner and name,
+#         workflow file release.yml, environment release. The push then needs
+#         no API key kept anywhere: nuget.org trades the run's own identity for
+#         a key that lives an hour.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+# One release at a time: two runs racing would both be signing and pushing.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: true
+  PROJECT: Customation.IsomerAce/Customation.IsomerAce.csproj
+  PACKAGE_ID: Customation.IsomerAce
+  # The organisation (O=) the signing certificates must name, exactly. A
+  # package signed by anyone else is not ours.
+  SIGNER: Customation AS
+  # The signing wrapper, named once.
+  SIGN_SCRIPT: build\sign-with-esigner.ps1
+  # The value the four eSigner secrets hold between being created and being
+  # given their real values. The check below knows it by name, so that a
+  # placeholder is called a placeholder and not an authentication error ten
+  # minutes later.
+  ES_PLACEHOLDER: PLACEHOLDER-SET-WHEN-THE-CERT-ISSUES
+  # SSL.com's CodeSignTool, pinned by version AND by digest: this is the
+  # program the signing credentials are handed to, so "whatever is current"
+  # is not good enough.
+  CODESIGNTOOL_VERSION: 1.3.3
+  CODESIGNTOOL_URL: https://www.ssl.com/download/codesigntool-for-windows/
+  CODESIGNTOOL_SHA256: 317d429be3aa12a5f2c1ffdd575eab0cb0ce5e2408ab0056bcdcaab29875f73d
+
+jobs:
+  # The gate: the whole of CI, databases included. Nothing below runs unless
+  # it passes on the commit being released.
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: test
+    # Windows, because CodeSignTool for Windows is what is pinned above and
+    # because Windows is what can be asked whether an assembly's signature holds.
+    runs-on: windows-latest
+    # Required, not decorative. The credentials are secrets of this ENVIRONMENT
+    # and not of the repository, so a branch someone pushes cannot add a step
+    # that prints them, and a job that does not declare it reads empty strings.
+    environment: release
+    permissions:
+      contents: read
+      # For nuget.org's Trusted Publishing: lets the job prove which run it is.
+      id-token: write
+    # Headroom, not a target. CodeSignTool prompts for a one-time code if it is
+    # handed a TOTP secret it cannot use, and a prompt on a runner waits forever.
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      # CI skips its SQL Server job where nobody has accepted the licence terms
+      # of the SQL Server container (see ci.yml), and a skipped job passes a
+      # gate. A release is not published on tests that did not run.
+      - name: Check the SQL Server tests were part of the gate
+        env:
+          ACCEPT_MSSQL_EULA: ${{ vars.ACCEPT_MSSQL_EULA }}
+        run: |
+          if [ "$ACCEPT_MSSQL_EULA" != "Y" ]; then
+            echo "::error::the repository variable ACCEPT_MSSQL_EULA is not Y, so CI skipped the SQL Server tests. See the comment at the top of ci.yml."
+            exit 1
+          fi
+          echo "The SQL Server tests were part of the gate."
+
+      # Before anything is downloaded or built. A release that cannot be
+      # signed is not a release, and finding that out after the build tempts
+      # someone into shipping the unsigned package that is then sitting there.
+      - name: Check the signing credentials are present
+        env:
+          ES_USERNAME: ${{ secrets.ES_USERNAME }}
+          ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
+          ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
+          ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
+        run: |
+          for name in ES_USERNAME ES_PASSWORD ES_CREDENTIAL_ID ES_TOTP_SECRET; do
+            value="${!name}"
+            if [ -z "$value" ]; then
+              echo "::error::$name is not set on the 'release' environment. All four eSigner secrets are required; see the comment at the top of this workflow."
+              exit 1
+            fi
+            if [ "$value" = "$ES_PLACEHOLDER" ]; then
+              echo "::error::$name is still the placeholder. Set the four eSigner secrets on the 'release' environment to their real values."
+              exit 1
+            fi
+          done
+          echo "All four eSigner secrets are set."
+
+      # Checked now for the same reason: it is only used by the last step, and a
+      # signed package that then cannot be pushed is a run to do over.
+      - name: Check the nuget.org account is named
+        env:
+          NUGET_USER: ${{ secrets.NUGET_USER }}
+        run: |
+          if [ -z "$NUGET_USER" ]; then
+            echo "::error::NUGET_USER is not set on the 'release' environment. It is the nuget.org profile name that owns $PACKAGE_ID, which Trusted Publishing asks for."
+            exit 1
+          fi
+          echo "The nuget.org account is named."
+
+      # Actions are pinned by commit in this job, as CodeSignTool is by digest:
+      # every step here runs beside the signing credentials and can ask for the
+      # identity nuget.org trusts. The whole history, to see where main is.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      # A tag can point at any commit and a manual run can start from any
+      # branch. Only what is on main is released under the company's name.
+      - name: Check the commit is on main
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_SHA is not on main. Releases are made from main only."
+            exit 1
+          fi
+          echo "$GITHUB_SHA is on main."
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: 10.0.x
+
+      # 200 MB, because SSL.com ships a JRE inside it. Cached on the digest, so
+      # a release cannot fail because a download page is having an afternoon.
+      - name: Restore CodeSignTool
+        id: codesigntool
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/codesigntool.zip
+          key: codesigntool-${{ env.CODESIGNTOOL_VERSION }}-${{ env.CODESIGNTOOL_SHA256 }}
+
+      - name: Download CodeSignTool
+        if: steps.codesigntool.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri $env:CODESIGNTOOL_URL -OutFile "$env:RUNNER_TEMP\codesigntool.zip"
+
+      # pwsh and not the job's bash: CodeSignTool.bat reads CODE_SIGN_TOOL_PATH
+      # to find its own JRE, and a cmd script wants native separators there.
+      - name: Install CodeSignTool
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\codesigntool.zip"
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          if ($actual -ne $env:CODESIGNTOOL_SHA256) {
+            Write-Output "::error::CodeSignTool digest is $actual, expected $env:CODESIGNTOOL_SHA256. SSL.com has most likely published a version newer than $env:CODESIGNTOOL_VERSION. Verify the new release, then update CODESIGNTOOL_VERSION and CODESIGNTOOL_SHA256 together."
+            exit 1
+          }
+          $dest = "$env:RUNNER_TEMP\codesigntool"
+          Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
+          if (-not (Test-Path "$dest\CodeSignTool.bat")) {
+            Write-Output "::error::CodeSignTool.bat is not in the unpacked archive at $dest."
+            exit 1
+          }
+
+          # A NuGet signature takes its timestamp from SSL.com's legacy endpoint,
+          # which CodeSignTool only knows when its properties name it (SSL.com's
+          # guide "Code Signing Nuget Packages with eSigner").
+          $properties = "$dest\conf\code_sign_tool.properties"
+          if (-not (Test-Path -LiteralPath $properties)) {
+            Write-Output "::error::conf\code_sign_tool.properties is not in the unpacked archive at $dest."
+            exit 1
+          }
+          if (-not (Select-String -LiteralPath $properties -Pattern '^\s*TSA_LEGACY_URL\s*=' -Quiet)) {
+            Add-Content -LiteralPath $properties -Value "`nTSA_LEGACY_URL=http://ts.ssl.com/legacy" -Encoding ascii
+            Write-Output "Added TSA_LEGACY_URL to code_sign_tool.properties."
+          }
+
+          "CODE_SIGN_TOOL_PATH=$dest" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Output "CodeSignTool $env:CODESIGNTOOL_VERSION installed at $dest"
+
+      # MAJOR.MINOR is kept by hand in the project file; the PATCH is this
+      # workflow's run number, so no release needs anyone to type a version and
+      # no two releases can claim the same one. (The run number starts over if
+      # this workflow FILE is renamed, and nuget.org never takes a version
+      # twice, so don't.)
+      - name: Resolve the version
+        run: |
+          DECLARED=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$PROJECT")
+          if ! printf '%s' "$DECLARED" | grep -Eq '^[0-9]+\.[0-9]+\.'; then
+            echo "::error::$PROJECT has '$DECLARED' as its Version; expected it to start MAJOR.MINOR."
+            exit 1
+          fi
+          VERSION="$(printf '%s' "$DECLARED" | cut -d. -f1,2).$GITHUB_RUN_NUMBER"
+
+          # A tag says which line you meant to release, not which build. It is
+          # checked against MAJOR.MINOR only: the patch is not yours to choose.
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            WANTED="${GITHUB_REF_NAME#v}"
+            if [ "$(printf '%s' "$WANTED" | cut -d. -f1,2)" != "$(printf '%s' "$VERSION" | cut -d. -f1,2)" ]; then
+              echo "::error::tag $GITHUB_REF_NAME asks for $WANTED but $PROJECT declares $DECLARED"
+              exit 1
+            fi
+          fi
+
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Releasing $VERSION from $GITHUB_SHA"
+
+      - name: Build
+        run: dotnet build "$PROJECT" -c Release -p:Version="$VERSION" -p:ContinuousIntegrationBuild=true
+
+      # Windows PowerShell (shell: powershell) from here on where a step signs or
+      # checks a signature: it is what the wrapper is written for and was tried with.
+      #
+      # Before packing, so that what is packed is the signed assembly: `dotnet
+      # pack --no-build` takes this very file (checked: a mark put on it turns
+      # up in the package). The step after next asks the package, not this path.
+      - name: Sign the assembly
+        shell: powershell
+        env:
+          ES_USERNAME: ${{ secrets.ES_USERNAME }}
+          ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
+          ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
+          ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
+        run: |
+          $assembly = Join-Path $env:GITHUB_WORKSPACE "Customation.IsomerAce\bin\Release\net10.0\$env:PACKAGE_ID.dll"
+          & (Join-Path $env:GITHUB_WORKSPACE $env:SIGN_SCRIPT) -Path $assembly
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # nuget.org shows the README without the repository beside it, so the
+      # links into docs/ are made absolute in the copy that is packed, and
+      # pinned to the commit released: the page then describes this version.
+      - name: Pack
+        run: |
+          README="$RUNNER_TEMP/README.md"
+          BASE="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA"
+          sed -E "s#\]\((docs/|LICENSE)#](${BASE}/\1#g" README.md > "$README"
+          # Whatever link is added to the README later: one that is neither
+          # absolute nor an anchor would be dead on nuget.org.
+          if grep -Eo '\]\([^)]*\)' "$README" | grep -Ev '^\]\((https?://|mailto:|#)'; then
+            echo "::error::the packed README has the links above, which only work inside the repository. Teach the line above about them."
+            exit 1
+          fi
+
+          dotnet pack "$PROJECT" -c Release --no-build -o artifacts \
+            -p:Version="$VERSION" \
+            -p:ContinuousIntegrationBuild=true \
+            -p:PackageReadmePath="$(cygpath -w "$README")"
+
+          PACKAGE="artifacts/$PACKAGE_ID.$VERSION.nupkg"
+          if [ ! -f "$PACKAGE" ]; then
+            echo "::error::$PACKAGE was not produced."
+            ls -la artifacts || true
+            exit 1
+          fi
+          echo "PACKAGE=$(cygpath -w "$GITHUB_WORKSPACE/$PACKAGE")" >> "$GITHUB_ENV"
+
+      - name: Sign the package
+        shell: powershell
+        env:
+          ES_USERNAME: ${{ secrets.ES_USERNAME }}
+          ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
+          ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
+          ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
+        run: |
+          & (Join-Path $env:GITHUB_WORKSPACE $env:SIGN_SCRIPT) -Path $env:PACKAGE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Asks the ARTIFACT, not the build tree: the one file that is about to be
+      # pushed, and the assembly as it lies inside it. A signed package around
+      # an unsigned assembly is not a signed product.
+      - name: Verify the signatures
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          # NuGet's own check: the signature holds, chains to a trusted root and is timestamped.
+          dotnet nuget verify --all $env:PACKAGE
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output "::error::dotnet nuget verify refused $env:PACKAGE."
+            exit 1
+          }
+
+          # Expand-Archive goes by extension, so it gets a copy with one it knows.
+          $unpacked = Join-Path $env:RUNNER_TEMP 'package'
+          $zip = Join-Path $env:RUNNER_TEMP 'package.zip'
+          Remove-Item -LiteralPath $unpacked -Recurse -Force -ErrorAction SilentlyContinue
+          Copy-Item -LiteralPath $env:PACKAGE -Destination $zip -Force
+          Expand-Archive -LiteralPath $zip -DestinationPath $unpacked -Force
+
+          # Who signed the package. 1.2.840.113549.1.9.16.2.14 is the RFC 3161 timestamp.
+          $p7s = Join-Path $unpacked '.signature.p7s'
+          if (-not (Test-Path -LiteralPath $p7s)) {
+            Write-Output "::error::$env:PACKAGE holds no signature."
+            exit 1
+          }
+          Add-Type -AssemblyName System.Security
+          $cms = [System.Security.Cryptography.Pkcs.SignedCms]::new()
+          $cms.Decode([IO.File]::ReadAllBytes($p7s))
+          $signer = $cms.SignerInfos[0]
+          $subject = $signer.Certificate.Subject
+          $ours = '(^|,\s*)O="?' + [regex]::Escape($env:SIGNER) + '"?(,|$)'
+          if ($subject -notmatch $ours) {
+            Write-Output "::error::the package is signed by '$subject', not by $env:SIGNER. Refusing to publish it."
+            exit 1
+          }
+          if (@($signer.UnsignedAttributes | Where-Object { $_.Oid.Value -eq '1.2.840.113549.1.9.16.2.14' }).Count -eq 0) {
+            Write-Output "::error::the package's signature has no timestamp."
+            exit 1
+          }
+          Write-Output "Package: timestamped, signed by $subject"
+
+          # The assembly inside it.
+          $assemblies = @(Get-ChildItem -LiteralPath $unpacked -Recurse -File -Filter *.dll)
+          if ($assemblies.Count -eq 0) {
+            Write-Output "::error::there is no assembly in the package."
+            exit 1
+          }
+          foreach ($assembly in $assemblies) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $assembly.FullName
+            if ($signature.Status -ne 'Valid') {
+              Write-Output "::error::$($assembly.Name) in the package is $($signature.Status): $($signature.StatusMessage)"
+              exit 1
+            }
+            if ($signature.SignerCertificate.Subject -notmatch $ours) {
+              Write-Output "::error::$($assembly.Name) in the package is signed by '$($signature.SignerCertificate.Subject)', not by $env:SIGNER."
+              exit 1
+            }
+            if (-not $signature.TimeStamperCertificate) {
+              Write-Output "::error::$($assembly.Name) in the package is signed without a timestamp."
+              exit 1
+            }
+            Write-Output "  $($assembly.Name): timestamped, signed by $($signature.SignerCertificate.Subject)"
+          }
+
+          # And that it is the version and the README this run meant to release.
+          [xml] $nuspec = Get-Content -LiteralPath (Join-Path $unpacked "$env:PACKAGE_ID.nuspec") -Raw
+          if ($nuspec.package.metadata.version -ne $env:VERSION) {
+            Write-Output "::error::the package says version $($nuspec.package.metadata.version), this run is $env:VERSION."
+            exit 1
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $unpacked 'README.md'))) {
+            Write-Output "::error::the package has no README."
+            exit 1
+          }
+          Write-Output "$env:PACKAGE_ID $env:VERSION verified."
+
+      # Kept with the run whatever happens next: what was signed in our name is
+      # on record even if the push fails.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: package
+          path: ${{ env.PACKAGE }}
+          if-no-files-found: error
+
+      # Asked for last, right before it is used: the key lives an hour and can
+      # be had once per run.
+      - name: Log in to nuget.org
+        id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
+      # The one step that cannot be taken back: nuget.org never lets a version
+      # go again. A package can be unlisted, not deleted.
+      - name: Push to nuget.org
+        shell: powershell
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          # --skip-duplicate: a re-run after a push that reached nuget.org but was
+          # reported as failed ends green and publishes nothing twice.
+          dotnet nuget push $env:PACKAGE --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json --skip-duplicate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Output "Published $env:PACKAGE_ID $env:VERSION."

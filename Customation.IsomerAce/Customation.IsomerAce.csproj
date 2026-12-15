@@ -1,0 +1,40 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Company>Customation AS</Company>
+    <Authors>Customation AS</Authors>
+    <Copyright>Copyright (c) 2026 Customation AS</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <Description>Compiled mappers with no dependencies: database rows to objects, objects to objects, and object mappings inside queries</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <!--
+    The package. MAJOR.MINOR is kept by hand here; the release workflow puts its
+    run number in as the patch, so no release needs anyone to type a version
+    and no two can claim the same one.
+  -->
+  <PropertyGroup>
+    <PackageId>Customation.IsomerAce</PackageId>
+    <Version>0.1.0</Version>
+    <PackageTags>mapper;orm;micro-orm;ado.net;sql;data;object-mapper;mapping</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <!-- The release workflow packs a copy whose links are absolute: nuget.org shows the README without the repository beside it. -->
+    <PackageReadmePath Condition="'$(PackageReadmePath)' == ''">$(MSBuildThisFileDirectory)..\README.md</PackageReadmePath>
+    <PackageProjectUrl>https://github.com/customation/isomerace</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/customation/isomerace</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <!-- The commit comes from git; with the symbols inside the assembly a debugger steps into the source. -->
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="$(PackageReadmePath)" Pack="true" PackagePath="\README.md" Visible="false" />
+  </ItemGroup>
+
+</Project>

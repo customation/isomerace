@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="Customation.IsomerAce.Benchmarks/Customation.IsomerAce.Benchmarks.csproj" />
+  <Project Path="Customation.IsomerAce.IntegrationTests/Customation.IsomerAce.IntegrationTests.csproj" />
+  <Project Path="Customation.IsomerAce.UnitTests/Customation.IsomerAce.UnitTests.csproj" />
+  <Project Path="Customation.IsomerAce/Customation.IsomerAce.csproj" />
+</Solution>

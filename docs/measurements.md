@@ -1,0 +1,102 @@
+# Measurements
+
+BenchmarkDotNet short runs, .NET 10, i9-11900K. `dotnet run -c Release --project Customation.IsomerAce.Benchmarks -- --filter *`
+
+Rows, against hand-written code and Dapper 2.1, on each provider:
+
+| Case | Hand-written | This library | Dapper 2.1 |
+|---|---:|---:|---:|
+| Map 1,000 rows, in-memory reader | 15 µs, 133 KB | 17 µs, 133 KB | 73 µs, 344 KB |
+| SQLite, query 1,000 rows | 2.00 ms, 734 KB | 2.16 ms, 736 KB | 2.28 ms, 947 KB |
+| SQLite, one row by parameter | 12.3 µs, 1.7 KB | 12.8 µs, 3.4 KB | 13.6 µs, 3.7 KB |
+| SQL Server, query 1,000 rows | 1.65 ms, 614 KB | 1.65 ms, 614 KB | 1.67 ms, 825 KB |
+| SQL Server, one row by parameter | ~70 µs, 6.07 KB | ~70 µs, 6.09 KB | ~70 µs, 6.39 KB |
+| PostgreSQL, query 1,000 rows | 0.99 ms, 610 KB | 0.99 ms, 610 KB | 0.98 ms, 821 KB |
+| PostgreSQL, one row by parameter | 110 µs, 1.95 KB | 111 µs, 1.46 KB | 110 µs, 1.76 KB |
+
+A join folded into parents with their children, on SQLite: about 1,000 rows
+into orders that each hold their lines. The hand-written loop relies on sorted
+rows and reads an order only on its first row. Dapper is used the usual way,
+with a dictionary in the mapping function; EF Core with `Include`, untracked.
+
+| Lines per order | Hand-written | This library | Dapper 2.1 | EF Core 10 |
+|---|---:|---:|---:|---:|
+| 1 | 1.10 ms, 274 KB | 1.39 ms, 291 KB | 1.45 ms, 476 KB | 4.80 ms, 1,650 KB |
+| 5 | 0.95 ms, 141 KB | 1.18 ms, 146 KB | 1.35 ms, 366 KB | 3.03 ms, 661 KB |
+| 25 | 0.96 ms, 114 KB | 1.12 ms, 116 KB | 1.35 ms, 341 KB | 2.68 ms, 462 KB |
+
+With rows that do not come together this library takes 4 to 7 % longer.
+
+The same fold with no database: 1,000 flat items in memory into 200 orders
+with five lines each. The hand-written loops rely on the items of an order
+coming together; the LINQ query groups by the order's id and builds each
+order from its group.
+
+| Source | Hand-written | This library | LINQ `GroupBy` |
+|---|---:|---:|---:|
+| Flat objects | 14 µs, 85 KB | 16 µs, 88 KB | 35 µs, 154 KB |
+| Dictionaries | 34 µs, 85 KB | 59 µs, 108 KB | |
+
+A dictionary costs a lookup by name for every value. Its values say what they
+are only when read, so the library cannot rely on the keys coming in order as
+it does for typed keys, and keeps a lookup of the orders: that is the
+difference to the hand-written loop, which assumes the order.
+
+Rows on SQLite, against the other well-known libraries (one run, same connection, same SQL;
+Entity Framework Core runs a LINQ query without change tracking):
+
+| Library | Query 1,000 rows | One row by parameter |
+|---|---:|---:|
+| Hand-written | 2.00 ms, 734 KB | 12.3 µs, 1.69 KB |
+| **This library** | 2.16 ms, 736 KB | 12.8 µs, 3.35 KB |
+| linq2db 6.6 | 2.15 ms, 735 KB | 11.9 µs, 2.44 KB |
+| RepoDb 1.17 | 2.18 ms, 736 KB | 13.7 µs, 3.52 KB |
+| Dapper 2.1 | 2.28 ms, 947 KB | 13.6 µs, 3.65 KB |
+| EF Core 10 | 2.24 ms, 988 KB | 31.0 µs, 8.76 KB |
+| PetaPoco 6.0 | 2.71 ms, 1,111 KB | 13.7 µs, 3.62 KB |
+
+Objects (one run):
+
+| Case | Hand-written | This library | Mapperly 4.3 | Mapster 10.0 | AutoMapper 14 |
+|---|---:|---:|---:|---:|---:|
+| Flat object, 10 members | 8.2 ns | 9.4 ns | 8.0 ns | 9.6 ns | 40 ns |
+| Same, source type known at run time | | 17 ns | | | 45 ns |
+| Invoice: flattened customer, 5 lines | 48 ns, 392 B | 56 ns, 392 B | 48 ns, 392 B | 49 ns, 392 B | 117 ns, 472 B |
+| Invoice back from its flattened form | 58 ns, 520 B | 63 ns, 520 B | 64 ns, 520 B | 62 ns, 520 B | 128 ns, 600 B |
+| Six shapes of two derived classes | 63 ns, 296 B | 82 ns, 296 B | 74 ns, 296 B | 89 ns, 296 B | 404 ns, 368 B |
+| Team with five members pointing back at it | 38 ns, 288 B | 165 ns, 288 B | 715 ns, 1,520 B | 380 ns, 936 B | 660 ns, 960 B |
+
+How to read these. They are short runs of three measurements each, so a
+difference under about 15 % is not a result. On that basis this library,
+linq2db and RepoDb are level on rows, with linq2db using less memory on the
+one-row query; and this library, Mapperly and Mapster are level on objects,
+except graphs with cycles, where this library is two to four times faster and
+allocates nothing beyond the result. In these runs Dapper, Entity Framework
+Core, PetaPoco and AutoMapper took more time or more memory, as the tables
+show. Mapperly gets there by generating
+its code at compile time, and so runs under Native AOT, which this library
+does not. Each benchmark first checks that every library returns the same
+result as the hand-written code. Absolute times move between runs with what
+else the machine is doing; compare within a table.
+
+What was measured: Windows 11, .NET SDK 11.0.101 running .NET 10,
+BenchmarkDotNet 0.15.8 with its short job, on one desktop machine. The package
+versions are in `Customation.IsomerAce.Benchmarks.csproj`. AutoMapper is
+measured at 14.0.0, its last release under the MIT licence; later versions
+were not measured. These are numbers from one machine, not a verdict on any
+library: run the benchmarks on your own hardware and workload before choosing.
+The product names belong to their owners, and this project is not affiliated
+with any of them.
+
+Why rows are cheap: values are read through the reader's typed getters
+(`GetInt32`, `GetString`, ...), bound to the reader's own class, so nothing is
+boxed and a sealed reader's getters are called directly. On the one-row query
+the gap to hand-written code is the check, made on every query, that the
+result's columns still match the compiled mapper. Dapper makes the same check.
+
+On SQL Server and PostgreSQL (local instances) the round trip to the server is
+nearly all of the time, so the three are equally fast and differ only in
+memory. The one-row times on SQL Server vary between about 68 and 79 µs from
+run to run for all three.
+
+[Back to the README](../README.md)
