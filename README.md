@@ -32,19 +32,18 @@ A chemist would call the two pentane and neopentane. The name is said like
 Runs on .NET 8 and later, and on .NET Framework 4.6.2 and later through the
 .NET Standard 2.0 build (tested on 4.8). The package holds a build for .NET 8,
 one for .NET 10 and one for .NET Standard 2.0, and a project gets the one for
-its runtime. Not on NuGet yet. Until it is, clone the repository and reference
-the project:
+its runtime. The package and the assemblies in it are signed by Customation AS.
+
+Not on nuget.org yet. Until it is, the package is on the
+[releases page](https://github.com/customation/isomerace/releases/latest):
+download the `.nupkg` into a folder and name that folder as a package source.
 
 ```
-git clone https://github.com/customation/isomerace
-dotnet add reference isomerace/Customation.IsomerAce/Customation.IsomerAce.csproj
-```
-
-Once it is published:
-
-```
+dotnet nuget add source <folder> --name isomerace
 dotnet add package Customation.IsomerAce
 ```
+
+Once it is on nuget.org, the second line is all it takes.
 
 ## A first look
 
