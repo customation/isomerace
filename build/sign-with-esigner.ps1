@@ -204,3 +204,7 @@ else {
     }
     Write-Host "  timestamped"
 }
+
+# Said out loud: the caller reads $LASTEXITCODE, and nothing above sets it when
+# all went well, since the tool is not started the way PowerShell starts one.
+exit 0
