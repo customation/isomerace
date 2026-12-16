@@ -1,7 +1,8 @@
 name: Release
 
-# Packs Customation.IsomerAce, signs it as Customation AS and pushes it to
-# nuget.org, after every test has passed against SQL Server and PostgreSQL.
+# Packs Customation.IsomerAce, signs it as Customation AS and publishes it,
+# after every test has passed against SQL Server and PostgreSQL: as a release
+# of this repository always, and on nuget.org when the account is set up.
 #
 # Signed with an SSL.com eSigner certificate through SSL.com's CodeSignTool.
 # The key is in SSL.com's cloud HSM and never reaches the runner: the tool
@@ -9,8 +10,8 @@ name: Release
 # thrown away after the job sign at all.
 #
 # Two things are signed, in this order:
-#   1. the assembly (Authenticode), before it is packed, so the package does
-#      not wrap an unsigned program;
+#   1. the assemblies (Authenticode), one per target framework, before they
+#      are packed, so the package does not wrap an unsigned program;
 #   2. the package (a NuGet author signature), which is what nuget.org and
 #      `dotnet nuget verify` check.
 #
@@ -20,11 +21,15 @@ name: Release
 #           the SSL.com eSigner credentials: the account login, the id of
 #           the certificate to sign with, and the TOTP secret eSigner gives
 #           when automated signing is switched on
-#       NUGET_USER
-#           the nuget.org profile name that owns the package (not an email)
 #     and a branch policy that admits main and the v* tags.
 #   * The repository variable ACCEPT_MSSQL_EULA set to Y, so that the gate
 #     includes the SQL Server tests (see ci.yml for what that accepts).
+#
+# That publishes the signed package as a release of this repository. For
+# nuget.org as well:
+#   * NUGET_USER on the 'release' environment: the nuget.org profile name that
+#     owns the package (not an email). While it is missing, or still the
+#     placeholder, the run says so and stops after the release here.
 #   * On nuget.org, under the account that owns the package:
 #       - the signing certificate registered (Account settings, Certificates;
 #         the .cer, public part only). nuget.org refuses an author-signed
@@ -57,8 +62,8 @@ env:
   SIGNER: Customation AS
   # The signing wrapper, named once.
   SIGN_SCRIPT: build\sign-with-esigner.ps1
-  # The value the four eSigner secrets hold between being created and being
-  # given their real values. The check below knows it by name, so that a
+  # The value the secrets of the 'release' environment hold between being
+  # created and being given their real values. The check below knows it by name, so that a
   # placeholder is called a placeholder and not an authentication error ten
   # minutes later.
   ES_PLACEHOLDER: PLACEHOLDER-SET-WHEN-THE-CERT-ISSUES
@@ -85,7 +90,8 @@ jobs:
     # that prints them, and a job that does not declare it reads empty strings.
     environment: release
     permissions:
-      contents: read
+      # To make the release of this repository that carries the package.
+      contents: write
       # For nuget.org's Trusted Publishing: lets the job prove which run it is.
       id-token: write
     # Headroom, not a target. CodeSignTool prompts for a one-time code if it is
@@ -132,17 +138,20 @@ jobs:
           done
           echo "All four eSigner secrets are set."
 
-      # Checked now for the same reason: it is only used by the last step, and a
-      # signed package that then cannot be pushed is a run to do over.
-      - name: Check the nuget.org account is named
+      # nuget.org is optional: without an account named, the package is
+      # published as a release of this repository and no further. Said here,
+      # at the start, so that nobody waits for a push that was never going to come.
+      - name: See whether nuget.org is set up
         env:
           NUGET_USER: ${{ secrets.NUGET_USER }}
         run: |
-          if [ -z "$NUGET_USER" ]; then
-            echo "::error::NUGET_USER is not set on the 'release' environment. It is the nuget.org profile name that owns $PACKAGE_ID, which Trusted Publishing asks for."
-            exit 1
+          if [ -z "$NUGET_USER" ] || [ "$NUGET_USER" = "$ES_PLACEHOLDER" ]; then
+            echo "::warning::NUGET_USER is not set on the 'release' environment, so this release is not pushed to nuget.org. It is published as a release of this repository only."
+            echo "PUSH_TO_NUGET=false" >> "$GITHUB_ENV"
+          else
+            echo "PUSH_TO_NUGET=true" >> "$GITHUB_ENV"
+            echo "The nuget.org account is named: the package is pushed there too."
           fi
-          echo "The nuget.org account is named."
 
       # Actions are pinned by commit in this job, as CodeSignTool is by digest:
       # every step here runs beside the signing credentials and can ask for the
@@ -251,7 +260,7 @@ jobs:
       # Before packing, so that what is packed is the signed assembly: `dotnet
       # pack --no-build` takes this very file (checked: a mark put on it turns
       # up in the package). The step after next asks the package, not this path.
-      - name: Sign the assembly
+      - name: Sign the assemblies
         shell: powershell
         env:
           ES_USERNAME: ${{ secrets.ES_USERNAME }}
@@ -259,9 +268,19 @@ jobs:
           ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
           ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
         run: |
-          $assembly = Join-Path $env:GITHUB_WORKSPACE "Customation.IsomerAce\bin\Release\net10.0\$env:PACKAGE_ID.dll"
-          & (Join-Path $env:GITHUB_WORKSPACE $env:SIGN_SCRIPT) -Path $assembly
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # One assembly per target framework the project builds for; all of them are packed.
+          $built = Join-Path $env:GITHUB_WORKSPACE "Customation.IsomerAce\bin\Release"
+          $assemblies = @(Get-ChildItem -LiteralPath $built -Directory |
+            ForEach-Object { Join-Path $_.FullName "$env:PACKAGE_ID.dll" } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+          if ($assemblies.Count -eq 0) {
+            Write-Output "::error::no $env:PACKAGE_ID.dll was built under $built."
+            exit 1
+          }
+          foreach ($assembly in $assemblies) {
+            & (Join-Path $env:GITHUB_WORKSPACE $env:SIGN_SCRIPT) -Path $assembly
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       # nuget.org shows the README without the repository beside it, so the
       # links into docs/ are made absolute in the copy that is packed, and
@@ -372,6 +391,17 @@ jobs:
             Write-Output "  $($assembly.Name): timestamped, signed by $($signature.SignerCertificate.Subject)"
           }
 
+          # One build per target framework of the project, no fewer: a package
+          # that lost one would still install, and run the wrong build.
+          [xml] $project = Get-Content -LiteralPath (Join-Path $env:GITHUB_WORKSPACE $env:PROJECT) -Raw
+          $wanted = @($project.Project.PropertyGroup.TargetFrameworks | Where-Object { $_ } | ForEach-Object { $_ -split ';' } | Sort-Object)
+          $packed = @(Get-ChildItem -LiteralPath (Join-Path $unpacked 'lib') -Directory | ForEach-Object { $_.Name } | Sort-Object)
+          if ($wanted.Count -eq 0 -or ($wanted -join ';') -ne ($packed -join ';')) {
+            Write-Output "::error::the package holds builds for '$($packed -join ';')', the project names '$($wanted -join ';')'."
+            exit 1
+          }
+          Write-Output "Builds: $($packed -join ', ')"
+
           # And that it is the version and the README this run meant to release.
           [xml] $nuspec = Get-Content -LiteralPath (Join-Path $unpacked "$env:PACKAGE_ID.nuspec") -Raw
           if ($nuspec.package.metadata.version -ne $env:VERSION) {
@@ -392,9 +422,28 @@ jobs:
           path: ${{ env.PACKAGE }}
           if-no-files-found: error
 
+      # The signed and verified package, as a release of this repository:
+      # tag v<version> on the commit released. A tag made with the run's own
+      # token starts no workflow, so this does not start another release.
+      # A re-run finds the release there and puts the same file on it again.
+      - name: Publish as a release of this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v$VERSION"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$PACKAGE" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "$PACKAGE" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "$PACKAGE_ID $VERSION" \
+              --notes "Signed by $SIGNER. Add the folder that holds the downloaded package as a NuGet source to use it: \`dotnet nuget add source <folder>\`, then \`dotnet add package $PACKAGE_ID --version $VERSION\`."
+          fi
+          echo "Released $TAG on $GITHUB_REPOSITORY."
+
       # Asked for last, right before it is used: the key lives an hour and can
       # be had once per run.
       - name: Log in to nuget.org
+        if: env.PUSH_TO_NUGET == 'true'
         id: login
         uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         with:
@@ -403,6 +452,7 @@ jobs:
       # The one step that cannot be taken back: nuget.org never lets a version
       # go again. A package can be unlisted, not deleted.
       - name: Push to nuget.org
+        if: env.PUSH_TO_NUGET == 'true'
         shell: powershell
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
