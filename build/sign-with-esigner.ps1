@@ -14,6 +14,10 @@
     on its command line and offers no other way, so this is for a runner that
     serves one job and is then thrown away, not for a shared machine.
 
+    CodeSignTool is a .bat file, so cmd.exe reads its command line. Every
+    argument is put in quotes here, which is what makes cmd.exe leave a space
+    and the characters & | < > ^ ( ) in a credential alone.
+
     Nothing here is silent: a release that could not be signed must fail in
     this script, not publish a package nobody can tell from a forgery.
 
@@ -76,13 +80,31 @@ if ($missing.Count -gt 0) {
           ($missing -join ', '), ($required -join ', '))
 }
 
-# CodeSignTool is started through a .bat file, so cmd.exe reads its arguments:
-# a quote, or one of the characters cmd gives a meaning to, would not arrive as
-# written, and "&" would start a second command beside the credentials. What
-# comes back otherwise is an authentication error that says nothing about why.
+# True when cmd.exe would put something else in the place of a part of the
+# value: %NAME% of a variable that is set, or of one cmd.exe makes up itself.
+function IsReplacedByCmd([string] $value) {
+    $made = @('CD', 'DATE', 'TIME', 'RANDOM', 'ERRORLEVEL', 'CMDEXTVERSION', 'CMDCMDLINE', 'HIGHESTNUMANODENUMBER')
+    foreach ($match in [regex]::Matches($value, '%([^%]+)%')) {
+        $variable = ($match.Groups[1].Value -split ':')[0]
+        if ($made -contains $variable.ToUpperInvariant()) { return $true }
+        if ($null -ne [Environment]::GetEnvironmentVariable($variable)) { return $true }
+    }
+    return $false
+}
+
+# One argument of the command line: in quotes, so that cmd.exe reads nothing
+# into it. Backslashes at its end are doubled, or they would take the closing
+# quote for themselves when the tool reads its arguments.
+function Quoted([string] $argument) {
+    return '"' + ($argument -replace '(\\+)$', '$1$1') + '"'
+}
+
+# In quotes everything arrives as written but these two, and what comes back
+# for them is an authentication error that says nothing about why.
 foreach ($name in @('ES_USERNAME', 'ES_PASSWORD', 'ES_CREDENTIAL_ID', 'ES_TOTP_SECRET')) {
-    if ([Environment]::GetEnvironmentVariable($name) -match '["&|<>^%!\s]') {
-        Fail "$name contains a space or one of `" & | < > ^ % !, which cannot be passed to CodeSignTool reliably. Change the value."
+    $value = [Environment]::GetEnvironmentVariable($name)
+    if ($value.Contains('"') -or (IsReplacedByCmd $value)) {
+        Fail "$name holds a double quote, or a %NAME% that cmd.exe replaces. Neither reaches CodeSignTool as written. Change the value."
     }
 }
 
@@ -111,16 +133,32 @@ $out = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
 New-Item -ItemType Directory -Path $out | Out-Null
 
 try {
-    & $tool sign `
-        "-username=$($env:ES_USERNAME)" `
-        "-password=$($env:ES_PASSWORD)" `
-        "-credential_id=$($env:ES_CREDENTIAL_ID)" `
-        "-totp_secret=$($env:ES_TOTP_SECRET)" `
-        "-input_file_path=$file" `
+    $arguments = @(
+        'sign'
+        "-username=$($env:ES_USERNAME)"
+        "-password=$($env:ES_PASSWORD)"
+        "-credential_id=$($env:ES_CREDENTIAL_ID)"
+        "-totp_secret=$($env:ES_TOTP_SECRET)"
+        "-input_file_path=$file"
         "-output_dir_path=$out"
+    )
+    $line = (Quoted $tool) + ' ' + (($arguments | ForEach-Object { Quoted $_ }) -join ' ')
 
-    if ($LASTEXITCODE -ne 0) {
-        Fail "CodeSignTool exited $LASTEXITCODE signing '$file'."
+    # Started by hand: PowerShell quotes an argument of its own accord only
+    # when it holds a space. /s makes cmd.exe take the line between the outer
+    # quotes as it is; the tool writes to this script's own output.
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = $env:ComSpec
+    $start.Arguments = '/d /s /c "' + $line + '"'
+    $start.UseShellExecute = $false
+
+    $process = [System.Diagnostics.Process]::Start($start)
+    $process.WaitForExit()
+    $exit = $process.ExitCode
+    $process.Dispose()
+
+    if ($exit -ne 0) {
+        Fail "CodeSignTool exited $exit signing '$file'."
     }
 
     $signed = Join-Path $out ([IO.Path]::GetFileName($file))
