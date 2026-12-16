@@ -244,10 +244,16 @@ public sealed class BulkPostgresTests : IDisposable
         _connection.Execute("delete from bulk");
 
         FillSource();
-        await using (DbCommand command = _source.CreateCommand())
+#if !NETFRAMEWORK
+        await
+#endif
+        using (DbCommand command = _source.CreateCommand())
         {
             command.CommandText = "select big, amount, flag, moment, reference, name, note, maybe from bulk_source order by id";
-            await using DbDataReader reader = await command.ExecuteReaderAsync();
+#if !NETFRAMEWORK
+            await
+#endif
+            using DbDataReader reader = await command.ExecuteReaderAsync();
             Assert.Equal(2, await _connection.BulkInsertAsync("bulk", reader));
         }
 
@@ -470,6 +476,8 @@ public sealed class BulkPostgresTests : IDisposable
         Assert.Equal(2, _connection.ExecuteScalar<long>("select count(*) from moments where stamptz = timestamptz '2026-07-01 12:00:00+00'"));
     }
 
+// Left out on .NET Framework, which has no DateOnly or TimeOnly.
+#if NET8_0_OR_GREATER
     private sealed class Modern
     {
         public DateOnly Day { get; set; }
@@ -487,6 +495,7 @@ public sealed class BulkPostgresTests : IDisposable
         Assert.Equal(new DateOnly(2026, 1, 2), row[0] is DateTime day ? DateOnly.FromDateTime(day) : (DateOnly)row[0]!);
         Assert.Equal(new TimeOnly(13, 14, 15, 160), row[1] is TimeSpan clock ? TimeOnly.FromTimeSpan(clock) : (TimeOnly)row[1]!);
     }
+#endif
 
     private sealed class NullableTyped
     {
@@ -814,7 +823,10 @@ public sealed class BulkPostgresTests : IDisposable
     [TwoServersFact]
     public async Task ASourceReaderFromSqlServerIsWrittenToPostgreSql()
     {
-        await using SqlConnection other = new(SqlServerConnectionString);
+#if !NETFRAMEWORK
+        await
+#endif
+        using SqlConnection other = new(SqlServerConnectionString);
         await other.OpenAsync();
         other.Execute("""
             create table #Origin (
@@ -823,9 +835,15 @@ public sealed class BulkPostgresTests : IDisposable
         other.Execute("insert into #Origin values (9000000000, 149.9012, 1, '2011-09-08T13:01:56', '7b0e4f0a-7d5f-4b53-9a0c-6b6f6b1d2c11', N'Ærlig æble', null, 5)");
         other.Execute("insert into #Origin values (-3, 0, 0, '2026-12-15T00:00:00', '0a3c9c1e-5f27-4d1e-8c55-1d7e5b8f2a40', N'Saw', N'sharp', null)");
 
-        await using DbCommand command = other.CreateCommand();
+#if !NETFRAMEWORK
+        await
+#endif
+        using DbCommand command = other.CreateCommand();
         command.CommandText = "select * from #Origin order by Big desc";
-        await using DbDataReader reader = await command.ExecuteReaderAsync();
+#if !NETFRAMEWORK
+        await
+#endif
+        using DbDataReader reader = await command.ExecuteReaderAsync();
 
         Assert.Equal(2, await _connection.BulkInsertAsync("bulk", reader));
 
@@ -836,7 +854,10 @@ public sealed class BulkPostgresTests : IDisposable
     public async Task ASourceReaderFromPostgreSqlIsWrittenToSqlServer()
     {
         FillSource();
-        await using SqlConnection other = new(SqlServerConnectionString);
+#if !NETFRAMEWORK
+        await
+#endif
+        using SqlConnection other = new(SqlServerConnectionString);
         await other.OpenAsync();
         other.Execute("""
             create table #Target (
@@ -844,9 +865,15 @@ public sealed class BulkPostgresTests : IDisposable
                 Reference uniqueidentifier, Name nvarchar(50), Note nvarchar(50) null, Maybe int null)
             """);
 
-        await using DbCommand command = _source.CreateCommand();
+#if !NETFRAMEWORK
+        await
+#endif
+        using DbCommand command = _source.CreateCommand();
         command.CommandText = "select big, amount, flag, moment, reference, name, note, maybe from bulk_source order by id";
-        await using DbDataReader reader = await command.ExecuteReaderAsync();
+#if !NETFRAMEWORK
+        await
+#endif
+        using DbDataReader reader = await command.ExecuteReaderAsync();
 
         Assert.Equal(2, await other.BulkInsertAsync("#Target", reader));
 
@@ -859,7 +886,10 @@ public sealed class BulkPostgresTests : IDisposable
     public async Task ACancelledCallInAGivenTransactionLeavesItsEarlierWorkAndItUsable()
     {
         _connection.Execute("create temp table cancelled (v integer not null)");
-        await using DbTransaction transaction = await _connection.BeginTransactionAsync();
+#if !NETFRAMEWORK
+        await
+#endif
+        using DbTransaction transaction = await _connection.BeginTransactionAsync();
         _connection.Execute("insert into cancelled values (-1)", transaction: transaction);
         using CancellationTokenSource during = new();
 

@@ -1,15 +1,26 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <!--
+      One build per runtime line that is in use. A project on .NET 10 or later
+      gets the .NET 10 build, which uses what that runtime added; .NET 8 and 9
+      get the .NET 8 build. Neither has a package dependency. The .NET Standard
+      2.0 build is for .NET Framework 4.6.2 and later, Mono and Unity: it
+      carries stand-ins for what those runtimes lack and a few Microsoft
+      packages (below). The language is the same for all three.
+    -->
+    <TargetFrameworks>netstandard2.0;net8.0;net10.0</TargetFrameworks>
+    <LangVersion>14.0</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <Company>Customation AS</Company>
     <Authors>Customation AS</Authors>
     <Copyright>Copyright (c) 2026 Customation AS</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <Description>Compiled mappers with no dependencies: database rows to objects, objects to objects, and object mappings inside queries</Description>
+    <Description>Compiled mappers: database rows to objects, objects to objects, and object mappings inside queries</Description>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Only the .NET Standard build: its stand-ins for span decoding pin the bytes they read. -->
+    <AllowUnsafeBlocks Condition="'$(TargetFramework)' == 'netstandard2.0'">true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <!--
@@ -33,6 +44,14 @@
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
     <DebugType>embedded</DebugType>
   </PropertyGroup>
+
+  <!-- Spans, dynamic methods, async streams and data annotations, which .NET Framework does not ship; the versions are the lowest that work, so an application keeps its own newer ones. -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
+    <PackageReference Include="System.Memory" Version="4.5.5" />
+    <PackageReference Include="System.Reflection.Emit.Lightweight" Version="4.7.0" />
+    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="8.0.0" />
+    <PackageReference Include="System.ComponentModel.Annotations" Version="5.0.0" />
+  </ItemGroup>
 
   <ItemGroup>
     <None Include="$(PackageReadmePath)" Pack="true" PackagePath="\README.md" Visible="false" />

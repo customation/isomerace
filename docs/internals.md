@@ -32,10 +32,63 @@ column's type with the same compiled conversions a query uses.
 So a rule is written once and holds for rows, objects, dictionaries and
 queries, and a new source works with everything the engine already does.
 Folding many items into fewer objects is such a rule: written once, it
-holds for rows, flat objects and dictionaries. The abstraction exists only while a mapper is generated: the IL for a reader is
+holds for rows, flat objects and dictionaries. A streamed fold runs the same
+compiled step as a buffered one. Only the state of the run differs: it
+finishes a parent when another key comes, forgets what it held of it, and
+keeps the keys of the parents handed out. The abstraction exists only while a mapper is generated: the IL for a reader is
 what a generator written for readers alone would produce, and measures the same.
 
+## The builds
+
+The library is built three times: for .NET 8, for .NET 10 and for .NET
+Standard 2.0, which .NET Framework 4.6.2 to 4.8.1, Mono and Unity load. The
+source is the same but for the few places where a runtime has something
+another lacks. Most of those are stand-ins in `Compatibility/`: classes and
+extension members that supply what .NET Standard 2.0 lacks (`Index`, `Range`,
+`ArgumentNullException.ThrowIfNull`, nullable attributes, `Lock` before .NET
+9), so that the call sites do not change. All of the files there but
+`Lock.cs` are compiled only for .NET Standard 2.0; `Lock.cs` is compiled for
+every runtime before .NET 9. The rest is marked `#if NETSTANDARD2_0` (or
+`#if NET10_0_OR_GREATER`) at the line. The .NET Standard build takes a few
+Microsoft packages; the other two take none.
+
+The rule is that every build gives the same results, with the same exceptions
+and messages; only speed and memory may differ. The exceptions to it are
+listed below, together with what the .NET Standard build lacks.
+
+What the .NET Standard build does differently:
+
+- No `DateOnly` or `TimeOnly`: the old runtime has none.
+- CSV is read without vector instructions. Whole numbers, plain decimals and
+  ISO 8601 dates are still read from the bytes; floats, GUIDs, time spans,
+  dates in other forms and numbers over 18 digits go through strings on the
+  way, which is slower and allocates.
+- A `float` or `double` is read from text by the runtime's own parser, which
+  on .NET Framework can be one step off in the last digit of a long digit
+  string. Written as text it is the shortest text that reads back as the same
+  value, as on .NET 8; where the framework's parser does not read that text
+  back, a longer one is written. Overflow, `-0`, NaN and infinity are the same.
+- Async disposal and the async transaction steps (begin, commit, roll back,
+  savepoints) run synchronously: the old runtime's base classes have no
+  async forms of them.
+- A bulk insert inside your transaction uses a savepoint when the provider's
+  transaction has public `Save` and `Rollback` methods that take a name (and
+  `Release`, where it has one). SQL Server's, PostgreSQL's and SQLite's do.
+- A SQLite column declared `date` takes a `DateTime` as a day and any other
+  source as it is. On .NET 8 other sources are parsed as a date or refused.
+- Text converts to a type when the type has a public static
+  `Parse(string, IFormatProvider)`. On .NET 8 it is when the type implements
+  `IParsable<T>`, so `IntPtr`, `UIntPtr` and `Complex` do not convert from
+  text on .NET Standard.
+- Tested on .NET Framework 4.8 only. A project on 4.6.2 to 4.7.1 with
+  `packages.config` may need binding redirects and the `netstandard` facade,
+  which SDK-style projects get by themselves.
+
 ## Running the tests
+
+The tests are built for .NET 8 and .NET 10, and on Windows for .NET Framework
+4.8, which runs the .NET Standard build. Each runs on its own runtime, so all
+must be installed; `-f net8.0`, `-f net10.0` or `-f net48` runs one.
 
 `dotnet test Customation.IsomerAce.slnx` runs everything. The unit tests need
 nothing but the SDK. The server tests are in

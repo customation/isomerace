@@ -9,10 +9,12 @@ code: database rows to objects, objects to objects, dictionaries to objects.
 - **Close to code written by hand**, in speed and in memory: each mapping is
   compiled on first use for the exact shapes involved. The
   [measurements](docs/measurements.md) say how close, case by case.
-- **A join comes back as parents holding their children**, with no mapping code.
+- **A join comes back as parents holding their children**, with no mapping
+  code, also from a streamed query: each parent is handed out when its rows end.
 - **A CSV file streams into a table**, or into objects, through the same
   compiled mappers.
-- **No dependencies.**
+- **No dependencies** on .NET 8 and .NET 10. The .NET Standard build needs a few
+  of Microsoft's own packages for what .NET Framework lacks.
 
 ## The name
 
@@ -27,8 +29,11 @@ A chemist would call the two pentane and neopentane. The name is said like
 
 ## Install
 
-Needs .NET 10. Not on NuGet yet. Until it is, clone the repository and
-reference the project:
+Runs on .NET 8 and later, and on .NET Framework 4.6.2 and later through the
+.NET Standard 2.0 build (tested on 4.8). The package holds a build for .NET 8,
+one for .NET 10 and one for .NET Standard 2.0, and a project gets the one for
+its runtime. Not on NuGet yet. Until it is, clone the repository and reference
+the project:
 
 ```
 git clone https://github.com/customation/isomerace
@@ -83,7 +88,7 @@ everything else is in `Customation.IsomerAce`.
 | [Queries](docs/queries.md) | `Query`, `QueryFirst`, `QuerySingle`, `Execute`, `ExecuteScalar`, `QueryMultiple`, unbuffered and async forms, parameters, stored procedures, table-valued parameters |
 | [What a row can become](docs/rows.md) | Classes, records, structs, tuples, single values, dictionaries, `dynamic`; nested objects from prefixed columns; conversions |
 | [CSV files and bulk insert](docs/csv.md) | A CSV file as a reader or as objects, streamed; rows, objects or a file written to a table with `SqlBulkCopy`, PostgreSQL `COPY` or a prepared insert |
-| [Folding](docs/folding.md) | A join into parents with their children, from rows, flat objects or dictionaries: keys, collections inside and beside each other, any order |
+| [Folding](docs/folding.md) | A join into parents with their children, from rows, flat objects or dictionaries: keys, collections inside and beside each other, any order; folding a streamed query or file as it comes |
 | [`Mapper<T>`](docs/mapper.md) | One front for objects, dictionaries, rows, tables and readers; filling an existing object; copying |
 | [Objects to objects](docs/objects.md) | Flattening and its reverse, collections, derived classes, graphs with cycles, checks for unmapped members, projections inside a LINQ query |
 | [Measurements](docs/measurements.md) | Against hand-written code, Dapper, EF Core, linq2db, RepoDb, PetaPoco, AutoMapper, Mapster and Mapperly |
@@ -111,7 +116,8 @@ libraries differ there in memory, not speed.
 ## Not there yet
 
 - **Native AOT.** The mappers are compiled at run time, so a JIT is needed.
-- **Folding:** arrays are not collected, and an unbuffered query cannot fold.
+- **Folding:** arrays are not collected. An unbuffered query folds only rows
+  that come together, one parent after another.
   [More limits](docs/folding.md) apply to objects and dictionaries.
 - **Against Dapper:** literal replacement in SQL text (`{=name}`), queries by
   a `Type` object instead of a type parameter, and returning the open reader.
@@ -121,6 +127,10 @@ libraries differ there in memory, not speed.
 - **Providers:** tested on SQLite, SQL Server, PostgreSQL and `DataTable`.
   MySQL is untried, and a bulk insert there is one prepared insert per row.
 - **CSV:** reading only; nothing writes a CSV file yet.
+- **The .NET Standard build** (.NET Framework, Mono, Unity) gives the same
+  results as the others, with a few limits: no `DateOnly` or `TimeOnly`, slower
+  CSV reading, and savepoints in bulk insert only where the provider has them.
+  [The list](docs/internals.md#the-builds) is complete.
 - **Your own sources** cannot be registered yet; the source contract is internal.
 
 ## Origin

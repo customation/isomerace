@@ -425,13 +425,17 @@ public sealed class CsvTests(ITestOutputHelper output)
 
         public override int Read(byte[] buffer, int offset, int count) => throw new InvalidOperationException("A synchronous read.");
 
+#if !NETFRAMEWORK
         public override int Read(Span<byte> buffer) => throw new InvalidOperationException("A synchronous read.");
 
+#endif
         public override int ReadByte() => throw new InvalidOperationException("A synchronous read.");
 
+#if !NETFRAMEWORK
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
             => _inner.ReadAsync(buffer, cancellationToken);
 
+#endif
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
             => _inner.ReadAsync(buffer, offset, count, cancellationToken);
 
@@ -535,12 +539,21 @@ public sealed class CsvTests(ITestOutputHelper output)
             return Next(buffer.AsSpan(offset, count));
         }
 
+#if !NETFRAMEWORK
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
             Assert.True(System.Runtime.InteropServices.MemoryMarshal.TryGetArray(buffer, out ArraySegment<byte> segment));
             Note(segment.Array!.Length, buffer.Length);
             return new ValueTask<int>(Next(buffer.Span));
         }
+#else
+        // .NET Framework streams have the array forms only.
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            Note(buffer.Length, count);
+            return Task.FromResult(Next(buffer.AsSpan(offset, count)));
+        }
+#endif
 
         /// <summary>The small reads that look for a byte order mark are not the parser's buffer.</summary>
         private void Note(int bufferLength, int count)
@@ -726,7 +739,11 @@ public sealed class CsvTests(ITestOutputHelper output)
     [Fact]
     public void TheTokenizerReportsWhetherItRunsWithVectors()
     {
+#if NET8_0_OR_GREATER
         output.WriteLine("Vector256.IsHardwareAccelerated = " + System.Runtime.Intrinsics.Vector256.IsHardwareAccelerated);
+#else
+        output.WriteLine("Vector256 is not available on .NET Framework");
+#endif
 
         // The same text, read the same way whichever path the tokenizer takes.
         StringBuilder text = new("Id,Name\n");

@@ -26,8 +26,14 @@ the header. Anything that takes a reader takes it: `BulkInsert`,
 as a query: classes, records, structs, nullable and enum members, columns
 matched to members by name. The file is opened when the loop starts and
 closed when it ends or is left. `Csv.ReadAsync<T>` never reads the stream
-synchronously, header included, so it can read a request body. A file that is a join is folded with
-`Mapper<Order>.MapAll(Csv.Read(path))`; see [Folding](folding.md).
+synchronously, header included, so it can read a request body.
+
+A file that is a join (an order on each of its lines) is folded as it is read
+when `T` has a collection member: each order is handed out when the rows of
+the next one begin. The rows of one order must come together; see
+[Folding as the rows come](folding.md#folding-as-the-rows-come).
+`Mapper<Order>.MapAll(Csv.Read(path))` reads the whole file first and takes
+the rows in any order.
 
 The file is read as bytes into one buffer and split where it lies. A field
 becomes a string only when a string is asked for: an `int` member or an
@@ -91,7 +97,9 @@ a reader (a CSV file, another query) or any sequence of objects.
 - **All rows or none.** Without a transaction of yours the insert runs in its
   own. Inside yours it runs in a savepoint, so a failed or cancelled insert
   leaves your transaction as it was and usable: checked on SQL Server,
-  PostgreSQL and SQLite. A provider without savepoints leaves the rows written
+  PostgreSQL and SQLite. On .NET Framework a provider has savepoints when its
+  transaction has public `Save` and `Rollback` methods that take a name, as
+  those three have. A provider without savepoints leaves the rows written
   before the failure in your transaction: roll it back.
 - **A column that can never be converted is refused before anything is
   written**, naming both columns and both types. One value that fails (text
@@ -112,7 +120,7 @@ How the rows are written depends on the connection:
 | PostgreSQL (`Npgsql`) | Binary `COPY` |
 | Any other (SQLite, MySQL, ...) | One prepared insert, run once per row in one transaction |
 
-The library still has no package dependencies: the provider's bulk interface
+The library has no dependency on a provider: the provider's bulk interface
 is found on the connection it is given. A class that wraps a connection (a
 profiler's) is written with the prepared insert; behind such a wrapper
 PostgreSQL does not say which columns are serial, so an id column in the rows

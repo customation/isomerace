@@ -62,16 +62,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The library is built for .NET 8 and .NET 10, and each build is tested
+      # on its own runtime. The newest SDK builds both.
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: |
+            8.0.x
+            10.0.x
 
       # The whole solution, so that the benchmarks keep compiling too.
       - name: Build
         run: dotnet build Customation.IsomerAce.slnx -c Release
 
+      # A prefix and not a file name for the results: each target framework
+      # then writes a file of its own.
       - name: Unit tests
-        run: dotnet test Customation.IsomerAce.UnitTests -c Release --no-build --logger "trx;LogFileName=unit.trx"
+        run: dotnet test Customation.IsomerAce.UnitTests -c Release --no-build --logger "trx;LogFilePrefix=unit"
 
       - name: PostgreSQL tests
         env:
@@ -80,7 +86,7 @@ jobs:
           ISOMERACE_ONE_SERVER: 1
         run: >-
           dotnet test Customation.IsomerAce.IntegrationTests -c Release --no-build
-          --filter "FullyQualifiedName~PostgresTests" --logger "trx;LogFileName=postgres.trx"
+          --filter "FullyQualifiedName~PostgresTests" --logger "trx;LogFilePrefix=postgres"
 
       - name: Keep the test results
         if: always()
@@ -115,9 +121,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The library is built for .NET 8 and .NET 10, and each build is tested
+      # on its own runtime. The newest SDK builds both.
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: |
+            8.0.x
+            10.0.x
 
       - name: Build
         run: dotnet build Customation.IsomerAce.IntegrationTests -c Release
@@ -129,11 +139,43 @@ jobs:
           ISOMERACE_ONE_SERVER: 1
         run: >-
           dotnet test Customation.IsomerAce.IntegrationTests -c Release --no-build
-          --filter "FullyQualifiedName~SqlServerTests" --logger "trx;LogFileName=sqlserver.trx"
+          --filter "FullyQualifiedName~SqlServerTests" --logger "trx;LogFilePrefix=sqlserver"
 
       - name: Keep the test results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: test-results-sqlserver
+          path: "**/TestResults/*.trx"
+
+  dotnet-framework:
+    name: Unit tests on .NET Framework
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # .NET Framework 4.8 loads the .NET Standard 2.0 build of the library.
+      # The runner runs the 4.8 tests on its own .NET Framework; the SDK restores
+      # the 4.8 reference assemblies when the targeting pack is not installed. The
+      # SDKs are the ones the other jobs install, because the test project is
+      # built for all of its frameworks when it is restored.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      # Windows runners cannot start service containers, so the database tests
+      # are not run on .NET Framework here; they are run locally against
+      # PostgreSQL and SQL Server.
+      - name: Unit tests
+        run: dotnet test Customation.IsomerAce.UnitTests -c Release -f net48 --logger "trx;LogFilePrefix=unit-net48"
+
+      - name: Keep the test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-net48
           path: "**/TestResults/*.trx"

@@ -375,7 +375,7 @@ public sealed class CsvRandomTests
         int common = Math.Min(expected.Rows.Count, seen.Rows.Count);
         for (int r = 0; r < common; r++)
         {
-            Assert.True(expected.Rows[r].SequenceEqual(seen.Rows[r]),
+            Assert.True(Enumerable.SequenceEqual(expected.Rows[r], seen.Rows[r]),
                 $"Row {r}: expected {Row(expected.Rows[r])} but got {Row(seen.Rows[r])}; {where}");
             Assert.True(expected.Lines[r] == seen.Lines[r],
                 $"Row {r}: expected line {expected.Lines[r]} but got {seen.Lines[r]}; {where}");
@@ -388,7 +388,7 @@ public sealed class CsvRandomTests
         if (expected.ErrorLine == 0)
         {
             Assert.True(seen.Error is null, $"Unexpected error {seen.Error?.Message}; {where}");
-            Assert.True(expected.Names.SequenceEqual(seen.Names), $"Names differ; {where}");
+            Assert.True(Enumerable.SequenceEqual(expected.Names, seen.Names), $"Names differ; {where}");
         }
         else
         {
@@ -806,6 +806,7 @@ public sealed class CsvRandomTests
 
         public override int Read(byte[] buffer, int offset, int count) => Take(buffer.AsSpan(offset, count));
 
+#if !NETFRAMEWORK
         public override int Read(Span<byte> buffer) => Take(buffer);
 
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
@@ -816,6 +817,14 @@ public sealed class CsvRandomTests
 
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
             => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+#else
+        // .NET Framework streams have the array forms only.
+        public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            await Task.Yield();
+            return Take(buffer.AsSpan(offset, count));
+        }
+#endif
 
         public override void Flush()
         {

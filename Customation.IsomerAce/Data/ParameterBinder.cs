@@ -45,7 +45,10 @@ internal static class ParameterBinder
         [typeof(float)] = DbType.Single, [typeof(double)] = DbType.Double, [typeof(decimal)] = DbType.Decimal,
         [typeof(bool)] = DbType.Boolean, [typeof(string)] = DbType.String, [typeof(char)] = DbType.StringFixedLength,
         [typeof(Guid)] = DbType.Guid, [typeof(DateTime)] = DbType.DateTime, [typeof(DateTimeOffset)] = DbType.DateTimeOffset,
-        [typeof(byte[])] = DbType.Binary, [typeof(DateOnly)] = DbType.Date, [typeof(TimeOnly)] = DbType.Time,
+        [typeof(byte[])] = DbType.Binary,
+#if !NETSTANDARD2_0
+        [typeof(DateOnly)] = DbType.Date, [typeof(TimeOnly)] = DbType.Time,
+#endif
     };
 
     /// <summary>Per value type, a caller's conversion to what the database is given.</summary>

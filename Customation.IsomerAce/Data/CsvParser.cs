@@ -1,7 +1,9 @@
 using System.Buffers;
 using System.Numerics;
 using System.Runtime.InteropServices;
+#if !NETSTANDARD2_0
 using System.Runtime.Intrinsics;
+#endif
 using System.Runtime.CompilerServices;
 
 namespace Customation.IsomerAce.Data;
@@ -230,6 +232,7 @@ internal sealed class CsvParser
                     byte delimiter = _delimiter;
                     SearchValues<byte> stops = _stops;
 
+#if !NETSTANDARD2_0
                     if (Vector256.IsHardwareAccelerated)
                     {
                         // 32 bytes at a time: one bit per byte that is a delimiter, a quote or part of a
@@ -312,6 +315,7 @@ internal sealed class CsvParser
                     }
 
                 OneByOne:
+#endif
                     while (true)
                     {
                         if (pos == end)

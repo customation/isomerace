@@ -12,6 +12,7 @@ int changed = connection.Execute("update Product set Price = @Price where Id = @
 long count = connection.ExecuteScalar<long>("select count(*) from Product");
 
 await foreach (Product product in connection.QueryUnbufferedAsync<Product>(sql)) { ... }   // streamed
+await foreach (Order order in connection.QueryUnbufferedAsync<Order>(joinSql)) { ... }       // streamed, each order with its lines
 
 var rows = connection.Query<Product, Maker, (Product, Maker?)>(joinSql, (product, maker) => (product, maker));
 

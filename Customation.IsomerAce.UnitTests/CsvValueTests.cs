@@ -76,13 +76,44 @@ public sealed class CsvValueTests
 
     // ----- Dates -----
 
+#if !NETFRAMEWORK
     private static bool GeneralDateTime(string text, out DateTime value)
         => DateTime.TryParse(text, Invariant, DateTimeStyles.RoundtripKind, out value);
+#else
+    // .NET Framework throws for a fraction that rounds up past 9999-12-31; .NET reports a failure.
+    private static bool GeneralDateTime(string text, out DateTime value)
+    {
+        try
+        {
+            return DateTime.TryParse(text, Invariant, DateTimeStyles.RoundtripKind, out value);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            value = default;
+            return false;
+        }
+    }
+#endif
 
     private static bool SameDateTime(DateTime a, DateTime b) => a.Ticks == b.Ticks && a.Kind == b.Kind;
 
+#if !NETFRAMEWORK
     private static bool GeneralOffset(string text, out DateTimeOffset value)
         => DateTimeOffset.TryParse(text, Invariant, DateTimeStyles.AssumeUniversal, out value);
+#else
+    private static bool GeneralOffset(string text, out DateTimeOffset value)
+    {
+        try
+        {
+            return DateTimeOffset.TryParse(text, Invariant, DateTimeStyles.AssumeUniversal, out value);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            value = default;
+            return false;
+        }
+    }
+#endif
 
     private static bool SameOffset(DateTimeOffset a, DateTimeOffset b) => a.Ticks == b.Ticks && a.Offset == b.Offset;
 
@@ -134,6 +165,7 @@ public sealed class CsvValueTests
         }
     }
 
+#if NET8_0_OR_GREATER
     [Fact]
     public void DateOnlysAgreeWithTheGeneralParserOnKnownTexts()
     {
@@ -144,6 +176,7 @@ public sealed class CsvValueTests
                 (a, b) => a == b, "DateOnly");
         }
     }
+#endif
 
     /// <summary>A date text in one of the ISO forms, or near one: right most of the time, wrong in one place now and then.</summary>
     private static string RandomDateText(Random random)
@@ -212,9 +245,11 @@ public sealed class CsvValueTests
             string text = RandomDateText(random);
             Agrees(text, reader => reader.GetDateTime(0), GeneralDateTime, SameDateTime, "DateTime");
             Agrees(text, reader => reader.GetFieldValue<DateTimeOffset>(0), GeneralOffset, SameOffset, "DateTimeOffset");
+#if NET8_0_OR_GREATER
             Agrees(text, reader => reader.GetFieldValue<DateOnly>(0),
                 (string s, out DateOnly v) => DateOnly.TryParse(s, Invariant, DateTimeStyles.None, out v),
                 (a, b) => a == b, "DateOnly");
+#endif
         }
     }
 
@@ -263,8 +298,10 @@ public sealed class CsvValueTests
 
         foreach (string text in times)
         {
+#if NET8_0_OR_GREATER
             Agrees(text, reader => reader.GetFieldValue<TimeOnly>(0),
                 (string s, out TimeOnly v) => TimeOnly.TryParse(s, Invariant, DateTimeStyles.None, out v), (a, b) => a == b, "TimeOnly");
+#endif
         }
 
         string[] spans =
@@ -418,16 +455,82 @@ public sealed class CsvValueTests
         "0.1", "0.2", "0.30000000000000004", "16777217", "9007199254740993", "٣", "1e1000000000", "1e-1000000000",
     ];
 
+#if !NETFRAMEWORK
+    private static bool GeneralDouble(string text, out double value) => double.TryParse(text, NumberStyles.Float, Invariant, out value);
+
+    private static bool GeneralSingle(string text, out float value) => float.TryParse(text, NumberStyles.Float, Invariant, out value);
+#else
+    // On .NET Framework the reference is the framework's own parser, because the text of a float or double follows
+    // the runtime there. The library gives the same value as .NET 8 for what the framework parser gets wrong in
+    // plain sight: it reports a number too large for the type as a failure, reads "-0" as zero, and knows NaN and
+    // Infinity only in one spelling. So the reference is made to give infinity, a negative zero and the symbols
+    // that .NET 8 reads.
+    private static readonly HashSet<string> Symbols = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "NaN", "+NaN", "-NaN", "Infinity", "+Infinity", "-Infinity",
+    };
+
+    private static bool GeneralDouble(string text, out double value)
+    {
+        try
+        {
+            value = double.Parse(text, NumberStyles.Float, Invariant);
+            if (value == 0 && text.StartsWith("-", StringComparison.Ordinal))
+            {
+                value = -0.0;
+            }
+
+            return true;
+        }
+        catch (OverflowException)
+        {
+            value = text.StartsWith("-", StringComparison.Ordinal) ? double.NegativeInfinity : double.PositiveInfinity;
+            return true;
+        }
+        catch (FormatException)
+        {
+            value = text.Equals("-Infinity", StringComparison.OrdinalIgnoreCase) ? double.NegativeInfinity
+                : text.EndsWith("Infinity", StringComparison.OrdinalIgnoreCase) ? double.PositiveInfinity : double.NaN;
+            return Symbols.Contains(text);
+        }
+    }
+
+    private static bool GeneralSingle(string text, out float value)
+    {
+        try
+        {
+            value = float.Parse(text, NumberStyles.Float, Invariant);
+            if (value == 0 && text.StartsWith("-", StringComparison.Ordinal))
+            {
+                value = -0.0f;
+            }
+
+            return true;
+        }
+        catch (OverflowException)
+        {
+            value = text.StartsWith("-", StringComparison.Ordinal) ? float.NegativeInfinity : float.PositiveInfinity;
+            return true;
+        }
+        catch (FormatException)
+        {
+            value = text.Equals("-Infinity", StringComparison.OrdinalIgnoreCase) ? float.NegativeInfinity
+                : text.EndsWith("Infinity", StringComparison.OrdinalIgnoreCase) ? float.PositiveInfinity : float.NaN;
+            return Symbols.Contains(text);
+        }
+    }
+#endif
+
     [Fact]
     public void DoublesAndFloatsAgreeWithTheGeneralParser()
     {
         foreach (string text in FloatTexts)
         {
             Agrees(text, reader => reader.GetDouble(0),
-                (string s, out double v) => double.TryParse(s, NumberStyles.Float, Invariant, out v),
+                (string s, out double v) => GeneralDouble(s, out v),
                 (a, b) => BitConverter.DoubleToInt64Bits(a) == BitConverter.DoubleToInt64Bits(b) || (double.IsNaN(a) && double.IsNaN(b)), "Double");
             Agrees(text, reader => reader.GetFloat(0),
-                (string s, out float v) => float.TryParse(s, NumberStyles.Float, Invariant, out v),
+                (string s, out float v) => GeneralSingle(s, out v),
                 (a, b) => BitConverter.SingleToInt32Bits(a) == BitConverter.SingleToInt32Bits(b) || (float.IsNaN(a) && float.IsNaN(b)), "Single");
         }
     }
@@ -522,8 +625,10 @@ public sealed class CsvValueTests
         Assert.Throws<InvalidCastException>(() => reader.GetString(0));
         Assert.Throws<InvalidCastException>(() => reader.GetFieldValue<int>(0));
         Assert.Throws<InvalidCastException>(() => reader.GetFieldValue<DateTimeOffset>(0));
+#if NET8_0_OR_GREATER
         Assert.Throws<InvalidCastException>(() => reader.GetFieldValue<DateOnly>(0));
         Assert.Throws<InvalidCastException>(() => reader.GetFieldValue<TimeOnly>(0));
+#endif
         Assert.Throws<InvalidCastException>(() => reader.GetFieldValue<TimeSpan>(0));
         Assert.Equal(DBNull.Value, reader.GetFieldValue<object>(0));
     }
@@ -714,8 +819,36 @@ public sealed class CsvValueTests
         Assert.Equal(["1x", "2y"], seen);
     }
 
+    [Fact]
+    public void FloatingPointNumbersTooLargeForTheTypeAreInfinityAndNegativeZeroKeepsItsSign()
+    {
+        using CsvReader reader = Csv.Read(Stream("A,B,C,D,E,F\n1e999,-1e999,-0,-0.0,3.4028236E+38,-1e-999\n"));
+        Assert.True(reader.Read());
+
+        Assert.Equal(double.PositiveInfinity, reader.GetDouble(0));
+        Assert.Equal(double.NegativeInfinity, reader.GetDouble(1));
+        Assert.Equal(long.MinValue, BitConverter.DoubleToInt64Bits(reader.GetDouble(2)));
+        Assert.Equal(long.MinValue, BitConverter.DoubleToInt64Bits(reader.GetDouble(3)));
+        Assert.Equal(float.PositiveInfinity, reader.GetFloat(4));
+        Assert.Equal(long.MinValue, BitConverter.DoubleToInt64Bits(reader.GetDouble(5)));
+        Assert.Equal(double.PositiveInfinity, Mapper<Doubles>.Map(new DoubleTexts { Value = "1e999" }).Value);
+        Assert.Equal(long.MinValue, BitConverter.DoubleToInt64Bits(Mapper<Doubles>.Map(new DoubleTexts { Value = "-0" }).Value));
+    }
+
+    private sealed class DoubleTexts
+    {
+        public string? Value { get; set; }
+    }
+
+    private sealed class Doubles
+    {
+        public double Value { get; set; }
+    }
+
     // ----- Allocation -----
 
+#if NET8_0_OR_GREATER
+    // Left out on .NET Framework: the .NET Standard build reads floats, GUIDs, time spans, dates in other forms and numbers over 18 digits through strings.
     [Fact]
     public void ReadingAllocatesNothingPerRowOrField()
     {
@@ -764,6 +897,59 @@ public sealed class CsvValueTests
             }
         }
     }
+#endif
+
+#if NETFRAMEWORK
+    // The .NET Standard build reads whole numbers, plain decimals, booleans and ISO dates from the bytes. Floats, GUIDs,
+    // time spans, dates in other forms and numbers over 18 digits go through strings and allocate, so they are left out.
+    [Fact]
+    public void ReadingTheKindsReadFromBytesAllocatesNothingPerRowOrField()
+    {
+        StringBuilder text = new("Id,Big,Price,Moment,Flag,Note,Maybe\n");
+        for (int i = 0; i < 20_000; i++)
+        {
+            text.Append(i).Append(',').Append(9_000_000_000L + i).Append(',').Append(i).Append(".25,2026-01-02T03:04:05.1234567Z,")
+                .Append(i % 2 == 0 ? "true" : "false").Append(",\"say \"\"hi\"\" ").Append(i).Append("\",").Append(i % 3 == 0 ? "" : "7").Append('\n');
+        }
+
+        byte[] bytes = Bytes(text.ToString());
+
+        // A first pass makes everything compile; the second is measured.
+        for (int pass = 0; pass < 2; pass++)
+        {
+            using CsvReader reader = Csv.Read(new MemoryStream(bytes));
+            Assert.True(reader.Read());
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            long sum = 0;
+            int rows = 0;
+
+            do
+            {
+                sum += reader.GetInt32(0);
+                sum += reader.GetInt64(1);
+                sum += (long)reader.GetDecimal(2);
+                sum += reader.GetDateTime(3).Day;
+                sum += reader.GetFieldValue<DateTimeOffset>(3).Day;
+                sum += reader.GetBoolean(4) ? 1 : 0;
+                sum += reader.IsDBNull(6) ? 0 : reader.GetInt32(6);
+                rows++;
+            }
+            while (reader.Read());
+
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            Assert.Equal(20_000, rows);
+            Assert.True(sum > 0);
+
+            if (pass == 1)
+            {
+                // As for the other builds: one object per row would be 480,000 bytes at least, and the limit
+                // leaves room for what the runtime itself allocates on this thread now and then.
+                Assert.True(allocated < rows * 4, $"Allocated {allocated} bytes over {rows} rows");
+            }
+        }
+    }
+#endif
 
     [Fact]
     public void ReadAsyncCompletesAtOnceAndAllocatesNothingWhileTheBufferHoldsTheRow()
@@ -824,8 +1010,10 @@ public sealed class CsvValueTests
         public bool Flag { get; set; }
         public DateTime Moment { get; set; }
         public DateTimeOffset Stamp { get; set; }
+#if NET8_0_OR_GREATER
         public DateOnly Day { get; set; }
         public TimeOnly Clock { get; set; }
+#endif
         public TimeSpan Span { get; set; }
         public Guid Reference { get; set; }
         public string? Name { get; set; }
@@ -852,8 +1040,10 @@ public sealed class CsvValueTests
         Assert.Equal(DateTimeKind.Utc, row.Moment.Kind);
         Assert.Equal(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(2)), row.Stamp);
         Assert.Equal(TimeSpan.FromHours(2), row.Stamp.Offset);
+#if NET8_0_OR_GREATER
         Assert.Equal(new DateOnly(2026, 1, 2), row.Day);
         Assert.Equal(new TimeOnly(3, 4, 5), row.Clock);
+#endif
         Assert.Equal(new TimeSpan(1, 2, 3, 4), row.Span);
         Assert.Equal(Guid.Parse("7b0e4f0a-7d5f-4b53-9a0c-6b6f6b1d2c11"), row.Reference);
         Assert.Equal("Æble, \"fresh\"", row.Name);
@@ -882,7 +1072,11 @@ public sealed class CsvValueTests
         AssertFull(rows[1]);
     }
 
+#if NET8_0_OR_GREATER
     private sealed record Positional(int Id, string? Name, decimal Price, DateOnly Day, int? Maybe);
+#else
+    private sealed record Positional(int Id, string? Name, decimal Price, int? Maybe);
+#endif
 
     private struct Plain
     {
@@ -899,8 +1093,13 @@ public sealed class CsvValueTests
         const string Text = "Id,Name,Price,Day,Maybe,Field,A,B,C\n1,x,2.50,2026-01-02,,9,3,y,\n2,\"\",0.10,2026-02-03,5,8,4,,true\n";
 
         List<Positional> records = [.. Csv.Read<Positional>(Stream(Text))];
+#if NET8_0_OR_GREATER
         Assert.Equal(new Positional(1, "x", 2.50m, new DateOnly(2026, 1, 2), null), records[0]);
         Assert.Equal(new Positional(2, "", 0.10m, new DateOnly(2026, 2, 3), 5), records[1]);
+#else
+        Assert.Equal(new Positional(1, "x", 2.50m, null), records[0]);
+        Assert.Equal(new Positional(2, "", 0.10m, 5), records[1]);
+#endif
 
         List<Plain> structs = [.. Csv.Read<Plain>(Stream(Text))];
         Assert.Equal(2, structs.Count);
@@ -943,7 +1142,9 @@ public sealed class CsvValueTests
         public double? G { get; set; }
         public Level? H { get; set; }
         public string? I { get; set; }
+#if NET8_0_OR_GREATER
         public DateOnly? J { get; set; }
+#endif
         public DateTimeOffset? K { get; set; }
         public TimeSpan? L { get; set; }
     }
@@ -964,7 +1165,9 @@ public sealed class CsvValueTests
         Assert.Null(empty.G);
         Assert.Null(empty.H);
         Assert.Null(empty.I);
+#if NET8_0_OR_GREATER
         Assert.Null(empty.J);
+#endif
         Assert.Null(empty.K);
         Assert.Null(empty.L);
 
@@ -978,7 +1181,9 @@ public sealed class CsvValueTests
         Assert.Equal(1.5, full.G);
         Assert.Equal(Level.High, full.H);
         Assert.Equal("", full.I);
+#if NET8_0_OR_GREATER
         Assert.Equal(new DateOnly(2026, 1, 2), full.J);
+#endif
         Assert.Equal(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero), full.K);
         Assert.Equal(TimeSpan.FromSeconds(1), full.L);
     }
@@ -1359,9 +1564,13 @@ public sealed class CsvValueTests
             set => throw new NotSupportedException();
         }
 
-        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+        public override int Read(byte[] buffer, int offset, int count) => Take(buffer.AsSpan(offset, count));
 
-        public override int Read(Span<byte> buffer)
+#if !NETFRAMEWORK
+        public override int Read(Span<byte> buffer) => Take(buffer);
+#endif
+
+        private int Take(Span<byte> buffer)
         {
             int count = Math.Min(Math.Min(step, buffer.Length), bytes.Length - _position);
             bytes.AsSpan(_position, count).CopyTo(buffer);
@@ -1654,8 +1863,10 @@ public sealed class CsvValueTests
         public DateTime Local { get; set; }
         public DateTimeOffset Offset { get; set; }
         public DateTimeOffset Zero { get; set; }
+#if NET8_0_OR_GREATER
         public DateOnly Day { get; set; }
         public TimeOnly Clock { get; set; }
+#endif
         public DateTime? Maybe { get; set; }
         public DateTime Whole { get; set; }
     }
@@ -1680,8 +1891,10 @@ public sealed class CsvValueTests
         Local = new DateTime(2026, 6, 15, 12, 0, 0, DateTimeKind.Local).AddTicks(1234567),
         Offset = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromMinutes(330)).AddTicks(5),
         Zero = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero),
+#if NET8_0_OR_GREATER
         Day = new DateOnly(2026, 2, 28),
         Clock = new TimeOnly(13, 14, 15, 160),
+#endif
         Maybe = new DateTime(2020, 2, 29),
         Whole = new DateTime(2026, 1, 2),
     };
@@ -1698,8 +1911,10 @@ public sealed class CsvValueTests
         Assert.Equal(moments.Local.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz", Invariant), texts.Local);
         Assert.Equal("2026-01-02T03:04:05.0000005+05:30", texts.Offset);
         Assert.Equal("2026-01-02T03:04:05+00:00", texts.Zero);
+#if NET8_0_OR_GREATER
         Assert.Equal("2026-02-28", texts.Day);
         Assert.Equal("13:14:15.16", texts.Clock);
+#endif
         Assert.Equal("2020-02-29T00:00:00", texts.Maybe);
         Assert.Equal("2026-01-02T00:00:00", texts.Whole);
     }
@@ -1719,8 +1934,10 @@ public sealed class CsvValueTests
         Assert.Equal(moments.Offset.Offset, back.Offset.Offset);
         Assert.Equal(moments.Offset.Ticks, back.Offset.Ticks);
         Assert.Equal(moments.Zero, back.Zero);
+#if NET8_0_OR_GREATER
         Assert.Equal(moments.Day, back.Day);
         Assert.Equal(moments.Clock, back.Clock);
+#endif
         Assert.Equal(moments.Maybe, back.Maybe);
         Assert.Equal(moments.Whole.Ticks, back.Whole.Ticks);
     }
@@ -1756,12 +1973,18 @@ public sealed class CsvValueTests
             Assert.Equal(edge.Kind, back.Plain.Kind);
         }
 
+#if NET8_0_OR_GREATER
         MomentTexts extremes = Mapper<MomentTexts>.Map(
             new Moments { Offset = DateTimeOffset.MinValue, Zero = DateTimeOffset.MaxValue, Day = DateOnly.MaxValue, Clock = TimeOnly.MaxValue });
+#else
+        MomentTexts extremes = Mapper<MomentTexts>.Map(new Moments { Offset = DateTimeOffset.MinValue, Zero = DateTimeOffset.MaxValue });
+#endif
 
         Assert.Equal("0001-01-01T00:00:00+00:00", extremes.Offset);
         Assert.Equal("9999-12-31T23:59:59.9999999+00:00", extremes.Zero);
+#if NET8_0_OR_GREATER
         Assert.Equal("9999-12-31", extremes.Day);
         Assert.Equal("23:59:59.9999999", extremes.Clock);
+#endif
     }
 }

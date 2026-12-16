@@ -24,8 +24,7 @@ namespace Customation.IsomerAce.Data;
 /// Where <c>T</c> collects from the rows (a join into orders that each hold
 /// their lines, see <see cref="Mapper{TTarget}"/>), "row" below reads
 /// "object": all the objects, the first object with everything it holds, the
-/// only object. An unbuffered query cannot hand out such objects and throws
-/// <see cref="NotSupportedException"/>.
+/// only object. An unbuffered query folds the rows as they come.
 /// </para>
 /// </remarks>
 public static partial class DbConnectionExtensions
@@ -55,8 +54,14 @@ public static partial class DbConnectionExtensions
         bool close = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try
         {
-            await using DbCommand command = CreateCommand(connection, sql, param, transaction, commandTimeout, commandType);
-            await using DbDataReader reader = await command
+#if !NETSTANDARD2_0
+            await
+#endif
+            using DbCommand command = CreateCommand(connection, sql, param, transaction, commandTimeout, commandType);
+#if !NETSTANDARD2_0
+            await
+#endif
+            using DbDataReader reader = await command
                 .ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken).ConfigureAwait(false);
             return await RowMappers<T>.MapAllAsync(reader, cancellationToken).ConfigureAwait(false);
         }
@@ -70,8 +75,19 @@ public static partial class DbConnectionExtensions
     /// Runs a query and hands out its rows one at a time, as they are read.
     /// The connection is in use until the enumeration ends or is disposed.
     /// </summary>
-    /// <exception cref="NotSupportedException">
-    /// <typeparamref name="T"/> is collected from several rows of this result. Thrown when the enumeration starts.
+    /// <remarks>
+    /// Where <typeparamref name="T"/> is collected from several rows (see
+    /// <see cref="Mapper{TTarget}"/>), the rows are folded as they come. An object
+    /// is handed out when the rows of the next object begin, and the last one
+    /// when the rows end, so memory does not grow with the result: the object
+    /// being made and the one last handed out are held, and one key per
+    /// object handed out, so that none is handed out twice. The rows of one
+    /// object must come together, in any order among themselves; the objects
+    /// need not be in order of their keys. <c>Query</c> takes rows in any order.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The rows of an object do not come together: its key came again after the object was handed out.
+    /// Thrown from the enumeration at that row, after the objects before it.
     /// </exception>
     public static IEnumerable<T> QueryUnbuffered<T>(this DbConnection connection, string sql, object? param = null,
         DbTransaction? transaction = null, int? commandTimeout = null, CommandType? commandType = null)
@@ -81,11 +97,20 @@ public static partial class DbConnectionExtensions
         {
             using DbCommand command = CreateCommand(connection, sql, param, transaction, commandTimeout, commandType);
             using DbDataReader reader = command.ExecuteReader(CommandBehavior.SingleResult);
-            Func<DbDataReader, T> map = Unfolded<T>(reader);
 
-            while (reader.Read())
+            RowStream<T> rows = RowMappers<T>.Stream(reader);
+
+            for (rows.Check(); reader.Read(); rows.Check())
             {
-                yield return map(reader);
+                if (rows.Row(reader, out T item))
+                {
+                    yield return item;
+                }
+            }
+
+            if (rows.End(out T last))
+            {
+                yield return last;
             }
         }
         finally
@@ -98,8 +123,19 @@ public static partial class DbConnectionExtensions
     /// Runs a query and hands out its rows one at a time, as they are read.
     /// The connection is in use until the enumeration ends or is disposed.
     /// </summary>
-    /// <exception cref="NotSupportedException">
-    /// <typeparamref name="T"/> is collected from several rows of this result. Thrown when the enumeration starts.
+    /// <remarks>
+    /// Where <typeparamref name="T"/> is collected from several rows (see
+    /// <see cref="Mapper{TTarget}"/>), the rows are folded as they come. An object
+    /// is handed out when the rows of the next object begin, and the last one
+    /// when the rows end, so memory does not grow with the result: the object
+    /// being made and the one last handed out are held, and one key per
+    /// object handed out, so that none is handed out twice. The rows of one
+    /// object must come together, in any order among themselves; the objects
+    /// need not be in order of their keys. <c>Query</c> takes rows in any order.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The rows of an object do not come together: its key came again after the object was handed out.
+    /// Thrown from the enumeration at that row, after the objects before it.
     /// </exception>
     public static async IAsyncEnumerable<T> QueryUnbufferedAsync<T>(this DbConnection connection, string sql,
         object? param = null, DbTransaction? transaction = null, int? commandTimeout = null, CommandType? commandType = null,
@@ -108,14 +144,29 @@ public static partial class DbConnectionExtensions
         bool close = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try
         {
-            await using DbCommand command = CreateCommand(connection, sql, param, transaction, commandTimeout, commandType);
-            await using DbDataReader reader = await command
+#if !NETSTANDARD2_0
+            await
+#endif
+            using DbCommand command = CreateCommand(connection, sql, param, transaction, commandTimeout, commandType);
+#if !NETSTANDARD2_0
+            await
+#endif
+            using DbDataReader reader = await command
                 .ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken).ConfigureAwait(false);
-            Func<DbDataReader, T> map = Unfolded<T>(reader);
 
-            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            RowStream<T> rows = RowMappers<T>.Stream(reader);
+
+            for (rows.Check(); await reader.ReadAsync(cancellationToken).ConfigureAwait(false); rows.Check())
             {
-                yield return map(reader);
+                if (rows.Row(reader, out T item))
+                {
+                    yield return item;
+                }
+            }
+
+            if (rows.End(out T last))
+            {
+                yield return last;
             }
         }
         finally
@@ -222,11 +273,17 @@ public static partial class DbConnectionExtensions
         {
             if (!IsBatch(param))
             {
-                await using DbCommand single = CreateCommand(connection, sql, param, transaction, commandTimeout, commandType);
+#if !NETSTANDARD2_0
+                await
+#endif
+                using DbCommand single = CreateCommand(connection, sql, param, transaction, commandTimeout, commandType);
                 return await single.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            await using DbCommand command = CreateCommand(connection, sql, null, transaction, commandTimeout, commandType);
+#if !NETSTANDARD2_0
+            await
+#endif
+            using DbCommand command = CreateCommand(connection, sql, null, transaction, commandTimeout, commandType);
             int total = 0;
 
             foreach (object? one in (IEnumerable)param!)
@@ -273,7 +330,10 @@ public static partial class DbConnectionExtensions
         bool close = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try
         {
-            await using DbCommand command = CreateCommand(connection, sql, param, transaction, commandTimeout, commandType);
+#if !NETSTANDARD2_0
+            await
+#endif
+            using DbCommand command = CreateCommand(connection, sql, param, transaction, commandTimeout, commandType);
             return Scalar<T>(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
         }
         finally
@@ -365,8 +425,14 @@ public static partial class DbConnectionExtensions
         bool close = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try
         {
-            await using DbCommand command = CreateCommand(connection, sql, param, transaction, commandTimeout, commandType);
-            await using DbDataReader reader = await command
+#if !NETSTANDARD2_0
+            await
+#endif
+            using DbCommand command = CreateCommand(connection, sql, param, transaction, commandTimeout, commandType);
+#if !NETSTANDARD2_0
+            await
+#endif
+            using DbDataReader reader = await command
                 .ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken).ConfigureAwait(false);
             Func<DbDataReader, TResult> read = rowReader(reader);
             List<TResult> list = [];
@@ -437,8 +503,14 @@ public static partial class DbConnectionExtensions
         bool close = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try
         {
-            await using DbCommand command = CreateCommand(connection, sql, param, transaction, commandTimeout, commandType);
-            await using DbDataReader reader = await command
+#if !NETSTANDARD2_0
+            await
+#endif
+            using DbCommand command = CreateCommand(connection, sql, param, transaction, commandTimeout, commandType);
+#if !NETSTANDARD2_0
+            await
+#endif
+            using DbDataReader reader = await command
                 .ExecuteReaderAsync(Behavior<T>(rows), cancellationToken).ConfigureAwait(false);
 
             if (RowMappers<T>.Folds(reader))
@@ -480,17 +552,6 @@ public static partial class DbConnectionExtensions
             : rows >= RowCount.Single && folded.Count > 1 ? throw MoreThanOne()
             : folded[0];
 
-    /// <summary>
-    /// The method for one row at a time, for results that are handed out as
-    /// they are read. A result that is folded has no object ready until its
-    /// last row is read.
-    /// </summary>
-    private static Func<DbDataReader, T> Unfolded<T>(DbDataReader reader)
-        => RowMappers<T>.Folds(reader)
-            ? throw new NotSupportedException(
-                $"{typeof(T).Name} is collected from several rows of this result, which an unbuffered query cannot do. Use Query.")
-            : RowMappers<T>.For(reader);
-
     private static T NoRow<T>(RowCount rows)
         => rows is RowCount.FirstOrDefault or RowCount.SingleOrDefault
             ? default!
@@ -506,7 +567,11 @@ public static partial class DbConnectionExtensions
     /// </summary>
     private static int[] SplitPoints(DbDataReader reader, string splitOn, int count)
     {
+#if NETSTANDARD2_0
+        string[] names = splitOn.Split(',').Select(name => name.Trim()).Where(name => name.Length > 0).ToArray();
+#else
         string[] names = splitOn.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+#endif
         if (names.Length == 0)
         {
             throw new ArgumentException("splitOn names no column.", nameof(splitOn));

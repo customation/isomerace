@@ -36,7 +36,11 @@ namespace Customation.IsomerAce.Data;
 /// <see cref="GetString"/> and <see cref="GetValue"/> return.
 /// </para>
 /// </remarks>
+#if NETSTANDARD2_0
+public sealed class CsvReader : DbDataReader, IAsyncDisposable
+#else
 public sealed class CsvReader : DbDataReader
+#endif
 {
     /// <summary>The longest field, in bytes, that a date, time or GUID is parsed from without allocating.</summary>
     private const int CharScratch = 64;
@@ -230,8 +234,10 @@ public sealed class CsvReader : DbDataReader
             || type == typeof(DateTime)
             || type == typeof(Guid)
             || type == typeof(DateTimeOffset)
+#if !NETSTANDARD2_0
             || type == typeof(DateOnly)
             || type == typeof(TimeOnly)
+#endif
             || type == typeof(TimeSpan);
 
     /// <summary>Moves to the next row.</summary>
@@ -552,9 +558,26 @@ public sealed class CsvReader : DbDataReader
 
     /// <summary>The field as a GUID, in any of the formats <see cref="Guid.Parse(string)"/> takes.</summary>
     public override Guid GetGuid(int ordinal)
-        => Guid.TryParse(Typed(ordinal, nameof(Guid)), out Guid value)
-            ? value
-            : throw NotValid(ordinal, nameof(Guid));
+    {
+        ReadOnlySpan<byte> text = Typed(ordinal, nameof(Guid));
+
+#if NET10_0_OR_GREATER
+        if (Guid.TryParse(text, out Guid value))
+        {
+            return value;
+        }
+#else
+        // Before .NET 10 a GUID is parsed from characters only.
+        Span<char> scratch = stackalloc char[CharScratch];
+
+        if (Guid.TryParse(Chars(text, scratch, ordinal), out Guid value))
+        {
+            return value;
+        }
+#endif
+
+        throw NotValid(ordinal, nameof(Guid));
+    }
 
     /// <summary>The field as one character; spaces are not removed.</summary>
     public override char GetChar(int ordinal)
@@ -584,7 +607,7 @@ public sealed class CsvReader : DbDataReader
     /// <summary>
     /// The field as <typeparamref name="T"/>, parsed directly for every type
     /// the typed getters have and for <see cref="DateTimeOffset"/>,
-    /// <see cref="DateOnly"/>, <see cref="TimeOnly"/> and <see cref="TimeSpan"/>,
+    /// <see cref="T:System.DateOnly"/>, <see cref="T:System.TimeOnly"/> and <see cref="TimeSpan"/>,
     /// without boxing. <see cref="string"/> is <see cref="GetString"/> and
     /// <see cref="object"/> is <see cref="GetValue"/>.
     /// </summary>
@@ -658,6 +681,7 @@ public sealed class CsvReader : DbDataReader
             return Unsafe.As<DateTimeOffset, T>(ref value);
         }
 
+#if !NETSTANDARD2_0
         if (typeof(T) == typeof(DateOnly))
         {
             DateOnly value = GetDateOnly(ordinal);
@@ -669,6 +693,7 @@ public sealed class CsvReader : DbDataReader
             TimeOnly value = GetTimeOnly(ordinal);
             return Unsafe.As<TimeOnly, T>(ref value);
         }
+#endif
 
         if (typeof(T) == typeof(TimeSpan))
         {
@@ -709,10 +734,17 @@ public sealed class CsvReader : DbDataReader
     }
 
     /// <summary>As <see cref="Close"/>, disposing the stream without blocking.</summary>
+#if NETSTANDARD2_0
+    public Task CloseAsync() => DisposeAsync().AsTask();
+
+    /// <summary>As <see cref="Close"/>, disposing the stream without blocking.</summary>
+    public ValueTask DisposeAsync() => Closing() ? _parser.DisposeAsync() : default;
+#else
     public override Task CloseAsync() => DisposeAsync().AsTask();
 
     /// <summary>As <see cref="Close"/>, disposing the stream without blocking.</summary>
     public override ValueTask DisposeAsync() => Closing() ? _parser.DisposeAsync() : default;
+#endif
 
     private DateTimeOffset GetDateTimeOffset(int ordinal)
     {
@@ -735,6 +767,7 @@ public sealed class CsvReader : DbDataReader
             : throw NotValid(ordinal, nameof(DateTimeOffset));
     }
 
+#if !NETSTANDARD2_0
     private DateOnly GetDateOnly(int ordinal)
     {
         ReadOnlySpan<byte> text = Typed(ordinal, nameof(DateOnly));
@@ -758,6 +791,7 @@ public sealed class CsvReader : DbDataReader
             ? value
             : throw NotValid(ordinal, nameof(TimeOnly));
     }
+#endif
 
     private TimeSpan GetTimeSpan(int ordinal)
     {

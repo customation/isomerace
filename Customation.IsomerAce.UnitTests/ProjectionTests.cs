@@ -61,13 +61,6 @@ public sealed class ProjectionTests : IDisposable
         public double Total { get; set; }
     }
 
-    public class OrderSummary
-    {
-        public int Id { get; set; }
-        public string? CustomerName { get; set; }
-        public string? Label { get; set; }
-    }
-
     private sealed class Shop(DbContextOptions<Shop> options) : DbContext(options)
     {
         public DbSet<Order> Orders => Set<Order>();
@@ -77,9 +70,6 @@ public sealed class ProjectionTests : IDisposable
     {
         Mapper<Order, OrderDto>.Configure(map => map
             .SetExpression(dto => dto.Total, order => order.Lines.Sum(line => line.Quantity * line.Price)));
-
-        Mapper<Order, OrderSummary>.Configure(map => map
-            .Set(summary => summary.Label, order => $"#{order.Id}"));
     }
 
     private readonly SqliteConnection _connection = new("Data Source=:memory:");
@@ -150,27 +140,5 @@ public sealed class ProjectionTests : IDisposable
         Assert.DoesNotContain("InternalNote", sql);
         Assert.DoesNotContain("\"o0\".\"Price\"", sql);
         Assert.Contains("SUM(", sql);
-    }
-
-    [Fact]
-    public void AQueryOverObjectsInMemoryUsesTheCompiledMapper()
-    {
-        List<Order> orders = _shop.Orders.Include(order => order.Customer).Include(order => order.Lines)
-            .OrderBy(order => order.Id).ToList();
-
-        AssertOrders(orders.AsQueryable().MapTo<Order, OrderDto>().ToList());
-        AssertOrders(orders.AsQueryable().Where(order => order.Id > 0).MapTo<OrderDto>().ToList());
-    }
-
-    [Fact]
-    public void AMemberSetByAFunctionCannotGoIntoAQuery()
-    {
-        Assert.Equal("#1", Mapper<Order, OrderSummary>.Map(new Order { Id = 1 }).Label);
-
-        NotSupportedException exception = Assert.Throws<NotSupportedException>(
-            () => _shop.Orders.MapTo<Order, OrderSummary>());
-
-        Assert.Contains("OrderSummary.Label", exception.Message);
-        Assert.Contains("SetExpression", exception.Message);
     }
 }

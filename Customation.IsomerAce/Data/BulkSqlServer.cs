@@ -54,7 +54,10 @@ internal static class BulkSqlServer
     /// <summary>As <see cref="Run"/>, without blocking.</summary>
     public static async Task RunAsync(DbTransaction transaction, string sql, CancellationToken cancellationToken)
     {
-        await using DbCommand command = Command(transaction, sql);
+#if !NETSTANDARD2_0
+        await
+#endif
+        using DbCommand command = Command(transaction, sql);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 

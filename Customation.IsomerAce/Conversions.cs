@@ -28,11 +28,13 @@ internal static class Conversions
     private static readonly Dictionary<(Type From, Type To), MethodInfo> Fixed = new()
     {
         [(typeof(byte[]), typeof(Guid))] = Method(nameof(GuidFromBytes)),
+#if !NETSTANDARD2_0
         [(typeof(DateTime), typeof(DateOnly))] = typeof(DateOnly).GetMethod(nameof(DateOnly.FromDateTime))!,
         [(typeof(DateTime), typeof(TimeOnly))] = typeof(TimeOnly).GetMethod(nameof(TimeOnly.FromDateTime))!,
         [(typeof(TimeSpan), typeof(TimeOnly))] = typeof(TimeOnly).GetMethod(nameof(TimeOnly.FromTimeSpan))!,
         [(typeof(DateOnly), typeof(DateTime))] = Method(nameof(DateTimeFromDateOnly)),
         [(typeof(TimeOnly), typeof(TimeSpan))] = Method(nameof(TimeSpanFromTimeOnly)),
+#endif
         [(typeof(DateTime), typeof(DateTimeOffset))] = Method(nameof(DateTimeOffsetFromDateTime)),
         [(typeof(DateTimeOffset), typeof(DateTime))] = Method(nameof(DateTimeFromDateTimeOffset)),
         [(typeof(Guid), typeof(byte[]))] = Method(nameof(BytesFromGuid)),
@@ -195,21 +197,36 @@ internal static class Conversions
     /// first into local time. A <see cref="DateTimeOffset"/> without an
     /// offset is taken as UTC, so that text means the same on every machine.
     /// </summary>
-    public static T Parse<T>(string text) where T : IParsable<T>
+    public static T Parse<T>(string text)
+#if !NETSTANDARD2_0
+        where T : IParsable<T>
+#endif
     {
         if (typeof(T) == typeof(DateTime))
         {
+#if NETSTANDARD2_0
+            DateTime date = Utf8Text.ParseDateTime(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+#else
             DateTime date = DateTime.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+#endif
             return Unsafe.As<DateTime, T>(ref date);
         }
 
         if (typeof(T) == typeof(DateTimeOffset))
         {
+#if NETSTANDARD2_0
+            DateTimeOffset date = Utf8Text.ParseDateTimeOffset(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal);
+#else
             DateTimeOffset date = DateTimeOffset.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal);
+#endif
             return Unsafe.As<DateTimeOffset, T>(ref date);
         }
 
+#if NETSTANDARD2_0
+        return TextParsers.Parse<T>(text);
+#else
         return T.Parse(text, CultureInfo.InvariantCulture);
+#endif
     }
 
     public static TEnum ParseEnum<TEnum>(string name) where TEnum : struct, Enum
@@ -238,6 +255,18 @@ internal static class Conversions
             return Unsafe.As<T, DateTimeOffset>(ref value).ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz", CultureInfo.InvariantCulture);
         }
 
+#if NETSTANDARD2_0
+        // This runtime writes 15 digits (float: 7), which does not read back as the same number.
+        if (typeof(T) == typeof(double))
+        {
+            return FloatingPointText.ToText(Unsafe.As<T, double>(ref value));
+        }
+
+        if (typeof(T) == typeof(float))
+        {
+            return FloatingPointText.ToText(Unsafe.As<T, float>(ref value));
+        }
+#else
         if (typeof(T) == typeof(DateOnly))
         {
             return Unsafe.As<T, DateOnly>(ref value).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -247,6 +276,7 @@ internal static class Conversions
         {
             return Unsafe.As<T, TimeOnly>(ref value).ToString("HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture);
         }
+#endif
 
         return value is IFormattable formattable
             ? formattable.ToString(null, CultureInfo.InvariantCulture)
@@ -255,9 +285,11 @@ internal static class Conversions
 
     public static Guid GuidFromBytes(byte[] bytes) => new(bytes);
 
+#if !NETSTANDARD2_0
     public static DateTime DateTimeFromDateOnly(DateOnly date) => date.ToDateTime(TimeOnly.MinValue);
 
     public static TimeSpan TimeSpanFromTimeOnly(TimeOnly time) => time.ToTimeSpan();
+#endif
 
     /// <summary>As .NET converts: UTC stays UTC, anything else is taken as local time.</summary>
     public static DateTimeOffset DateTimeOffsetFromDateTime(DateTime dateTime) => new(dateTime);
@@ -269,6 +301,9 @@ internal static class Conversions
 
     private static bool IsParsable(Type type)
     {
+#if NETSTANDARD2_0
+        return TextParsers.IsParsable(type);
+#else
         foreach (Type implemented in type.GetInterfaces())
         {
             if (implemented.IsGenericType
@@ -280,6 +315,7 @@ internal static class Conversions
         }
 
         return false;
+#endif
     }
 
     private static MethodInfo Method(string name) => typeof(Conversions).GetMethod(name)!;

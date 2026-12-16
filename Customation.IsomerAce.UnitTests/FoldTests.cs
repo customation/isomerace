@@ -190,8 +190,13 @@ public sealed class FoldTests : IDisposable
     }
 
     [Fact]
-    public void AnUnbufferedQueryCannotFold()
-        => Assert.Throws<NotSupportedException>(() => _connection.QueryUnbuffered<Order>(OrdersWithLines).ToList());
+    public void AnUnbufferedQueryFoldsAsItGoes()
+    {
+        List<Order> orders = [.. _connection.QueryUnbuffered<Order>(OrdersWithLines + " order by o.Id, l.Id")];
+
+        Assert.Equal([1, 2, 3], orders.Select(order => order.Id));
+        Assert.Equal([[10, 11], [12], []], orders.Select(order => order.Lines.Select(line => line.Id).ToArray()));
+    }
 
     // ---- Flat objects and dictionaries fold like rows.
 

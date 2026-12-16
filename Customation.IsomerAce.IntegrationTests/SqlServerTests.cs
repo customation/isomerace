@@ -34,8 +34,14 @@ public sealed class SqlServerTests : IDisposable
         public char Letter { get; set; }
         public DateTime Old { get; set; }
         public DateTime Precise { get; set; }
+#if NET8_0_OR_GREATER
         public DateOnly Day { get; set; }
         public TimeOnly Clock { get; set; }
+#else
+        // .NET Framework has no DateOnly or TimeOnly: the columns hold a date and a time of day as DateTime and TimeSpan.
+        public DateTime Day { get; set; }
+        public TimeSpan Clock { get; set; }
+#endif
         public TimeSpan Span { get; set; }
         public DateTimeOffset Moment { get; set; }
         public Guid Reference { get; set; }
@@ -71,8 +77,13 @@ public sealed class SqlServerTests : IDisposable
         Letter = 'x',
         Old = new DateTime(2011, 9, 8, 13, 1, 56),
         Precise = new DateTime(2026, 12, 15, 10, 30, 0).AddTicks(1234567),
+#if NET8_0_OR_GREATER
         Day = new DateOnly(2026, 12, 15),
         Clock = new TimeOnly(13, 1, 56),
+#else
+        Day = new DateTime(2026, 12, 15),
+        Clock = new TimeSpan(13, 1, 56),
+#endif
         Span = new TimeSpan(7, 8, 9),
         Moment = new DateTimeOffset(2026, 12, 15, 10, 30, 0, TimeSpan.FromHours(1)),
         Reference = Guid.Parse("7b0e4f0a-7d5f-4b53-9a0c-6b6f6b1d2c11"),
@@ -155,7 +166,11 @@ public sealed class SqlServerTests : IDisposable
         _connection.Execute(Insert, Expected);
 
         Assert.Equal(Kind.Tool, _connection.ExecuteScalar<Kind>("select Kind from #Sample"));
+#if NET8_0_OR_GREATER
         Assert.Equal(Expected.Day, await _connection.QuerySingleAsync<DateOnly>("select Day from #Sample"));
+#else
+        Assert.Equal(Expected.Day, await _connection.QuerySingleAsync<DateTime>("select Day from #Sample"));
+#endif
         Assert.Equal(Expected.Moment, _connection.QuerySingle<DateTimeOffset>("select Moment from #Sample"));
         Assert.Equal((1, "Ærlig æble", (decimal?)149.9012m), _connection.QuerySingle<(int, string, decimal?)>(
             "select Id, Name, Amount from #Sample"));
@@ -263,6 +278,45 @@ public sealed class SqlServerTests : IDisposable
 
         Assert.Equal(["Anvil", "Manual"], streamed);
     }
+
+    private class Brand
+    {
+        public int Id { get; set; }
+
+        public string? Name { get; set; }
+
+        public List<Ware> Products { get; set; } = [];
+    }
+
+    private class Ware
+    {
+        public int Id { get; set; }
+
+        public string? Name { get; set; }
+    }
+
+    [Fact]
+    public async Task AnUnbufferedQueryFoldsAJoinAsTheBufferedOneDoes()
+    {
+        _connection.Execute("insert into #Maker values (2, N'Bolt'); insert into #Product values (3, N'Hammer', 1);");
+        const string sql = """
+            select m.Id, m.Name, p.Id as ProductsId, p.Name as ProductsName
+            from #Maker m left join #Product p on p.MakerId = m.Id order by m.Id, p.Id
+            """;
+
+        List<Brand> buffered = _connection.Query<Brand>(sql);
+        List<Brand> streamed = [];
+        await foreach (Brand brand in _connection.QueryUnbufferedAsync<Brand>(sql))
+        {
+            streamed.Add(brand);
+        }
+
+        Assert.Equal(["1:Acme[1:Anvil,3:Hammer]", "2:Bolt[]"], streamed.Select(Shape));
+        Assert.Equal(buffered.Select(Shape), streamed.Select(Shape));
+    }
+
+    private static string Shape(Brand brand)
+        => $"{brand.Id}:{brand.Name}[{string.Join(",", brand.Products.Select(ware => $"{ware.Id}:{ware.Name}"))}]";
 
     private class Town
     {

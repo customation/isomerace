@@ -228,8 +228,14 @@ public static partial class DbConnectionExtensions
         {
             TableColumn[] destination;
 
-            await using (DbCommand command = CreateCommand(connection, BulkPlan.SchemaQuery(table), null, transaction, commandTimeout, null))
-            await using (DbDataReader schema = await command
+#if !NETSTANDARD2_0
+            await
+#endif
+            using (DbCommand command = CreateCommand(connection, BulkPlan.SchemaQuery(table), null, transaction, commandTimeout, null))
+#if !NETSTANDARD2_0
+            await
+#endif
+            using (DbDataReader schema = await command
                 .ExecuteReaderAsync(CommandBehavior.SchemaOnly, cancellationToken).ConfigureAwait(false))
             {
                 destination = BulkPlan.Destination(connection, schema);
@@ -295,7 +301,10 @@ public static partial class DbConnectionExtensions
     {
         ArgumentNullException.ThrowIfNull(rows);
 
-        await using ObjectReader<T> reader = new(rows);
+#if !NETSTANDARD2_0
+        await
+#endif
+        using ObjectReader<T> reader = new(rows);
         return await BulkInsertAsync(connection, table, reader, transaction, commandTimeout, keepIdentity, cancellationToken)
             .ConfigureAwait(false);
     }

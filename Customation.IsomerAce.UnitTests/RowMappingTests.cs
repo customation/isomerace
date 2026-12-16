@@ -117,7 +117,10 @@ public class RowMappingTests
     [Fact]
     public async Task MapsFromDataReaderAsync()
     {
-        await using DbDataReader reader = CustomerTable().CreateDataReader();
+#if !NETFRAMEWORK
+        await
+#endif
+        using DbDataReader reader = CustomerTable().CreateDataReader();
 
         List<Customer> customers = await Mapper<Customer>.MapAllAsync(reader);
 

@@ -1,5 +1,6 @@
 using System.Data;
 using System.Data.Common;
+using System.Runtime.CompilerServices;
 
 namespace Customation.IsomerAce.Data;
 
@@ -257,6 +258,16 @@ internal static class RowMappers<T>
         }
 
         return list;
+    }
+
+    /// <summary>
+    /// The objects of the rows of <paramref name="reader"/>, to be taken one
+    /// row at a time: see <see cref="RowStream{T}"/>.
+    /// </summary>
+    public static RowStream<T> Stream(DbDataReader reader)
+    {
+        Entry<DbDataReader> entry = Find(reader, 0, reader.FieldCount);
+        return entry.Fold is { } fold ? new RowStream<T>(fold) : new RowStream<T>(entry.Map);
     }
 
     /// <summary>

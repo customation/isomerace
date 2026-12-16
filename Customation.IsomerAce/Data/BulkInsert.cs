@@ -478,8 +478,14 @@ internal static class BulkPlan
             return columns;
         }
 
-        await using DbCommand command = CatalogCommand(connection, table, transaction, commandTimeout);
-        await using DbDataReader catalog = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+#if !NETSTANDARD2_0
+        await
+#endif
+        using DbCommand command = CatalogCommand(connection, table, transaction, commandTimeout);
+#if !NETSTANDARD2_0
+        await
+#endif
+        using DbDataReader catalog = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         Dictionary<string, (bool Generated, bool Computed)> flags = new(StringComparer.Ordinal);
 
         while (await catalog.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -600,6 +606,15 @@ internal static class BulkPlan
                 + $"({type.Name}) of {table}: there is no conversion from {sourceType.Name} to {type.Name}.");
         }
 
+#if NETSTANDARD2_0
+        // A column declared date holds the day only. Where there is no DateOnly to write, the day is written as the text it would give.
+        if (type == typeof(string) && StandardTypes.IsDate(destination.DataTypeName) && (Nullable.GetUnderlyingType(sourceType) ?? sourceType) == typeof(DateTime))
+        {
+            return new ReferenceBulkColumn<string>(destination.Name, destination.DataTypeName, ordinal, table, name, sourceType,
+                reader => reader.IsDBNull(ordinal) ? null : reader.GetDateTime(ordinal).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+#endif
         string method = type.IsValueType
             ? passed ? nameof(PassedValue) : nameof(ConvertedValue)
             : passed ? nameof(PassedReference) : nameof(ConvertedReference);
@@ -693,12 +708,23 @@ internal static class StandardTypes
         ["datetime2"] = typeof(DateTime),
         ["smalldatetime"] = typeof(DateTime),
         ["timestamp"] = typeof(DateTime),
+#if !NETSTANDARD2_0
         ["date"] = typeof(DateOnly),
+#endif
         ["uuid"] = typeof(Guid),
         ["guid"] = typeof(Guid),
         ["uniqueidentifier"] = typeof(Guid),
     }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
+#if NETSTANDARD2_0
+    /// <summary>Whether a database type name is <c>date</c>, ignoring case and anything in parentheses.</summary>
+    public static bool IsDate(string dataTypeName)
+    {
+        int open = dataTypeName.IndexOf('(', StringComparison.Ordinal);
+        return string.Equals((open < 0 ? dataTypeName : dataTypeName[..open]).Trim(), "date", StringComparison.OrdinalIgnoreCase);
+    }
+
+#endif
     /// <summary>
     /// The type for a database type name, ignoring case and anything in
     /// parentheses (<c>decimal(10,2)</c>); null when the name is not a standard one.
@@ -758,10 +784,16 @@ internal static class BulkStatements
     public static async Task<long> WriteAsync(DbConnection connection, string table, BulkColumn[] columns, DbDataReader source,
         DbTransaction? transaction, int? commandTimeout, CancellationToken cancellationToken)
     {
-        await using DbTransaction? own = transaction == null
+#if !NETSTANDARD2_0
+        await
+#endif
+        using DbTransaction? own = transaction == null
             ? await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false)
             : null;
-        await using DbCommand command = Command(connection, table, columns, transaction ?? own, commandTimeout);
+#if !NETSTANDARD2_0
+        await
+#endif
+        using DbCommand command = Command(connection, table, columns, transaction ?? own, commandTimeout);
         DbParameter[] parameters = Parameters(command, columns.Length);
 
         try

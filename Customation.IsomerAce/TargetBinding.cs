@@ -99,7 +99,11 @@ internal static class TargetBinding
     private static readonly HashSet<Type> ScalarTypes =
     [
         typeof(string), typeof(decimal), typeof(DateTime), typeof(DateTimeOffset), typeof(TimeSpan),
-        typeof(Guid), typeof(DateOnly), typeof(TimeOnly), typeof(byte[]), typeof(object),
+        typeof(Guid),
+#if !NETSTANDARD2_0
+        typeof(DateOnly), typeof(TimeOnly),
+#endif
+        typeof(byte[]), typeof(object),
     ];
 
     /// <summary>

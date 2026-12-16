@@ -24,7 +24,9 @@ public sealed class SqliteTests : IDisposable
         public double Weight { get; set; }
         public bool InStock { get; set; }
         public DateTime Added { get; set; }
+#if NET8_0_OR_GREATER
         public DateOnly? Discontinued { get; set; }
+#endif
         public Guid Reference { get; set; }
         public Kind Kind { get; set; }
         public Kind? SecondKind { get; set; }
@@ -87,7 +89,9 @@ public sealed class SqliteTests : IDisposable
         Assert.Equal(22.5, anvil.Weight);
         Assert.True(anvil.InStock);
         Assert.Equal(new DateTime(2011, 9, 8, 13, 1, 56), anvil.Added);
+#if NET8_0_OR_GREATER
         Assert.Equal(new DateOnly(2026, 12, 15), anvil.Discontinued);
+#endif
         Assert.Equal(Reference, anvil.Reference);
         Assert.Equal(Kind.Tool, anvil.Kind);
         Assert.Equal(Kind.Book, anvil.SecondKind);
@@ -99,7 +103,9 @@ public sealed class SqliteTests : IDisposable
         Assert.Null(second.Name);
         Assert.Equal(0m, second.Price);
         Assert.False(second.InStock);
+#if NET8_0_OR_GREATER
         Assert.Null(second.Discontinued);
+#endif
         Assert.Equal(Guid.Empty, second.Reference);
         Assert.Equal(Kind.Book, second.Kind);
         Assert.Null(second.SecondKind);

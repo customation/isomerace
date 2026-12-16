@@ -637,7 +637,10 @@ public class MapperTests : IDisposable
     [Fact]
     public async Task MapAllAsyncReadsTheRemainingRows()
     {
-        await using SqliteDataReader reader = Read(ItemSql);
+#if !NETFRAMEWORK
+        await
+#endif
+        using SqliteDataReader reader = Read(ItemSql);
 
         List<Item> items = await Mapper<Item>.MapAllAsync(reader);
 

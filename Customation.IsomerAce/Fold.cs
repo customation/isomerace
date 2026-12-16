@@ -35,8 +35,22 @@ internal sealed class CompiledFold<TSource, TTarget>(Action<TSource, object[]> s
         return state;
     }
 
+    /// <summary>
+    /// The state of a new run that hands each outermost object out when its items
+    /// end: see <see cref="FoldRoots{T}.TryTake"/>. The same step takes the items.
+    /// </summary>
+    public object[] BeginStream()
+    {
+        object[] state = Begin();
+        Roots(state).Stream(state);
+        return state;
+    }
+
+    /// <summary>The outermost objects of a run.</summary>
+    public static FoldRoots<TTarget> Roots(object[] state) => (FoldRoots<TTarget>)state[0];
+
     /// <summary>What the run has made: one object per key, in the order the keys first came.</summary>
-    public static List<TTarget> Results(object[] state) => ((FoldRoots<TTarget>)state[0]).Items;
+    public static List<TTarget> Results(object[] state) => Roots(state).Items;
 
     private static Func<object> Factory(Type level)
         => typeof(CompiledFold<TSource, TTarget>)
@@ -48,9 +62,94 @@ internal sealed class CompiledFold<TSource, TTarget>(Action<TSource, object[]> s
 }
 
 /// <summary>The outermost objects of a run, whatever their key is.</summary>
+/// <remarks>
+/// A run is buffered or streaming. A buffered run keeps every object in
+/// <see cref="Items"/>. A streaming run (see <see cref="Stream"/>) holds only
+/// the object being made: it is finished when an item of another key comes,
+/// and <see cref="TryTake"/> hands it out.
+/// </remarks>
 internal abstract class FoldRoots<T>
 {
     public readonly List<T> Items = [];
+
+    private T _finished = default!;
+    private bool _hasFinished;
+    private Exception? _failure;
+
+    /// <summary>Whether there is an object to take, or a failure to throw.</summary>
+    private bool _pending;
+
+    /// <summary>
+    /// Makes this a streaming run. <paramref name="state"/> is the state of the
+    /// run, whose other levels are emptied whenever an object is finished.
+    /// </summary>
+    public abstract void Stream(object[] state);
+
+    /// <summary>
+    /// The object the last item finished, if it did; call it after every item,
+    /// until it says no. Throws when that item showed that the objects do not come together.
+    /// </summary>
+    public bool TryTake(out T finished)
+    {
+        if (!_pending)
+        {
+            finished = default!;
+            return false;
+        }
+
+        return Take(out finished);
+    }
+
+    /// <summary>Whether an object is finished and waits to be taken.</summary>
+    public bool HasFinished => _hasFinished;
+
+    /// <summary>Throws the failure that waits behind an object that has been taken.</summary>
+    public void Check()
+    {
+        if (_pending && !_hasFinished)
+        {
+            throw _failure!;
+        }
+    }
+
+    /// <summary>When the items have ended: the object being made, if there is one.</summary>
+    public abstract bool TakeLast(out T last);
+
+    /// <summary>Puts <paramref name="item"/> where <see cref="TryTake"/> finds it.</summary>
+    protected void Finish(T item)
+    {
+        _finished = item;
+        _hasFinished = true;
+        _pending = true;
+    }
+
+    /// <summary>Has <see cref="TryTake"/> throw <paramref name="failure"/>, after the object that is finished.</summary>
+    protected void Fail(Exception failure)
+    {
+        _failure = failure;
+        _pending = true;
+    }
+
+    private bool Take(out T finished)
+    {
+        if (_hasFinished)
+        {
+            finished = _finished;
+            _finished = default!;
+            _hasFinished = false;
+            _pending = _failure != null;
+            return true;
+        }
+
+        throw _failure!;
+    }
+}
+
+/// <summary>A level of a run's state that can be emptied.</summary>
+internal interface IFoldLevel
+{
+    /// <summary>Forgets every object it holds.</summary>
+    void Clear();
 }
 
 /// <summary>
@@ -89,6 +188,12 @@ internal sealed class FoldRoots<TKey, T> : FoldRoots<T> where TKey : notnull
     private TKey _lastKey = default!;
     private bool _any;
 
+    /// <summary>Streaming only: the keys of the objects that have been handed out.</summary>
+    private HashSet<TKey>? _finishedKeys;
+
+    /// <summary>Streaming only: the levels of the state beyond this one.</summary>
+    private IFoldLevel[] _levels = [];
+
     /// <summary>Whether the keys rise (1) or fall (-1); 0 until two have come.</summary>
     private int _direction;
 
@@ -106,7 +211,64 @@ internal sealed class FoldRoots<TKey, T> : FoldRoots<T> where TKey : notnull
             return true;
         }
 
+        if (_finishedKeys != null)
+        {
+            return FindStreaming(key);
+        }
+
         return _positions == null ? FindInOrder(key) : FindByKey(key);
+    }
+
+    /// <inheritdoc/>
+    public override void Stream(object[] state)
+    {
+        _finishedKeys = [];
+        _levels = [.. state.Skip(1).Cast<IFoldLevel>()];
+    }
+
+    /// <summary>
+    /// A key other than that of the object being made: that object is finished,
+    /// and what the others hold of it is forgotten before this key's first item
+    /// can add to them. A key that was finished before comes too late.
+    /// </summary>
+    private bool FindStreaming(TKey key)
+    {
+        if (_any)
+        {
+            _finishedKeys!.Add(_lastKey);
+            Finish(Current);
+            Current = default!;
+
+            foreach (IFoldLevel level in _levels)
+            {
+                level.Clear();
+            }
+        }
+
+        _lastKey = key;
+        _any = true;
+
+        if (_finishedKeys!.Contains(key))
+        {
+            string name = typeof(T).Name;
+            string article = "AEIOU".Contains(name[0]) ? "an" : "a";
+
+            Fail(new InvalidOperationException(
+                $"The rows of {name} {key} do not come together: {article} {name} is handed out when its rows end, and this one had been handed out. "
+                + $"Order the rows so that those of each {name} follow one another, or read them all before folding."));
+        }
+
+        return false;
+    }
+
+    /// <inheritdoc/>
+    public override bool TakeLast(out T last)
+    {
+        last = Current;
+        bool any = _any;
+        _any = false;
+        Current = default!;
+        return any;
     }
 
     private bool FindInOrder(TKey key)
@@ -141,7 +303,11 @@ internal sealed class FoldRoots<TKey, T> : FoldRoots<T> where TKey : notnull
 
     private bool FindByKey(TKey key)
     {
+#if NETSTANDARD2_0
+        bool exists = _positions!.TryGetValue(key, out int position);
+#else
         ref int position = ref CollectionsMarshal.GetValueRefOrAddDefault(_positions!, key, out bool exists);
+#endif
         _lastKey = key;
         _any = true;
 
@@ -152,14 +318,22 @@ internal sealed class FoldRoots<TKey, T> : FoldRoots<T> where TKey : notnull
         }
 
         // Where Add will put it.
+#if NETSTANDARD2_0
+        _positions![key] = Items.Count;
+#else
         position = Items.Count;
+#endif
         return false;
     }
 
     /// <summary>Takes the object for the key that <see cref="Find"/> did not have.</summary>
     public void Add(T item)
     {
-        Items.Add(item);
+        if (_finishedKeys == null)
+        {
+            Items.Add(item);
+        }
+
         Current = item;
     }
 }
@@ -169,9 +343,17 @@ internal sealed class FoldRoots<TKey, T> : FoldRoots<T> where TKey : notnull
 /// the object they are in and their key. Only for collections whose elements
 /// can come in several items.
 /// </summary>
-internal sealed class FoldChildren<TKey, T> where TKey : notnull
+internal sealed class FoldChildren<TKey, T> : IFoldLevel where TKey : notnull
 {
-    private readonly Dictionary<Slot, T> _seen = [];
+    /// <summary>
+    /// Above this many elements a streaming run starts a new table when an
+    /// owner is finished. Emptying a table costs as much as it ever held, so
+    /// one owner with very many elements would otherwise be paid for by each
+    /// owner after it.
+    /// </summary>
+    private const int Keep = 256;
+
+    private Dictionary<Slot, T> _seen = [];
     private object? _lastOwner;
     private TKey _lastKey = default!;
     private T _current = default!;
@@ -200,6 +382,23 @@ internal sealed class FoldChildren<TKey, T> where TKey : notnull
     {
         _seen.Add(new Slot(_lastOwner!, _lastKey), item);
         _current = item;
+    }
+
+    /// <summary>Forgets every element, and the owner and key last looked for.</summary>
+    public void Clear()
+    {
+        if (_seen.Count > Keep)
+        {
+            _seen = [];
+        }
+        else
+        {
+            _seen.Clear();
+        }
+
+        _lastOwner = null;
+        _lastKey = default!;
+        _current = default!;
     }
 
     /// <summary>An owner, by reference, and a key. A class may define equality of its own; that must not merge two owners.</summary>

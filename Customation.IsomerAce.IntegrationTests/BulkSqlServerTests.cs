@@ -243,10 +243,16 @@ public sealed class BulkSqlServerTests : IDisposable
         _connection.Execute("delete from #Bulk");
 
         FillSource();
-        await using (DbCommand command = _source.CreateCommand())
+#if !NETFRAMEWORK
+        await
+#endif
+        using (DbCommand command = _source.CreateCommand())
         {
             command.CommandText = "select big, amount, flag, moment, reference, name, note, maybe from #BulkSource order by id";
-            await using DbDataReader reader = await command.ExecuteReaderAsync();
+#if !NETFRAMEWORK
+            await
+#endif
+            using DbDataReader reader = await command.ExecuteReaderAsync();
             Assert.Equal(2, await _connection.BulkInsertAsync("#Bulk", reader));
         }
 
@@ -429,6 +435,8 @@ public sealed class BulkSqlServerTests : IDisposable
         AssertTyped(back);
     }
 
+// Left out on .NET Framework, which has no DateOnly or TimeOnly.
+#if NET8_0_OR_GREATER
     private sealed class Modern
     {
         public DateOnly Dt { get; set; }
@@ -451,6 +459,7 @@ public sealed class BulkSqlServerTests : IDisposable
         Assert.Equal(new TimeSpan(0, 13, 14, 15, 160), row[1]);
         Assert.Equal(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(-7)), row[2]);
     }
+#endif
 
     private sealed class NullableTyped
     {
@@ -717,7 +726,10 @@ public sealed class BulkSqlServerTests : IDisposable
         _connection.Execute($"create table {name} (V int not null)");
         try
         {
-            await using SqlConnection closed = new(ConnectionString);
+#if !NETFRAMEWORK
+            await
+#endif
+            using SqlConnection closed = new(ConnectionString);
 
             Assert.Equal(2, closed.BulkInsert(name, new List<OneInt> { new() { V = 1 }, new() { V = 2 } }));
             Assert.Equal(ConnectionState.Closed, closed.State);
@@ -808,9 +820,15 @@ public sealed class BulkSqlServerTests : IDisposable
         other.Execute("insert into origin values (9000000000, 149.9012, true, '2011-09-08 13:01:56', '7b0e4f0a-7d5f-4b53-9a0c-6b6f6b1d2c11', 'Ærlig æble', null, 5)");
         other.Execute("insert into origin values (-3, 0, false, '2026-12-15 00:00:00', '0a3c9c1e-5f27-4d1e-8c55-1d7e5b8f2a40', 'Saw', 'sharp', null)");
 
-        await using DbCommand command = other.CreateCommand();
+#if !NETFRAMEWORK
+        await
+#endif
+        using DbCommand command = other.CreateCommand();
         command.CommandText = "select * from origin order by big desc";
-        await using DbDataReader reader = await command.ExecuteReaderAsync();
+#if !NETFRAMEWORK
+        await
+#endif
+        using DbDataReader reader = await command.ExecuteReaderAsync();
 
         Assert.Equal(2, await _connection.BulkInsertAsync("#Bulk", reader));
 
@@ -829,9 +847,15 @@ public sealed class BulkSqlServerTests : IDisposable
                 reference uuid, name text, note text, maybe integer)
             """);
 
-        await using DbCommand command = _source.CreateCommand();
+#if !NETFRAMEWORK
+        await
+#endif
+        using DbCommand command = _source.CreateCommand();
         command.CommandText = "select big, amount, flag, moment, reference, name, note, maybe from #BulkSource order by id";
-        await using DbDataReader reader = await command.ExecuteReaderAsync();
+#if !NETFRAMEWORK
+        await
+#endif
+        using DbDataReader reader = await command.ExecuteReaderAsync();
 
         Assert.Equal(2, await other.BulkInsertAsync("target", reader));
 
@@ -845,7 +869,10 @@ public sealed class BulkSqlServerTests : IDisposable
     public async Task ACancelledCallInAGivenTransactionLeavesItsEarlierWorkAndItUsable()
     {
         _connection.Execute("create table #Cancelled (V int not null)");
-        await using DbTransaction transaction = await _connection.BeginTransactionAsync();
+#if !NETFRAMEWORK
+        await
+#endif
+        using DbTransaction transaction = await _connection.BeginTransactionAsync();
         _connection.Execute("insert into #Cancelled values (-1)", transaction: transaction);
         using CancellationTokenSource during = new();
 
@@ -1025,8 +1052,14 @@ public sealed class BulkSqlServerTests : IDisposable
         try
         {
             // Both run at once on their own connections: the test takes as long as one.
-            await using SqlConnection first = new(ConnectionString);
-            await using SqlConnection second = new(ConnectionString);
+#if !NETFRAMEWORK
+            await
+#endif
+            using SqlConnection first = new(ConnectionString);
+#if !NETFRAMEWORK
+            await
+#endif
+            using SqlConnection second = new(ConnectionString);
             Task<long> withNull = first.BulkInsertAsync(names[0], new List<OneInt> { new() { V = 1 } });
             Task<long> withZero = second.BulkInsertAsync(names[1], new List<OneInt> { new() { V = 1 } }, commandTimeout: 0);
 

@@ -6,8 +6,10 @@ namespace Customation.IsomerAce.Data;
 /// <summary>
 /// Reads CSV files: as a <see cref="CsvReader"/>, which is a
 /// <see cref="DbDataReader"/> and so can be copied into a table, or as
-/// objects, one per row. Both stream: a file of any size is read through one
-/// buffer, and nothing is kept once it has been handed out.
+/// objects: one per row, or one per key where the class is collected from
+/// several rows. Both stream: a file of any size is read through one buffer,
+/// and no row is kept. Of objects collected from several rows, the one being
+/// made and the one last handed out are held, and one key per object handed out.
 /// </summary>
 /// <remarks>
 /// <para>The format is that of RFC 4180, with the usual leniencies:</para>
@@ -63,16 +65,25 @@ public static class Csv
         => new(stream, options, leaveOpen);
 
     /// <summary>
-    /// Reads a CSV file as one <typeparamref name="T"/> per row, as they are
-    /// read. The file is opened when the enumeration starts and closed when it
-    /// ends or is abandoned. Rows are mapped as the rows of a query are, see
+    /// Reads a CSV file as objects, handed out as the file is read: one
+    /// <typeparamref name="T"/> per row, or one per key where
+    /// <typeparamref name="T"/> is collected from several rows. The file is
+    /// opened when the enumeration starts and closed when it ends or is
+    /// abandoned. Rows are mapped as the rows of a query are, see
     /// <see cref="Mapper{TTarget}"/>; each field is parsed as the type of the
     /// member it goes to.
     /// </summary>
     /// <remarks>
-    /// Each row is one object: rows are not collected into the collections of
-    /// another. For a file that is a join (an order on each of its lines), map
-    /// the reader as a whole: <c>Mapper&lt;Order&gt;.MapAll(Csv.Read(path))</c>.
+    /// Where <typeparamref name="T"/> is collected from several rows (a file
+    /// that is a join, an order on each of its lines), the rows are folded as
+    /// they are read: an order is handed out when the rows of the next order
+    /// begin, and the last one when the file ends. The rows of one order must
+    /// come together, in any order among themselves, and the orders need not be
+    /// in order of their keys. The keys of the orders handed out are kept, one
+    /// per order, and a key that comes again is an <see cref="InvalidOperationException"/>
+    /// thrown from the enumeration at that row, after the orders before it.
+    /// <c>Mapper&lt;T&gt;.MapAll(Csv.Read(path))</c> reads the whole file first and
+    /// takes the rows in any order.
     /// </remarks>
     /// <param name="path">The file.</param>
     /// <param name="options">How the file is written; the defaults when null.</param>
@@ -83,7 +94,7 @@ public static class Csv
     }
 
     /// <summary>
-    /// Reads CSV from a stream as one <typeparamref name="T"/> per row, as
+    /// Reads CSV from a stream as objects, as
     /// <see cref="Read{T}(string, CsvOptions)"/> does. The stream is read when
     /// the enumeration starts, so enumerate it once.
     /// </summary>
@@ -97,7 +108,7 @@ public static class Csv
     }
 
     /// <summary>
-    /// Reads a CSV file as one <typeparamref name="T"/> per row, as
+    /// Reads a CSV file as objects, as
     /// <see cref="Read{T}(string, CsvOptions)"/> does, without blocking on the
     /// file: no read of it is synchronous, the header's included. The header is
     /// read when the enumeration starts.
@@ -113,7 +124,7 @@ public static class Csv
     }
 
     /// <summary>
-    /// Reads CSV from a stream as one <typeparamref name="T"/> per row, as
+    /// Reads CSV from a stream as objects, as
     /// <see cref="Read{T}(string, CsvOptions)"/> does, without blocking on the
     /// stream: no read of it is synchronous, the header's included, so a request
     /// body can be read this way. The header is read when the enumeration starts,
@@ -137,10 +148,25 @@ public static class Csv
             : new CsvReader(OpenFile(path, FileOptions.SequentialScan), options, leaveOpen: false);
 
         // A file without columns has no rows either (Read returns false or throws), so it needs no mapper.
-        Func<DbDataReader, T>? map = reader.FieldCount > 0 ? RowMappers<T>.For(reader) : null;
-        while (reader.Read())
+        if (reader.FieldCount == 0)
         {
-            yield return map!(reader);
+            reader.Read();
+            yield break;
+        }
+
+        RowStream<T> rows = RowMappers<T>.Stream(reader);
+
+        for (rows.Check(); reader.Read(); rows.Check())
+        {
+            if (rows.Row(reader, out T item))
+            {
+                yield return item;
+            }
+        }
+
+        if (rows.End(out T last))
+        {
+            yield return last;
         }
     }
 
@@ -153,10 +179,25 @@ public static class Csv
             : await CsvReader.OpenAsync(OpenFile(path, FileOptions.SequentialScan | FileOptions.Asynchronous), options,
                 leaveOpen: false, cancellationToken).ConfigureAwait(false);
 
-        Func<DbDataReader, T>? map = reader.FieldCount > 0 ? RowMappers<T>.For(reader) : null;
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        if (reader.FieldCount == 0)
         {
-            yield return map!(reader);
+            await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+            yield break;
+        }
+
+        RowStream<T> rows = RowMappers<T>.Stream(reader);
+
+        for (rows.Check(); await reader.ReadAsync(cancellationToken).ConfigureAwait(false); rows.Check())
+        {
+            if (rows.Row(reader, out T item))
+            {
+                yield return item;
+            }
+        }
+
+        if (rows.End(out T last))
+        {
+            yield return last;
         }
     }
 

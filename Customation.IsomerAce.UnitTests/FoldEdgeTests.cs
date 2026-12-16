@@ -936,18 +936,21 @@ public sealed class FoldEdgeTests : IDisposable
     }
 
     [Fact]
-    public void QueryUnbufferedCannotFold()
-        => Assert.Throws<NotSupportedException>(() => _connection.QueryUnbuffered<Order>(Sorted).ToList());
+    public void QueryUnbufferedFolds()
+        => Assert.Equal(Folded, Shape(_connection.QueryUnbuffered<Order>(Sorted)));
 
     [Fact]
-    public async Task QueryUnbufferedAsyncCannotFold()
-        => await Assert.ThrowsAsync<NotSupportedException>(async () =>
+    public async Task QueryUnbufferedAsyncFolds()
+    {
+        List<Order> orders = [];
+
+        await foreach (Order order in _connection.QueryUnbufferedAsync<Order>(Sorted))
         {
-            await foreach (Order order in _connection.QueryUnbufferedAsync<Order>(Sorted))
-            {
-                Assert.NotNull(order);
-            }
-        });
+            orders.Add(order);
+        }
+
+        Assert.Equal(Folded, Shape(orders));
+    }
 
     [Fact]
     public void MapAllFoldsTheRowsOfAReaderWhateverItIsDeclaredAs()

@@ -52,7 +52,39 @@ a reader, a `DataTable` or rows. Elsewhere a row is taken on its own and gives
 the order with the one line that row holds: `Mapper<T>.Map(row)`, the method
 from `Mapper<T>.For(reader)`, and the objects of a `Query<T1, T2, TResult>`
 with `splitOn`. `Mapper<T>.Map(row, existing)` leaves collections alone.
-`QueryUnbuffered` cannot fold and says so.
+
+## Folding as the rows come
+
+`QueryUnbuffered`, `QueryUnbufferedAsync`, `Csv.Read<T>` and `Csv.ReadAsync<T>`
+fold too, and hand each order out as soon as it is whole: when the first row of
+the next order has been read, and the last one when the rows end. A result of
+any size is folded without holding it.
+
+```csharp
+await foreach (Order order in connection.QueryUnbufferedAsync<Order>(
+    "select o.Id, o.Customer, l.Id as LinesId, l.Product as LinesProduct " +
+    "from Orders o left join Lines l on l.OrderId = o.Id order by o.Date, o.Id"))
+{
+    // order.Lines is complete here
+}
+```
+
+An `IAsyncEnumerable<Order>` is what a SignalR hub method or a minimal API
+endpoint streams, so a client gets whole orders while the database is still
+sending rows.
+
+- **The rows of one order must come together.** Among themselves they come in
+  any order, and the orders need not be in order of their keys: `order by
+  o.Date, o.Id` is fine.
+- **An order whose rows come apart is an error.** When a key comes again after
+  its order was handed out, the enumeration throws an
+  `InvalidOperationException` that names the class and the key, after the
+  orders before it. An order is never handed out twice. `Query` takes rows in
+  any order.
+- **Memory:** the order being made and the one last handed out, and one key
+  per order handed out, which is how a key that comes again is known.
+- **A row that cannot be read** fails as it does in `Query`. The orders that
+  were whole before it are handed out first.
 
 `QueryFirst` for a class with a collection member does not ask the provider
 for a single row, because the first object may span several: write a `where`

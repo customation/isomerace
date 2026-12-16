@@ -30,7 +30,9 @@ public sealed class EngineTests : IDisposable
         public double Weight { get; set; }
         public bool InStock { get; set; }
         public DateTime Added { get; set; }
+#if NET8_0_OR_GREATER
         public DateOnly? Discontinued { get; set; }
+#endif
         public Guid Reference { get; set; }
         public Kind Kind { get; set; }
         public Kind? SecondKind { get; set; }

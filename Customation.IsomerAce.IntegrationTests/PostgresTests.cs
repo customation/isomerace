@@ -32,8 +32,14 @@ public sealed class PostgresTests : IDisposable
         public string? ShortName { get; set; }
         public DateTime LocalTime { get; set; }
         public DateTime UtcTime { get; set; }
+#if NET8_0_OR_GREATER
         public DateOnly Day { get; set; }
         public TimeOnly Clock { get; set; }
+#else
+        // .NET Framework has no DateOnly or TimeOnly: the columns hold a date and a time of day as DateTime and TimeSpan.
+        public DateTime Day { get; set; }
+        public TimeSpan Clock { get; set; }
+#endif
         public TimeSpan Span { get; set; }
         public DateTimeOffset Moment { get; set; }
         public Guid Reference { get; set; }
@@ -71,8 +77,13 @@ public sealed class PostgresTests : IDisposable
         ShortName = "plain",
         LocalTime = new DateTime(2011, 9, 8, 13, 1, 56).AddTicks(1234560),
         UtcTime = new DateTime(2026, 12, 15, 10, 30, 0, DateTimeKind.Utc),
+#if NET8_0_OR_GREATER
         Day = new DateOnly(2026, 12, 15),
         Clock = new TimeOnly(13, 1, 56),
+#else
+        Day = new DateTime(2026, 12, 15),
+        Clock = new TimeSpan(13, 1, 56),
+#endif
         Span = new TimeSpan(3, 7, 8, 9),
         Moment = new DateTimeOffset(2026, 12, 15, 10, 30, 0, TimeSpan.Zero),
         Reference = Guid.Parse("7b0e4f0a-7d5f-4b53-9a0c-6b6f6b1d2c11"),
@@ -158,7 +169,11 @@ public sealed class PostgresTests : IDisposable
         _connection.Execute(Insert, Expected);
 
         Assert.Equal(Kind.Tool, _connection.ExecuteScalar<Kind>("select kind from sample"));
+#if NET8_0_OR_GREATER
         Assert.Equal(Expected.Day, await _connection.QuerySingleAsync<DateOnly>("select day from sample"));
+#else
+        Assert.Equal(Expected.Day, await _connection.QuerySingleAsync<DateTime>("select day from sample"));
+#endif
         Assert.Equal(Expected.Moment, _connection.QuerySingle<DateTimeOffset>("select moment from sample"));
         Assert.Equal(Expected.Reference, _connection.QuerySingle<Guid>("select reference from sample"));
         Assert.Equal((1, "Ærlig æble", (decimal?)149.9012m), _connection.QuerySingle<(int, string, decimal?)>(
@@ -211,7 +226,11 @@ public sealed class PostgresTests : IDisposable
             Assert.Equal([new Product(1, "Anvil", 1), new Product(2, "Manual", null)], results.Read<Product>());
         }
 
+#if !NETFRAMEWORK
         await using (NpgsqlTransaction transaction = await _connection.BeginTransactionAsync())
+#else
+        using (NpgsqlTransaction transaction = (NpgsqlTransaction)await _connection.BeginTransactionAsync())
+#endif
         {
             Assert.Equal(2, await _connection.ExecuteAsync("delete from product", transaction: transaction));
             Assert.Equal(0, _connection.ExecuteScalar<int>("select count(*) from product", transaction: transaction));
@@ -227,6 +246,45 @@ public sealed class PostgresTests : IDisposable
 
         Assert.Equal(["Anvil", "Manual"], streamed);
     }
+
+    private class Brand
+    {
+        public int Id { get; set; }
+
+        public string? Name { get; set; }
+
+        public List<Ware> Products { get; set; } = [];
+    }
+
+    private class Ware
+    {
+        public int Id { get; set; }
+
+        public string? Name { get; set; }
+    }
+
+    [Fact]
+    public async Task AnUnbufferedQueryFoldsAJoinAsTheBufferedOneDoes()
+    {
+        _connection.Execute("insert into maker values (2, 'Bolt'); insert into product values (3, 'Hammer', 1);");
+        const string sql = """
+            select m.id, m.name, p.id as products_id, p.name as products_name
+            from maker m left join product p on p.maker_id = m.id order by m.id, p.id
+            """;
+
+        List<Brand> buffered = _connection.Query<Brand>(sql);
+        List<Brand> streamed = [];
+        await foreach (Brand brand in _connection.QueryUnbufferedAsync<Brand>(sql))
+        {
+            streamed.Add(brand);
+        }
+
+        Assert.Equal(["1:Acme[1:Anvil,3:Hammer]", "2:Bolt[]"], streamed.Select(Shape));
+        Assert.Equal(buffered.Select(Shape), streamed.Select(Shape));
+    }
+
+    private static string Shape(Brand brand)
+        => $"{brand.Id}:{brand.Name}[{string.Join(",", brand.Products.Select(ware => $"{ware.Id}:{ware.Name}"))}]";
 
     [Fact]
     public void ExecutesOncePerElement()

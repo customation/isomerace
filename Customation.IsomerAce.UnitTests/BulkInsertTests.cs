@@ -210,10 +210,16 @@ public sealed class BulkInsertTests : IDisposable
         AssertObjects(Stored_());
         Execute("delete from Purchase");
 
-        await using (SqliteCommand command = _connection.CreateCommand())
+#if !NETFRAMEWORK
+        await
+#endif
+        using (SqliteCommand command = _connection.CreateCommand())
         {
             command.CommandText = "select * from Source";
-            await using SqliteDataReader reader = await command.ExecuteReaderAsync();
+#if !NETFRAMEWORK
+            await
+#endif
+            using SqliteDataReader reader = await command.ExecuteReaderAsync();
             Assert.Equal(2, await _connection.BulkInsertAsync("Purchase", reader));
         }
 
@@ -365,7 +371,11 @@ public sealed class BulkInsertTests : IDisposable
         Assert.Equal(new DateTime(2026, 1, 2), back.D);
 
         object?[] raw = Raw("select typeof(I), typeof(R), typeof(T), typeof(B), Dt, D from Kinds")[0];
+#if NET8_0_OR_GREATER
         Assert.Equal(["integer", "real", "text", "blob"], raw[..4]);
+#else
+        Assert.Equal(["integer", "real", "text", "blob"], raw.Take(4).ToArray());
+#endif
 
         // A column declared datetime gets a date and time, a column declared date gets the day only.
         Assert.Equal("2026-01-02 03:04:05.1234567", raw[4]);
@@ -719,7 +729,10 @@ public sealed class BulkInsertTests : IDisposable
         List<Purchase> rows = [.. Objects(), new() { Id = 4, Name = "d", Quantity = 1, Weight = 1 }];
         rows[2].Name = null;
 
-        await using DbTransaction transaction = await _connection.BeginTransactionAsync();
+#if !NETFRAMEWORK
+        await
+#endif
+        using DbTransaction transaction = await _connection.BeginTransactionAsync();
 
         await Assert.ThrowsAnyAsync<Exception>(() => _connection.BulkInsertAsync("Purchase", rows, transaction));
 
@@ -806,7 +819,10 @@ public sealed class BulkInsertTests : IDisposable
         string path = TemporaryDatabase(out string connectionString);
         try
         {
-            await using SqliteConnection closed = new(connectionString);
+#if !NETFRAMEWORK
+            await
+#endif
+            using SqliteConnection closed = new(connectionString);
 
             Assert.Equal(3, await closed.BulkInsertAsync("Purchase", Objects()));
             Assert.Equal(ConnectionState.Closed, closed.State);
@@ -1165,7 +1181,10 @@ public sealed class BulkInsertTests : IDisposable
     [Fact]
     public async Task CancellingInAGivenTransactionKeepsItsEarlierWorkAndLeavesItUsable()
     {
-        await using DbTransaction transaction = await _connection.BeginTransactionAsync();
+#if !NETFRAMEWORK
+        await
+#endif
+        using DbTransaction transaction = await _connection.BeginTransactionAsync();
         await _connection.BulkInsertAsync("Purchase", new List<Purchase> { new() { Id = 100_000, Name = "early", Quantity = 1, Weight = 1 } }, transaction);
         using CancellationTokenSource source = new();
 
