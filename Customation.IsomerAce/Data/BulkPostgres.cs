@@ -87,9 +87,11 @@ internal static class BulkPostgres
 
     /// <summary>
     /// The importer's timeout for a command timeout in seconds. As for a
-    /// command, zero means no limit; the importer does not take a zero.
+    /// command, zero means no limit, and that is what a zero is to the
+    /// importer too. A negative time is not: some versions of Npgsql take it
+    /// for a limit that has run out.
     /// </summary>
-    private static TimeSpan Limit(int seconds) => seconds > 0 ? TimeSpan.FromSeconds(seconds) : Timeout.InfiniteTimeSpan;
+    private static TimeSpan Limit(int seconds) => seconds > 0 ? TimeSpan.FromSeconds(seconds) : TimeSpan.Zero;
 
     /// <summary><c>COPY table ("a", "b") FROM STDIN (FORMAT BINARY)</c>.</summary>
     private static string CopyCommand(string table, BulkColumn[] columns)

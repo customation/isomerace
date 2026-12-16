@@ -1082,6 +1082,31 @@ public sealed class BulkPostgresTests : IDisposable
         Assert.Equal(moment.UtcDateTime, ((DateTime)Raw("select moment from offsets")[0][0]!).ToUniversalTime());
     }
 
+    private sealed class Late
+    {
+        public long Big { get; set; }
+    }
+
+    /// <summary>
+    /// The server answers late here, after the rows are in: each row waits in
+    /// a check constraint, longer together than the connection's own limit of
+    /// one second. A limit of zero must wait for the answer however long it
+    /// takes: it is neither a limit that has run out nor the connection's.
+    /// </summary>
+    [Fact]
+    public async Task ACommandTimeoutOfZeroWaitsForAServerThatAnswersLate()
+    {
+        using NpgsqlConnection connection = new(ConnectionString + ";Command Timeout=1");
+        connection.Open();
+        connection.Execute("create temp table bulk_late (big bigint check (pg_sleep(0.8)::text is not null))");
+        Late[] rows = [new Late { Big = 1 }, new Late { Big = 2 }];
+
+        Assert.Equal(2, await connection.BulkInsertAsync("bulk_late", rows, commandTimeout: 0));
+        Assert.Equal(2, connection.BulkInsert("bulk_late", rows, commandTimeout: 0));
+
+        Assert.Equal(4L, connection.ExecuteScalar<long>("select count(*) from bulk_late", commandTimeout: 0));
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(30)]
