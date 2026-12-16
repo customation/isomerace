@@ -1,0 +1,12 @@
+<Project>
+
+  <!--
+    Source files are UTF-8. Said here because the compiler otherwise falls
+    back to the machine's own code page for a file that is not, and such a
+    file then builds on one machine and not on another.
+  -->
+  <PropertyGroup>
+    <CodePage>65001</CodePage>
+  </PropertyGroup>
+
+</Project>

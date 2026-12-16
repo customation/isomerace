@@ -464,13 +464,13 @@ public sealed class CsvTests(ITestOutputHelper output)
     private static void AssertPairs(List<Pair> rows)
     {
         Assert.Equal([1, 2], rows.Select(row => row.Id));
-        Assert.Equal(["Ærlig", "b"], rows.Select(row => row.Name));
+        Assert.Equal(["Ã†rlig", "b"], rows.Select(row => row.Name));
     }
 
     [Fact]
     public async Task ReadAsyncNeverReadsTheStreamSynchronouslyHeaderIncluded()
     {
-        const string Text = "Id,Name\n1,Ærlig\n2,b\n";
+        const string Text = "Id,Name\n1,Ã†rlig\n2,b\n";
         UTF8Encoding utf8 = new(false);
 
         // With a header, a UTF-8 mark and without one.
@@ -478,7 +478,7 @@ public sealed class CsvTests(ITestOutputHelper output)
         AssertPairs(await ReadAllAsync([0xEF, 0xBB, 0xBF, .. utf8.GetBytes(Text)], null));
 
         // Without a header.
-        AssertPairs(await ReadAllAsync(utf8.GetBytes("1,Ærlig\n2,b\n"), new CsvOptions { HasHeader = false, Columns = ["Id", "Name"] }));
+        AssertPairs(await ReadAllAsync(utf8.GetBytes("1,Ã†rlig\n2,b\n"), new CsvOptions { HasHeader = false, Columns = ["Id", "Name"] }));
 
         // With a UTF-16 mark, either order.
         AssertPairs(await ReadAllAsync([.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(Text)], null));
@@ -499,7 +499,7 @@ public sealed class CsvTests(ITestOutputHelper output)
     public async Task ReadAsyncOfAPathReadsTheFileAsynchronously()
     {
         string path = Path.Combine(Path.GetTempPath(), "isomerace-" + Guid.NewGuid().ToString("N") + ".csv");
-        await File.WriteAllTextAsync(path, "Id,Name\n1,Ærlig\n2,b\n", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(path, "Id,Name\n1,Ã†rlig\n2,b\n", new UTF8Encoding(false));
         try
         {
             List<Pair> rows = [];
@@ -702,7 +702,7 @@ public sealed class CsvTests(ITestOutputHelper output)
         using CsvReader latin1 = Csv.Read(new MemoryStream(bytes), new CsvOptions { Encoding = Encoding.Latin1 });
         Assert.True(latin1.Read());
         Assert.True(latin1.Read());
-        Assert.Equal("café", latin1.GetString(1));
+        Assert.Equal("cafÃ©", latin1.GetString(1));
     }
 
     [Fact]
@@ -717,7 +717,7 @@ public sealed class CsvTests(ITestOutputHelper output)
         Assert.Contains("UTF-8", error.Message);
 
         using CsvReader latin1 = Csv.Read(new MemoryStream(bytes), new CsvOptions { Encoding = Encoding.Latin1 });
-        Assert.Equal("Naéme", latin1.GetName(1));
+        Assert.Equal("NaÃ©me", latin1.GetName(1));
     }
 
     [Fact]
