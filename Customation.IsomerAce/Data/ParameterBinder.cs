@@ -85,6 +85,9 @@ internal static class ParameterBinder
         _hasConverters = true;
     }
 
+    /// <summary>Whether values of <paramref name="type"/> have a registered conversion.</summary>
+    public static bool HasConverter(Type type) => _hasConverters && Converters.ContainsKey(type);
+
     /// <summary>A value as the database is to get it: through a registered conversion, an enum as its number.</summary>
     public static object? ToDatabase(object? value)
     {

@@ -1,3 +1,5 @@
+![IsomerAce: five atoms in a chain, and the same five arranged as a star](docs/images/logo.svg)
+
 # IsomerAce
 
 Maps data from one shape to another, close to the speed of hand-written
@@ -8,7 +10,20 @@ code: database rows to objects, objects to objects, dictionaries to objects.
   compiled on first use for the exact shapes involved. The
   [measurements](docs/measurements.md) say how close, case by case.
 - **A join comes back as parents holding their children**, with no mapping code.
+- **A CSV file streams into a table**, or into objects, through the same
+  compiled mappers.
 - **No dependencies.**
+
+## The name
+
+An isomer is a molecule made of the same atoms as another, arranged
+differently. An isomerase is the enzyme that turns one into the other: nothing
+is added and nothing is lost. This library does that to data: the same values,
+in the shape you want them.
+
+The logo shows it with five atoms, first as a chain and then as a star.
+A chemist would call the two pentane and neopentane. The name is said like
+*isomerase*; the *Ace* is what it sets out to be at the job.
 
 ## Install
 
@@ -47,6 +62,10 @@ List<Order> orders = connection.Query<Order>("""
 OrderDto dto = Mapper<OrderDto>.Map(orders[0]);
 List<OrderDto> dtos = Mapper<OrderDto>.MapAll(orders);
 
+// A CSV file straight into a table, one row at a time; or as objects.
+long written = connection.BulkInsert("Product", Csv.Read("products.csv"));
+foreach (Product product in Csv.Read<Product>("products.csv")) { }
+
 // Anything you already hold: a dictionary, a DataRow, a DataTable, a reader.
 Person person = Mapper<Person>.Map(values);
 List<Customer> customers = Mapper<Customer>.MapAll(reader);
@@ -63,6 +82,7 @@ everything else is in `Customation.IsomerAce`.
 |---|---|
 | [Queries](docs/queries.md) | `Query`, `QueryFirst`, `QuerySingle`, `Execute`, `ExecuteScalar`, `QueryMultiple`, unbuffered and async forms, parameters, stored procedures, table-valued parameters |
 | [What a row can become](docs/rows.md) | Classes, records, structs, tuples, single values, dictionaries, `dynamic`; nested objects from prefixed columns; conversions |
+| [CSV files and bulk insert](docs/csv.md) | A CSV file as a reader or as objects, streamed; rows, objects or a file written to a table with `SqlBulkCopy`, PostgreSQL `COPY` or a prepared insert |
 | [Folding](docs/folding.md) | A join into parents with their children, from rows, flat objects or dictionaries: keys, collections inside and beside each other, any order |
 | [`Mapper<T>`](docs/mapper.md) | One front for objects, dictionaries, rows, tables and readers; filling an existing object; copying |
 | [Objects to objects](docs/objects.md) | Flattening and its reverse, collections, derived classes, graphs with cycles, checks for unmapped members, projections inside a LINQ query |
@@ -81,6 +101,8 @@ them](docs/measurements.md).
 | Map 1,000 rows from a reader | 15 µs, 133 KB | 17 µs, 133 KB | Dapper: 73 µs, 344 KB |
 | Join of 1,000 rows into orders with 5 lines each (SQLite) | 0.95 ms, 141 KB | 1.18 ms, 146 KB | Dapper: 1.35 ms, 366 KB. EF Core: 3.03 ms, 661 KB |
 | Map an object with 10 members | 8.2 ns | 9.4 ns | AutoMapper: 40 ns |
+| Read a CSV file of 100,000 rows into objects | 51 ms, 96 MB | 17 ms, 12 MB | Sylvan: 16 ms. CsvHelper: 21 ms. Sep: 26 ms. All 12 MB |
+| Write 10,000 objects to a SQL Server table | 17 ms, 7.6 MB | 11 ms, 1.4 MB | Dapper: 729 ms, 18 MB |
 | Map a graph with cycles | 38 ns, 288 B | 165 ns, 288 B | AutoMapper: 660 ns, 960 B |
 
 Against a database server the round trip is nearly all of the time, so
@@ -97,7 +119,8 @@ libraries differ there in memory, not speed.
   map, a substitute value for null, profiles, open generic pairs, and derived
   types inside a query projection.
 - **Providers:** tested on SQLite, SQL Server, PostgreSQL and `DataTable`.
-  MySQL is untried.
+  MySQL is untried, and a bulk insert there is one prepared insert per row.
+- **CSV:** reading only; nothing writes a CSV file yet.
 - **Your own sources** cannot be registered yet; the source contract is internal.
 
 ## Origin

@@ -66,6 +66,42 @@ Objects (one run):
 | Six shapes of two derived classes | 63 ns, 296 B | 82 ns, 296 B | 74 ns, 296 B | 89 ns, 296 B | 404 ns, 368 B |
 | Team with five members pointing back at it | 38 ns, 288 B | 165 ns, 288 B | 715 ns, 1,520 B | 380 ns, 936 B | 660 ns, 960 B |
 
+Reading a CSV file: 100,000 rows of six columns (an integer, a name, a
+decimal, a date, a boolean and a GUID; one name in ten quoted, with a comma
+and a doubled quote) into objects, from memory:
+
+| | Time | Memory |
+|---|---:|---:|
+| Hand-written: `ReadLine` and a split that knows quotes | 51 ms | 96 MB |
+| **This library**, `Csv.Read<T>` | 17 ms | 12 MB |
+| **This library**, the reader and its typed getters | 16 ms | 12 MB |
+| Sylvan.Data.Csv 1.4 | 16 ms | 12 MB |
+| CsvHelper 34.1 | 21 ms | 12 MB |
+| Sep 0.19 | 26 ms | 12 MB |
+
+The 12 MB is the objects and their names; no library allocates beyond them.
+The hand-written code and Sep read the date with .NET's general parser, which
+is most of their distance; this library and Sylvan read ISO 8601 themselves.
+
+Writing 10,000 rows of five columns to a table, from objects and straight from
+a CSV file:
+
+| | SQLite, in memory | SQL Server | PostgreSQL |
+|---|---:|---:|---:|
+| Hand-written | 14 ms, 7.5 MB | 17 ms, 7.6 MB | 16 ms, 0.5 MB |
+| **This library**, objects | 16 ms, 7.8 MB | 11 ms, 1.4 MB | 18 ms, 0.5 MB |
+| **This library**, CSV file to table | 17 ms, 8.3 MB | 11 ms, 1.9 MB | 17 ms, 1.0 MB |
+| Dapper 2.1, `Execute` with a list | 23 ms, 21 MB | 729 ms, 18 MB | 895 ms, 15 MB |
+| EF Core 10, `AddRange` | 138 ms, 84 MB | | |
+
+Hand-written is a prepared insert in one transaction on SQLite, `SqlBulkCopy`
+fed from a `DataTable` on SQL Server, and Npgsql's binary import on
+PostgreSQL. On SQL Server this library is ahead of it because it streams the
+rows where a `DataTable` holds them all. Dapper runs one statement per row,
+which on a server is one round trip per row: that is what its server numbers
+measure. On SQLite, a Sylvan reader feeding the hand-written insert takes
+15 ms for the CSV case.
+
 How to read these. They are short runs of three measurements each, so a
 difference under about 15 % is not a result. On that basis this library,
 linq2db and RepoDb are level on rows, with linq2db using less memory on the

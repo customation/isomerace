@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 250" width="720" height="250" role="img" aria-labelledby="title desc">
+  <title id="title">IsomerAce</title>
+  <desc id="desc">Five atoms in a chain, an arrow, and the same five atoms arranged as a star: an isomer of the first.</desc>
+  <style>
+    /* One grey for the word and the bonds: it reads on a white page and on a dark one. */
+    .bond { stroke: #7d8590; stroke-width: 7; stroke-linecap: round; fill: none; }
+    .word { font: 600 54px "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; fill: #7d8590; letter-spacing: -0.5px; }
+    .ace { fill: #f43f5e; }
+  </style>
+
+  <!-- A chain: the shape the data arrives in. -->
+  <path class="bond" d="M100 112 L155 58 L210 112 L265 58 L320 112"/>
+  <circle cx="100" cy="112" r="19" fill="#3b82f6"/>
+  <circle cx="155" cy="58" r="19" fill="#14b8a6"/>
+  <circle cx="210" cy="112" r="19" fill="#f59e0b"/>
+  <circle cx="265" cy="58" r="19" fill="#f43f5e"/>
+  <circle cx="320" cy="112" r="19" fill="#8b5cf6"/>
+
+  <!-- The reaction arrow. -->
+  <path class="bond" d="M368 85 H438 M418 67 L440 85 L418 103"/>
+
+  <!-- The same five atoms in another arrangement: the shape that is wanted. -->
+  <path class="bond" d="M500 36 L620 134 M620 36 L500 134"/>
+  <circle cx="500" cy="36" r="19" fill="#3b82f6"/>
+  <circle cx="620" cy="36" r="19" fill="#14b8a6"/>
+  <circle cx="560" cy="85" r="19" fill="#f59e0b"/>
+  <circle cx="500" cy="134" r="19" fill="#f43f5e"/>
+  <circle cx="620" cy="134" r="19" fill="#8b5cf6"/>
+
+  <text class="word" x="360" y="222" text-anchor="middle">Isomer<tspan class="ace">Ace</tspan></text>
+</svg>

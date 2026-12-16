@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title desc">
+  <title id="title">IsomerAce</title>
+  <desc id="desc">Five atoms arranged as a star.</desc>
+  <path d="M56 56 L200 200 M200 56 L56 200" fill="none" stroke="#7d8590" stroke-width="20" stroke-linecap="round"/>
+  <circle cx="56" cy="56" r="35" fill="#3b82f6"/>
+  <circle cx="200" cy="56" r="35" fill="#14b8a6"/>
+  <circle cx="128" cy="128" r="35" fill="#f59e0b"/>
+  <circle cx="56" cy="200" r="35" fill="#f43f5e"/>
+  <circle cx="200" cy="200" r="35" fill="#8b5cf6"/>
+</svg>

@@ -266,11 +266,14 @@ jobs:
       # nuget.org shows the README without the repository beside it, so the
       # links into docs/ are made absolute in the copy that is packed, and
       # pinned to the commit released: the page then describes this version.
+      # An image needs the file itself, not the page GitHub shows it on.
       - name: Pack
         run: |
           README="$RUNNER_TEMP/README.md"
           BASE="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA"
-          sed -E "s#\]\((docs/|LICENSE)#](${BASE}/\1#g" README.md > "$README"
+          RAW="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA"
+          sed -E -e "s#(!\[[^]]*\])\((docs/[^)]*)\)#\1(${RAW}/\2)#g" \
+                 -e "s#\]\((docs/|LICENSE)#](${BASE}/\1#g" README.md > "$README"
           # Whatever link is added to the README later: one that is neither
           # absolute nor an anchor would be dead on nuget.org.
           if grep -Eo '\]\([^)]*\)' "$README" | grep -Ev '^\]\((https?://|mailto:|#)'; then

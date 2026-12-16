@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 
 namespace Customation.IsomerAce;
@@ -33,9 +34,14 @@ internal static class Conversions
         [(typeof(DateOnly), typeof(DateTime))] = Method(nameof(DateTimeFromDateOnly)),
         [(typeof(TimeOnly), typeof(TimeSpan))] = Method(nameof(TimeSpanFromTimeOnly)),
         [(typeof(DateTime), typeof(DateTimeOffset))] = Method(nameof(DateTimeOffsetFromDateTime)),
+        [(typeof(DateTimeOffset), typeof(DateTime))] = Method(nameof(DateTimeFromDateTimeOffset)),
+        [(typeof(Guid), typeof(byte[]))] = Method(nameof(BytesFromGuid)),
     };
 
     private static readonly ConcurrentDictionary<(Type From, Type To), MethodInfo> Custom = new();
+
+    /// <summary>Whether the caller has registered a conversion of their own for this pair.</summary>
+    public static bool HasCustom(Type from, Type to) => Custom.ContainsKey((from, to));
 
     /// <summary>Registers a caller's conversion; it takes precedence over the built-in ones.</summary>
     public static void Add<TFrom, TTo>(Func<TFrom, TTo> convert)
@@ -182,8 +188,29 @@ internal static class Conversions
         return Convert.ChangeType(value, type, CultureInfo.InvariantCulture);
     }
 
+    /// <summary>
+    /// Text as a <typeparamref name="T"/>, in the invariant culture. A date
+    /// keeps what its text says about the zone: one that ends in Z is UTC and
+    /// one that says nothing has no kind, where the default would turn the
+    /// first into local time. A <see cref="DateTimeOffset"/> without an
+    /// offset is taken as UTC, so that text means the same on every machine.
+    /// </summary>
     public static T Parse<T>(string text) where T : IParsable<T>
-        => T.Parse(text, CultureInfo.InvariantCulture);
+    {
+        if (typeof(T) == typeof(DateTime))
+        {
+            DateTime date = DateTime.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+            return Unsafe.As<DateTime, T>(ref date);
+        }
+
+        if (typeof(T) == typeof(DateTimeOffset))
+        {
+            DateTimeOffset date = DateTimeOffset.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal);
+            return Unsafe.As<DateTimeOffset, T>(ref date);
+        }
+
+        return T.Parse(text, CultureInfo.InvariantCulture);
+    }
 
     public static TEnum ParseEnum<TEnum>(string name) where TEnum : struct, Enum
         => Enum.Parse<TEnum>(name, ignoreCase: true);
@@ -191,10 +218,40 @@ internal static class Conversions
     public static string EnumName<TEnum>(TEnum value) where TEnum : struct, Enum
         => value.ToString();
 
+    /// <summary>
+    /// A value as text, in the invariant culture. Dates and times are written
+    /// as ISO 8601: the invariant culture's own form is month/day/year, which
+    /// sorts wrongly and which a reader cannot tell from day/month/year. The
+    /// fraction is written as far as it is not zero; a DateTime keeps its
+    /// kind (nothing, Z or an offset).
+    /// </summary>
     public static string ToText<T>(T value) where T : struct
-        => value is IFormattable formattable
+    {
+        // One of these tests is true for a given T and the rest are compiled away with it.
+        if (typeof(T) == typeof(DateTime))
+        {
+            return Unsafe.As<T, DateTime>(ref value).ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", CultureInfo.InvariantCulture);
+        }
+
+        if (typeof(T) == typeof(DateTimeOffset))
+        {
+            return Unsafe.As<T, DateTimeOffset>(ref value).ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz", CultureInfo.InvariantCulture);
+        }
+
+        if (typeof(T) == typeof(DateOnly))
+        {
+            return Unsafe.As<T, DateOnly>(ref value).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        }
+
+        if (typeof(T) == typeof(TimeOnly))
+        {
+            return Unsafe.As<T, TimeOnly>(ref value).ToString("HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture);
+        }
+
+        return value is IFormattable formattable
             ? formattable.ToString(null, CultureInfo.InvariantCulture)
             : value.ToString()!;
+    }
 
     public static Guid GuidFromBytes(byte[] bytes) => new(bytes);
 
@@ -204,6 +261,11 @@ internal static class Conversions
 
     /// <summary>As .NET converts: UTC stays UTC, anything else is taken as local time.</summary>
     public static DateTimeOffset DateTimeOffsetFromDateTime(DateTime dateTime) => new(dateTime);
+
+    /// <summary>The same moment, as UTC: the one DateTime that does not depend on the machine's zone.</summary>
+    public static DateTime DateTimeFromDateTimeOffset(DateTimeOffset date) => date.UtcDateTime;
+
+    public static byte[] BytesFromGuid(Guid value) => value.ToByteArray();
 
     private static bool IsParsable(Type type)
     {

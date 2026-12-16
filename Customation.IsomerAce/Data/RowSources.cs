@@ -66,12 +66,32 @@ internal abstract class ColumnsSource : MapSource
     /// <summary>Pushes the column value as an object.</summary>
     protected abstract void EmitBoxed(ILGenerator il, int index);
 
-    /// <summary>Pushes the column value as <paramref name="columnType"/>, the type the source reports for it.</summary>
+    /// <summary>Pushes the column value as <paramref name="columnType"/>: the type the source reports for it, or one it <see cref="ReadsAs"/>.</summary>
     protected abstract void EmitTyped(ILGenerator il, int index, Type columnType);
+
+    /// <summary>
+    /// Whether every column can be read as <paramref name="wanted"/> directly,
+    /// whatever type it reports: true for the fields of a text file, which
+    /// are parsed as what is asked for.
+    /// </summary>
+    protected virtual bool ReadsAs(Type wanted) => false;
 
     private sealed class ColumnValue(ColumnsSource source, Column column, int index) : SourceValue
     {
         public override Type Type => column.Type;
+
+        public override SourceValue As(Type wanted)
+            => wanted != column.Type && source.ReadsAs(wanted) ? new ColumnValue(source, column with { Type = wanted }, index) : this;
+
+        // The same column read as the same type is the same value, whichever instance says so.
+        public override bool Equals(object? obj)
+            => obj is ColumnValue other && ReferenceEquals(source, other.Source) && index == other.Index && column.Type == other.Type;
+
+        public override int GetHashCode() => index;
+
+        private ColumnsSource Source => source;
+
+        private int Index => index;
 
         public override string Description => $"Column '{column.Name}' ({column.Type.Name})";
 
@@ -143,6 +163,10 @@ internal sealed class ReaderSource(Type readerType, Column[] columns, int offset
     protected override void EmitIsNull(ILGenerator il, int index) => EmitCall(il, index, _isDBNull);
 
     protected override void EmitBoxed(ILGenerator il, int index) => EmitCall(il, index, _getValue);
+
+    /// <summary>The fields of a CSV file are text; its reader parses each as the type asked for.</summary>
+    protected override bool ReadsAs(Type wanted)
+        => readerType == typeof(CsvReader) && CsvReader.Parses(wanted) && !Conversions.HasCustom(typeof(string), wanted);
 
     protected override void EmitTyped(ILGenerator il, int index, Type columnType)
     {

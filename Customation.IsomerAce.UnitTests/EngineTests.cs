@@ -242,6 +242,99 @@ public sealed class EngineTests : IDisposable
 
     public record PersonRecord(int Id, string Name, int Score = 5);
 
+    private sealed class Moments
+    {
+        public DateTime Utc { get; set; }
+        public DateTime Clock { get; set; }
+        public DateTimeOffset Offset { get; set; }
+    }
+
+    private sealed class MomentText
+    {
+        public string? Utc { get; set; }
+        public string? Clock { get; set; }
+        public string? Offset { get; set; }
+    }
+
+    [Fact]
+    public void TextEndingInZIsAUtcDateTimeAndTextWithoutAZoneIsUnspecified()
+    {
+        Moments moments = Mapper<Moments>.Map(new Dictionary<string, object?>
+        {
+            ["Utc"] = "2026-01-02T03:04:05.1234567Z",
+            ["Clock"] = "2026-01-02T03:04:05.1234567",
+            ["Offset"] = "2026-01-02T03:04:05+02:00",
+        });
+
+        Assert.Equal(DateTimeKind.Utc, moments.Utc.Kind);
+        Assert.Equal(new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc).AddTicks(1234567), moments.Utc);
+        Assert.Equal(DateTimeKind.Unspecified, moments.Clock.Kind);
+        Assert.Equal(new DateTime(2026, 1, 2, 3, 4, 5).AddTicks(1234567), moments.Clock);
+        Assert.Equal(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(2)), moments.Offset);
+
+        // A zone-less text read into a DateTimeOffset is taken as UTC.
+        Moments assumed = Mapper<Moments>.Map(new Dictionary<string, object?> { ["Offset"] = "2026-01-02T03:04:05" });
+        Assert.Equal(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero), assumed.Offset);
+    }
+
+    [Fact]
+    public void ADateTimeWrittenToTextAndReadBackHasTheSameTicksAndKind()
+    {
+        foreach (DateTimeKind kind in new[] { DateTimeKind.Utc, DateTimeKind.Unspecified })
+        {
+            DateTime original = new DateTime(2026, 1, 2, 3, 4, 5, kind).AddTicks(1234567);
+
+            MomentText text = Mapper<MomentText>.Map(new Dictionary<string, object?> { ["Utc"] = original });
+            DateTime back = Mapper<Moments>.Map(new Dictionary<string, object?> { ["Utc"] = text.Utc }).Utc;
+
+            Assert.Equal(original.Ticks, back.Ticks);
+            Assert.Equal(kind, back.Kind);
+        }
+
+        MomentText offset = Mapper<MomentText>.Map(new Dictionary<string, object?> { ["Offset"] = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(-3)) });
+        Assert.Equal("2026-01-02T03:04:05-03:00", offset.Offset);
+    }
+
+    [Fact]
+    public void AGuidConvertsToBytesAndBackAndADateTimeOffsetToItsUtcMoment()
+    {
+        Guid guid = Guid.NewGuid();
+        DateTimeOffset moment = new(2026, 7, 1, 12, 0, 0, TimeSpan.FromHours(5));
+
+        Blob blob = Mapper<Blob>.Map(new Dictionary<string, object?> { ["Data"] = guid });
+        Assert.Equal(guid.ToByteArray(), blob.Data);
+        Assert.Equal(guid, Mapper<Wrapped>.Map(new Dictionary<string, object?> { ["Id"] = blob.Data }).Id);
+
+        Moments converted = Mapper<Moments>.Map(new Dictionary<string, object?> { ["Utc"] = moment });
+        Assert.Equal(DateTimeKind.Utc, converted.Utc.Kind);
+        Assert.Equal(moment.UtcDateTime, converted.Utc);
+    }
+
+    private sealed class Blob
+    {
+        public byte[]? Data { get; set; }
+    }
+
+    private sealed class Wrapped
+    {
+        public Guid Id { get; set; }
+    }
+
+    [Fact]
+    public void AnErrorAboutASingleValueTargetNamesItsTypeReadably()
+    {
+        DataTable table = new();
+        table.Columns.Add("When", typeof(DateTime));
+        table.Rows.Add(DateTime.Now);
+        using DataTableReader reader = table.CreateDataReader();
+        Assert.True(reader.Read());
+
+        Exception error = Assert.ThrowsAny<Exception>(() => Mapper<long?>.Map(reader));
+
+        Assert.Contains("Int64?", error.Message);
+        Assert.DoesNotContain("`", error.Message);
+    }
+
     [Fact]
     public void ADictionaryIsASource()
     {

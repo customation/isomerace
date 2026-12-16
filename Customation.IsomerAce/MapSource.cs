@@ -109,6 +109,14 @@ internal abstract class SourceValue
     public virtual int Order => 0;
 
     /// <summary>
+    /// This value as the source would rather give it for a target of type
+    /// <paramref name="wanted"/>. A source whose values have no type of their
+    /// own (the fields of a text file) reads them as what is wanted, with no
+    /// text in between; every other source gives the value as it is.
+    /// </summary>
+    public virtual SourceValue As(Type wanted) => this;
+
+    /// <summary>
     /// Whether the loaded value can itself be null (a reference, or a
     /// nullable). False when <see cref="EmitProbe"/> has ruled that out.
     /// </summary>

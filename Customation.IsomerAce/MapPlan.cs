@@ -106,6 +106,10 @@ internal sealed record MemberPlan(TargetMember Member, ValuePlan Value);
 /// </remarks>
 internal static class Planner
 {
+    /// <summary>A type as a message names it: a nullable value type as its value type with a question mark.</summary>
+    private static string TypeName(Type type)
+        => Nullable.GetUnderlyingType(type) is Type core ? core.Name + "?" : type.Name;
+
     /// <summary>How many objects deep the reverse of flattening builds.</summary>
     private const int MaxDepth = 4;
 
@@ -115,7 +119,7 @@ internal static class Planner
 
         if (source.IsSingle(target))
         {
-            return new SinglePlan(builder.Read(source.Single(target), target, target.Name, target));
+            return new SinglePlan(builder.Read(source.Single(target), target, TypeName(target), target));
         }
 
         if (source.Ordered is { } ordered && IsTuple(target))
@@ -543,6 +547,8 @@ internal static class Planner
 
         public ReadPlan Read(SourceValue value, Type to, string description, Type target)
         {
+            value = value.As(Nullable.GetUnderlyingType(to) ?? to);
+
             if (to == typeof(object) && value.HasBoxedForm)
             {
                 return new ReadPlan(value, to, description, Boxed: true, new ValueConversion(ConversionKind.Assignable));

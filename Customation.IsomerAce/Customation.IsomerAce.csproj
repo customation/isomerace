@@ -20,7 +20,8 @@
   <PropertyGroup>
     <PackageId>Customation.IsomerAce</PackageId>
     <Version>0.1.0</Version>
-    <PackageTags>mapper;orm;micro-orm;ado.net;sql;data;object-mapper;mapping</PackageTags>
+    <PackageTags>mapper;orm;micro-orm;ado.net;sql;data;object-mapper;mapping;csv;bulk-insert</PackageTags>
+    <PackageIcon>icon.png</PackageIcon>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <!-- The release workflow packs a copy whose links are absolute: nuget.org shows the README without the repository beside it. -->
     <PackageReadmePath Condition="'$(PackageReadmePath)' == ''">$(MSBuildThisFileDirectory)..\README.md</PackageReadmePath>
@@ -35,6 +36,7 @@
 
   <ItemGroup>
     <None Include="$(PackageReadmePath)" Pack="true" PackagePath="\README.md" Visible="false" />
+    <None Include="$(MSBuildThisFileDirectory)..\docs\images\icon.png" Pack="true" PackagePath="\icon.png" Visible="false" />
   </ItemGroup>
 
 </Project>

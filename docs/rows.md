@@ -28,7 +28,12 @@ Array columns fill arrays, lists and sets, converting the elements if need be.
 
 Values are converted when column and member types differ: between numbers
 (checked), strings to anything parsable (invariant culture), numbers and names
-to enums, and a few date and `Guid` forms. Add your own at start-up:
+to enums, and a few date and `Guid` forms. A date or time written to text is
+ISO 8601, and text read as a date keeps what it says about the zone: one that
+ends in `Z` is UTC, one that says nothing has no kind. Text without an offset
+read as a `DateTimeOffset` is taken as UTC. A `DateTimeOffset` becomes a
+`DateTime` as the same moment in UTC, and a `Guid` becomes its 16 bytes. Add
+your own at start-up:
 
 ```csharp
 MapperConversions.Add<string, Money>(text => Money.Parse(text));

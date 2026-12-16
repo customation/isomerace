@@ -76,6 +76,8 @@ jobs:
       - name: PostgreSQL tests
         env:
           ISOMERACE_POSTGRES: Host=localhost;Port=5432;Database=isomerace;Username=isomerace;Password=ci-only-password
+          # This job has no SQL Server: the tests that copy between the two servers are skipped.
+          ISOMERACE_ONE_SERVER: 1
         run: >-
           dotnet test Customation.IsomerAce.IntegrationTests -c Release --no-build
           --filter "FullyQualifiedName~PostgresTests" --logger "trx;LogFileName=postgres.trx"
@@ -123,6 +125,8 @@ jobs:
       - name: SQL Server tests
         env:
           ISOMERACE_SQLSERVER: Server=localhost,1433;Database=tempdb;User Id=sa;Password=Ci-only-Passw0rd!;TrustServerCertificate=true
+          # This job has no PostgreSQL: the tests that copy between the two servers are skipped.
+          ISOMERACE_ONE_SERVER: 1
         run: >-
           dotnet test Customation.IsomerAce.IntegrationTests -c Release --no-build
           --filter "FullyQualifiedName~SqlServerTests" --logger "trx;LogFileName=sqlserver.trx"

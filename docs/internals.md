@@ -22,6 +22,13 @@ loads; each finds the compiled method for the columns in front of it. That is
 how `Mapper<T>` serves rows and objects alike without the engine knowing about
 databases.
 
+A CSV file is one more reader. `CsvReader` is a `DbDataReader` whose fields
+are text; the reader source asks it for each field as the type the member
+wants, so a number is read from the bytes of the file with no string in
+between. A bulk insert turns that round: `ObjectReader<T>` presents objects as
+a reader, and one reader per destination column converts each value to the
+column's type with the same compiled conversions a query uses.
+
 So a rule is written once and holds for rows, objects, dictionaries and
 queries, and a new source works with everything the engine already does.
 Folding many items into fewer objects is such a rule: written once, it
@@ -32,8 +39,12 @@ what a generator written for readers alone would produce, and measures the same.
 
 `dotnet test Customation.IsomerAce.slnx` runs everything. The unit tests need
 nothing but the SDK. The server tests are in
-`Customation.IsomerAce.IntegrationTests`, create only temporary objects, and
-fail without their servers:
+`Customation.IsomerAce.IntegrationTests`, and fail without their servers.
+They work in temporary tables; the few that need a real table (a trigger
+cannot sit on a temporary one, and a second connection cannot see it) make it
+in the database they are given and drop it again. One test waits out SQL Server's 30-second bulk copy limit and
+runs only when `ISOMERACE_SLOW_TESTS` is `1`. A few copy from one server to
+the other; where only one is there, `ISOMERACE_ONE_SERVER=1` skips them.
 
 - SQL Server: `ISOMERACE_SQLSERVER`, default the local default instance with Windows authentication.
 - PostgreSQL: `ISOMERACE_POSTGRES`, default a local database, user and password all named `isomerace`.
