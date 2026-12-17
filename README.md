@@ -81,6 +81,13 @@ the conversions, nested objects, collections and folding, and compiles the
 method. [Your own sources](docs/sources.md) has a fixed-width line and a JSON
 element as examples.
 
+The other way round, a target says how values are written to a writer of
+yours: a `Utf8JsonWriter`, a line of a CSV file, a dictionary being built. The
+engine reads the values from an object, a dictionary, a row, a table, a reader,
+a CSV file or a source of your own, and compiles the method that makes the
+calls. [Writing to targets](docs/targets.md) has a JSON, a CSV and a dictionary
+target as examples.
+
 No configuration is needed for any of this. Names match by member name,
 ignoring case and underscores, and values are converted where types differ.
 The database layer is in the namespace `Customation.IsomerAce.Data`;
@@ -98,6 +105,7 @@ everything else is in `Customation.IsomerAce`.
 | [Objects to objects](docs/objects.md) | Flattening and its reverse, collections, derived classes, graphs with cycles, checks for unmapped members, projections inside a LINQ query |
 | [Measurements](docs/measurements.md) | Against hand-written code, Dapper, EF Core, linq2db, RepoDb, PetaPoco, AutoMapper, Mapster and Mapperly |
 | [Your own sources](docs/sources.md) | A `Source<TItem>` of your own for lines of text, JSON or any other item: values by name or probed per item, conversions, failures, folding and streaming, registration with `MapperSources.Add` |
+| [Writing to targets](docs/targets.md) | A `Target<TWriter, TName>` of your own for JSON, CSV lines, dictionaries or any writer: objects, rows, tables, readers, CSV files and your own sources written to it, flattening, what is left out |
 | [How it is built](docs/internals.md) | One engine: a plan, sources, and back ends; running the tests |
 
 ## How fast
@@ -132,7 +140,8 @@ libraries differ there in memory, not speed.
   types inside a query projection.
 - **Providers:** tested on SQLite, SQL Server, PostgreSQL and `DataTable`.
   MySQL is untried, and a bulk insert there is one prepared insert per row.
-- **CSV:** reading only; nothing writes a CSV file yet.
+- **CSV:** reading only; the library has no CSV writer of its own. A
+  [target](docs/targets.md) of your own can write one.
 - **The .NET Standard build** (.NET Framework, Mono, Unity) gives the same
   results as the others, with a few limits: no `DateOnly` or `TimeOnly`, slower
   CSV reading, and savepoints in bulk insert only where the provider has them.

@@ -81,7 +81,7 @@ internal static class SourceBinding
         => member is PropertyInfo property ? property.PropertyType : ((FieldInfo)member).FieldType;
 
     /// <summary>Public properties with a public getter, and public fields.</summary>
-    private static List<MemberInfo> Readable(Type type)
+    public static List<MemberInfo> Readable(Type type)
     {
         List<MemberInfo> members = [];
 

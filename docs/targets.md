@@ -1,0 +1,744 @@
+# Writing to targets of your own
+
+The other documents read values into objects and tables. A target goes the
+other way: it says how values are written to a writer of yours (a
+`Utf8JsonWriter`, a line of a CSV file, a dictionary being built), and the
+engine does the rest. It reads the values from any source it knows, converts
+them to the types the target can write, and compiles the method that makes the
+calls.
+
+A target is a class derived from `Target<TWriter, TName>`. `TWriter` is what is
+written to, and should be a class, since a struct would be passed by value to
+every call. `TName` is what a name is to the target: the name itself, an
+encoded name, a tag. The constructor takes the function that makes it.
+
+```csharp
+public abstract class Target<TWriter, TName>
+{
+    protected Target(Func<string, TName> name);
+
+    protected void Put<T>(Action<TWriter, TName, T> put);
+    protected void PutNull(Action<TWriter, TName> put);
+    protected void PutElement<T>(Action<TWriter, T> put);
+    protected void PutNullElement(Action<TWriter> put);
+    protected void Item(Action<TWriter> begin, Action<TWriter> end);
+    protected void Nested(Action<TWriter, TName> begin, Action<TWriter> end);
+    protected void Collection(Action<TWriter, TName> begin, Action<TWriter> end);
+    protected void Items(Action<TWriter> begin, Action<TWriter> end);
+
+    public void Write<TSource>(TSource item, TWriter writer);
+    public void WriteAll<TSource>(TSource items, TWriter writer);
+    public Action<TSource, TWriter> For<TSource>();
+    public Action<TSource, TWriter> For<TSource>(TSource sample);
+    public IReadOnlyList<string> Names<TSource>();
+    public IReadOnlyList<string> Names<TSource>(TSource sample);
+    public IReadOnlyList<string> Unwritten<TSource>();
+    public IReadOnlyList<string> Unwritten<TSource>(TSource sample);
+}
+```
+
+The eight `protected` methods say what the target can write. Call them in the
+constructor. The rest writes.
+
+## A JSON target
+
+```csharp
+public sealed class JsonTarget : Target<Utf8JsonWriter, JsonEncodedText>
+{
+    public JsonTarget()
+        : base(name => JsonEncodedText.Encode(name))
+    {
+        Put<int>((writer, name, value) => writer.WriteNumber(name, value));
+        Put<long>((writer, name, value) => writer.WriteNumber(name, value));
+        Put<double>((writer, name, value) => writer.WriteNumber(name, value));
+        Put<decimal>((writer, name, value) => writer.WriteNumber(name, value));
+        Put<bool>((writer, name, value) => writer.WriteBoolean(name, value));
+        Put<Guid>((writer, name, value) => writer.WriteString(name, value));
+        Put<DateTime>((writer, name, value) => writer.WriteString(name, value));
+        Put<string>((writer, name, value) => writer.WriteString(name, value));
+        PutNull((writer, name) => writer.WriteNull(name));
+
+        PutElement<int>((writer, value) => writer.WriteNumberValue(value));
+        PutElement<long>((writer, value) => writer.WriteNumberValue(value));
+        PutElement<double>((writer, value) => writer.WriteNumberValue(value));
+        PutElement<decimal>((writer, value) => writer.WriteNumberValue(value));
+        PutElement<bool>((writer, value) => writer.WriteBooleanValue(value));
+        PutElement<Guid>((writer, value) => writer.WriteStringValue(value));
+        PutElement<DateTime>((writer, value) => writer.WriteStringValue(value));
+        PutElement<string>((writer, value) => writer.WriteStringValue(value));
+        PutNullElement(writer => writer.WriteNullValue());
+
+        Item(writer => writer.WriteStartObject(), writer => writer.WriteEndObject());
+        Nested((writer, name) => writer.WriteStartObject(name), writer => writer.WriteEndObject());
+        Collection((writer, name) => writer.WriteStartArray(name), writer => writer.WriteEndArray());
+        Items(writer => writer.WriteStartArray(), writer => writer.WriteEndArray());
+    }
+}
+```
+
+Make one instance and keep it. It holds the methods it compiled, one for each
+source type, made on first use.
+
+```csharp
+public sealed class Address
+{
+    public string? City { get; set; }
+    public string? Street { get; set; }
+}
+
+public sealed class Line
+{
+    public string? Product { get; set; }
+    public int Quantity { get; set; }
+}
+
+public sealed class Order
+{
+    public int Id { get; set; }
+    public string? Customer { get; set; }
+    public Address? Address { get; set; }
+    public decimal Total { get; set; }
+    public DateTime? Placed { get; set; }
+    public List<Line> Lines { get; set; } = [];
+}
+
+JsonTarget json = new();
+
+using MemoryStream stream = new();
+
+using (Utf8JsonWriter writer = new(stream))
+{
+    json.Write(order, writer);
+}
+
+string text = Encoding.UTF8.GetString(stream.ToArray());
+```
+
+With an order that has an id 7, the customer Ada, an address, a total of 25.5
+and two lines, `text` is:
+
+```
+{"Id":7,"Customer":"Ada","Address":{"City":"London","Street":"Main St"},"Total":25.5,"Placed":null,"Lines":[{"Product":"Anvil","Quantity":2},{"Product":"Rope","Quantity":1}]}
+```
+
+`Write` takes the item first and the writer second, as `Source<TItem>.Map(item,
+target)` takes the source first. The same target writes a list of orders:
+`json.WriteAll(orders, writer)` gives an array of such objects.
+
+## Two contexts
+
+A value is written **named** where it is a value of an object: a member, a
+column, a key. It is written as an **element** where it has no name: the item
+given to `Write`, an element of a collection. Each registration is for one of
+the two.
+
+There are three kinds of thing: a **single value**, an **object** (named
+values) and a **collection** (elements). `Write(5, writer)` writes a single
+value as an element. `Write(order, writer)` writes an object as an element.
+`Write(new List<string?> { "a", null }, writer)` writes a collection as an
+element, which with the JSON target above is `["a",null]`.
+
+## What a target registers
+
+**`Put<T>(put)`** is how a named value of exactly `T` is written. The put gets
+the writer, the name as `TName`, and the value. Each is called with the value
+of the type it is registered for, so there is no boxing.
+
+```csharp
+Put<int>((writer, name, value) => writer.WriteNumber(name, value));
+```
+
+**`PutNull(put)`** is how a named value that is missing or null is written. A
+`null` string, a nullable without a value, a null object or collection, a
+column that is `DBNull`, a value the source says it does not have. Without
+`PutNull` such a value is left out.
+
+```csharp
+PutNull((writer, name) => writer.WriteNull(name));
+```
+
+**`PutElement<T>(put)`** and **`PutNullElement(put)`** are the same for an
+element: an item that is one value, an element of a collection. Without
+`PutNullElement` a null element is left out.
+
+```csharp
+PutElement<int>((writer, value) => writer.WriteNumberValue(value));
+PutNullElement(writer => writer.WriteNullValue());
+```
+
+**`Item(begin, end)`** begins and ends an object without a name: each item
+given to `Write`, each element that is an object. Without it nothing is written
+around the values of an item. A CSV line target ends the line here.
+
+```csharp
+Item(writer => writer.WriteStartObject(), writer => writer.WriteEndObject());
+```
+
+**`Nested(begin, end)`** begins and ends an object under a name. `begin` gets
+the writer and the name. Without it an object that is a member of an object is
+written in the place of its member (see [Objects in objects](#objects-in-objects)).
+
+```csharp
+Nested((writer, name) => writer.WriteStartObject(name), writer => writer.WriteEndObject());
+```
+
+**`Collection(begin, end)`** begins and ends a collection under a name. Without
+it a collection under a name is left out.
+
+```csharp
+Collection((writer, name) => writer.WriteStartArray(name), writer => writer.WriteEndArray());
+```
+
+**`Items(begin, end)`** begins and ends a collection without a name: what
+`WriteAll` writes, a list given to `Write`, a list in a list. Without it
+nothing is written around the elements.
+
+```csharp
+Items(writer => writer.WriteStartArray(), writer => writer.WriteEndArray());
+```
+
+Each registration for the same thing replaces the earlier one and keeps its
+place in the order. A null delegate is an `ArgumentNullException`. A
+registration after the target has compiled a method is an
+`InvalidOperationException` ("register in the constructor"), since the compiled
+method would not see it.
+
+A put is a delegate like any other. A lambda, a `static` method, a method of an
+object and a multicast delegate all work; see [What it costs](#what-it-costs).
+
+## How a value is written
+
+The method for a type is compiled for what the type says it holds: the members
+of a class, the columns of a table. Each value is written by the first of these
+rules that applies. "A put for `T`" means `Put<T>` for a named value and
+`PutElement<T>` for an element. A nullable wrapper is removed first: an `int?`
+is an `int` that may be missing.
+
+1. **A put for exactly the value's type.**
+2. **A conversion registered with `MapperConversions.Add`** from the value's
+   type to a type the target has a put for: the value is converted, then put.
+   Where several puts qualify, the first registered is the one.
+3. **The value is declared as `object`.** It is written as the class it
+   turns out to have, by these rules for that class. `DBNull` is null. The
+   method for each class met is made once and kept in the target. A target
+   that has a put for `object` does not get this: rule 1 gives it the value as
+   it is.
+4. **A dictionary with string keys** is an object whose values are its
+   entries. Each key is a name, made by the name function once for each
+   distinct key. Each value is written by these rules for the dictionary's
+   value type.
+5. **A sequence** is a collection: an array (also `byte[]`), a list, a set,
+   anything that is an `IEnumerable<T>` but not a `string`. Each element is
+   written by these rules, as an element. A sequence that does not say what it
+   holds (an `ArrayList`) has objects for elements, each written as the class
+   it is.
+6. **A single value** is written by the first put, in the order the puts were
+   registered, for a type that takes it without loss:
+   - its own type, or one it is assignable to;
+   - for an enum, its number type, or a number type that holds it;
+   - for a number, a wider number that holds every value of it: a `short` goes
+     to `int`, `long`, `float`, `double` or `decimal`; an `int` to `long`,
+     `double` or `decimal`; a `float` to `double`. Never narrower, and never a
+     `float` to an `int`;
+   - for text: where the engine has a conversion to text, a `string` put takes
+     an enum by its name, a `char`, and any other value type in the invariant
+     culture (`True`, a date, a `Guid`).
+
+   Failing that, a put for `object` gets the value boxed. Failing that, the
+   method cannot be made.
+7. **Anything else is an object** with values of its own: a class or struct
+   with readable properties and public fields, a record, or an item of a
+   registered source. Its values are written by a method of the target's own for
+   that type.
+
+The order of registration is the target's say. With numbers registered before
+text, an enum is a number. With `Put<string>` first, it is its name:
+
+```csharp
+public sealed class NumbersFirst : Target<StringBuilder, string>
+{
+    public NumbersFirst()
+        : base(name => name)
+    {
+        Put<int>((writer, name, value) => writer.Append(name).Append('=').Append(value).Append(';'));
+        Put<string>((writer, name, value) => writer.Append(name).Append("='").Append(value).Append("';"));
+    }
+}
+
+public sealed class TextFirst : Target<StringBuilder, string>
+{
+    public TextFirst()
+        : base(name => name)
+    {
+        Put<string>((writer, name, value) => writer.Append(name).Append("='").Append(value).Append("';"));
+        Put<int>((writer, name, value) => writer.Append(name).Append('=').Append(value).Append(';'));
+    }
+}
+
+public enum Status { Open = 1, Closed = 2 }
+
+public sealed class Ticket
+{
+    public Status Status { get; set; }
+}
+
+StringBuilder numbers = new();
+StringBuilder text = new();
+
+new NumbersFirst().Write(new Ticket { Status = Status.Closed }, numbers);   // Status=2;
+new TextFirst().Write(new Ticket { Status = Status.Closed }, text);          // Status='Closed';
+```
+
+Register `Put<string>` last unless numbers should be text.
+
+A conversion of your own is registered for the whole process, as for mapping,
+and a target uses it by rule 2:
+
+```csharp
+public readonly record struct Celsius(double Degrees);
+
+public sealed class Reading
+{
+    public Celsius Outside { get; set; }
+}
+
+MapperConversions.Add<Celsius, double>(static celsius => celsius.Degrees);
+
+json.Write(new Reading { Outside = new Celsius(21.5) }, writer);   // {"Outside":21.5}
+```
+
+A value that no rule takes is an `InvalidOperationException` when the method is
+made, not when the value is written. A target with only `Put<int>` and a class
+with a `bool`:
+
+```
+Flagged.Active cannot be written by IntsOnly: it has no Put for Boolean, and none that takes one without loss.
+```
+
+For an element it says `PutElement`. The text names the value (a member as
+`Class.Member`, a column as `Column 'Name' (String)`).
+
+A target that has a `string` put never meets this for a value type: rule 6
+writes it as text. The CSV target below writes a `bool` as `True`.
+
+Types are the static types the source declares, except for `object`. A member
+declared as a base class is written as that class, not as the derived class it
+holds. A member declared as `object` is written as the class it holds, unless
+the target has a put for `object` (see the dictionary target below).
+
+## A CSV target
+
+A line of a CSV file is a writer of its own: the fields are collected, and
+`Item`'s end writes them out. There is no `Nested` and no `Collection`.
+
+```csharp
+public sealed class CsvLine
+{
+    public List<string> Fields { get; } = [];
+
+    public StringBuilder Text { get; } = new();
+}
+
+public sealed class CsvTarget : Target<CsvLine, string>
+{
+    public CsvTarget()
+        : base(name => name)
+    {
+        Put<int>((line, _, value) => line.Fields.Add(value.ToString(CultureInfo.InvariantCulture)));
+        Put<long>((line, _, value) => line.Fields.Add(value.ToString(CultureInfo.InvariantCulture)));
+        Put<double>((line, _, value) => line.Fields.Add(value.ToString(CultureInfo.InvariantCulture)));
+        Put<decimal>((line, _, value) => line.Fields.Add(value.ToString(CultureInfo.InvariantCulture)));
+        Put<DateTime>((line, _, value) => line.Fields.Add(value.ToString("s", CultureInfo.InvariantCulture)));
+        Put<string>((line, _, value) => line.Fields.Add(Quoted(value)));
+        PutNull((line, _) => line.Fields.Add(string.Empty));
+        Item(_ => { }, End);
+    }
+
+    private static string Quoted(string value)
+        => value.IndexOfAny([',', '"', '\n']) < 0 ? value : "\"" + value.Replace("\"", "\"\"") + "\"";
+
+    private static void End(CsvLine line)
+    {
+        line.Text.Append(string.Join(",", line.Fields)).Append('\n');
+        line.Fields.Clear();
+    }
+}
+
+CsvTarget csv = new();
+CsvLine line = new();
+
+csv.Write(order, line);
+csv.Write(new Order { Id = 8, Customer = "Smith, J" }, line);
+```
+
+`line.Text` is:
+
+```
+7,Ada,London,Main St,25.5,
+8,"Smith, J",,,0,
+```
+
+The null `Placed` is an empty field, because `PutNull` writes one: the columns
+of a line stay where they are. The address is not nested, since the target has
+no `Nested`: its values are written in its place. The lines of the order are
+left out, since the target has no `Collection`.
+
+## Objects in objects
+
+Where a value is an object and the target has `Nested`, the object is written
+between `Nested`'s begin and end, under its name. Without `Nested`, an object
+that is a member of an object is written **flat** in its place. Each of its
+values is named with the member's name in front of its own: `Address.City` is
+`AddressCity`, and it goes through the name function as one name.
+
+- A struct that may be missing (an `Address?` that is a struct) is flattened
+  like the struct. When it has no value, each of its values is missing.
+- Flattening goes at most four objects deep. A fifth is left out.
+- A flattened object that is null gives each of its values as missing, so
+  `PutNull` runs for each one and a CSV line keeps its columns.
+- A registered source's item type, a dictionary, and a collection are never
+  flattened. Without `Nested` or `Collection` they are left out.
+- Flattening is for a member of an object. An object that is an element of a
+  collection, a value of a dictionary or a value of a user source is not a
+  member, so without `Nested` it is left out. An element that is an object is
+  an item: it is written between `Item`'s begin and end.
+- Under a name, with `Nested`, there is no limit but the data's own.
+
+A type that contains itself works: a tree of three levels is written by the
+target's own method for the type, which is looked up as it is first reached.
+
+## What is left out, and how to see it
+
+A target writes what it can, and says what it could not. **`Names<T>()`** is
+the names a written `T` gives, in order, as the source has them (before the
+name function): a header line. Where an object is written in the place of a
+member, its names are there. **`Unwritten<T>()`** is what was left out, as
+`Class.Member`, or the name alone for a column or a key.
+
+```csharp
+csv.Names<Order>();       // Id, Customer, AddressCity, AddressStreet, Total, Placed
+csv.Unwritten<Order>();   // Order.Lines
+```
+
+`string.Join(",", csv.Names<Order>())` is the header line of the file the CSV
+target writes. A single value or a sequence has no names.
+
+The class that is named in `Unwritten` is the object the member belongs to. For
+an object flattened into another, it is the inner object's class: a member
+`Next` of a `Node` too deep to flatten is `Node.Next`.
+
+## Null and missing values
+
+A value is missing when the source says it has none: a null reference, a
+nullable without a value, a null object, collection or dictionary, a column
+that is `DBNull`, a value a user source finds blank. A missing named value is
+`PutNull(writer, name)`, or nothing where there is no `PutNull`. A missing
+element is `PutNullElement(writer)`, or nothing. A scope (`Nested`,
+`Collection`, `Item`) is never begun for a null.
+
+A null item given to `Write` is a missing element: `PutNullElement`. A null
+`items` given to `WriteAll` is an `ArgumentNullException`.
+
+## Dictionaries
+
+A dictionary is an object whose values are its entries, as an item and as a
+member. The target below builds dictionaries and lists as it is written to.
+
+```csharp
+public sealed class Cursor
+{
+    private readonly Stack<object> _open = new();
+
+    public object? Result { get; private set; }
+
+    public void Value(string? name, object? value)
+    {
+        if (_open.Count == 0)
+        {
+            Result = value;
+        }
+        else if (_open.Peek() is Dictionary<string, object?> dictionary)
+        {
+            dictionary[name!] = value;
+        }
+        else
+        {
+            ((List<object?>)_open.Peek()).Add(value);
+        }
+    }
+
+    public void Begin(string? name, object container)
+    {
+        Value(name, container);
+        _open.Push(container);
+    }
+
+    public void End() => _open.Pop();
+}
+
+public sealed class DictionaryTarget : Target<Cursor, string>
+{
+    public DictionaryTarget()
+        : base(name => name)
+    {
+        Put<object>((cursor, name, value) => cursor.Value(name, value));
+        PutNull((cursor, name) => cursor.Value(name, null));
+        PutElement<object>((cursor, value) => cursor.Value(null, value));
+        PutNullElement(cursor => cursor.Value(null, null));
+        Item(cursor => cursor.Begin(null, new Dictionary<string, object?>()), cursor => cursor.End());
+        Nested((cursor, name) => cursor.Begin(name, new Dictionary<string, object?>()), cursor => cursor.End());
+        Collection((cursor, name) => cursor.Begin(name, new List<object?>()), cursor => cursor.End());
+        Items(cursor => cursor.Begin(null, new List<object?>()), cursor => cursor.End());
+    }
+}
+
+DictionaryTarget dictionaries = new();
+Cursor cursor = new();
+
+dictionaries.Write(order, cursor);
+
+Dictionary<string, object?> values = (Dictionary<string, object?>)cursor.Result!;
+// values["Id"] is 7, values["Address"] is a Dictionary<string, object?>,
+// values["Lines"] is a List<object?> of Dictionary<string, object?>, values["Placed"] is null.
+```
+
+There is only `Put<object>`, so every single value goes to it, boxed (rule 6).
+Because the target has a put for `object`, a member declared as `object` is
+given to it as it is, also when it holds an object. With the JSON target a
+member declared as `object` holds a `Line`, a number or `DBNull.Value`
+and gives `{"Value":{"Product":"Anvil","Quantity":2}}`, `{"Value":5}` and
+`{"Value":null}`.
+
+A single item declared as `object` is written as the class it is, also by this
+target: `dictionaries.Write<object>(order, cursor)` makes the same dictionary
+as `Write(order, cursor)`.
+
+A `Dictionary<string, int>` member gives an object under the member's name:
+`{"Counts":{"a":1,"b":2}}`.
+
+A value that is null is the null put under its key, whatever it is declared as:
+a `Dictionary<string, Address?>` with a null value gives `{"a":{...},"b":null}`.
+Without `PutNull` the key is left out. A value the target has no way to write (an
+object without `Nested`, a list without `Collection`) is left out, and
+`Unwritten` says so with the name of the value's type: `Address`.
+
+## Rows, tables, readers and CSV files
+
+The engine does not need a class to know the values. A row, a table, a reader
+and a CSV file say what they hold when they are in front of it, so a method is
+made for each shape and kept in the target: at most 128 shapes of each kind,
+then the cache starts over. A hit compares the columns, allocates nothing and
+takes no lock.
+
+A query streamed to JSON, one row at a time, with the JSON target above:
+
+```csharp
+using DbDataReader reader = command.ExecuteReader();   // select Id, Name, Price from Item order by Id
+
+json.WriteAll(reader, writer);
+```
+
+```
+[{"Id":1,"Name":"Anvil","Price":2.5},{"Id":2,"Name":null,"Price":4},{"Id":3,"Name":"Rope","Price":0.5}]
+```
+
+- **`Write(reader, writer)`** writes the row the reader is on, as one item. It
+  does not move the reader.
+- **`WriteAll(reader, writer)`** writes every remaining row between `Items`'s
+  begin and end. For a reader with several results, the next result is
+  written by the next call, after `NextResult()`; each may have its own shape.
+- **A `DataRow`** is one item. **A `DataTable`** and **a `DataRowCollection`**
+  are many: `WriteAll(table, writer)`. A table with no rows is an empty
+  collection.
+- **A list or array of rows or records**, and any `IEnumerable<T>` of them, is
+  many items. Rows of different tables may be mixed in one list; each is
+  written as its table is.
+- **A CSV file**: `Csv.Read` gives a reader whose fields are text. A field
+  that is empty is null.
+
+```csharp
+using CsvReader csv = Csv.Read("items.csv");   // Id,Name / 1,Anvil / 2,
+
+json.WriteAll(csv, writer);   // [{"Id":"1","Name":"Anvil"},{"Id":"2","Name":null}]
+```
+
+A reader on one result is fast through the same loop as any other source. For
+a loop of your own, ask for the method once with a sample of the shape:
+
+```csharp
+Action<DbDataReader, Utf8JsonWriter> write = json.For(reader);
+
+writer.WriteStartArray();
+
+while (reader.Read())
+{
+    write(reader, writer);
+}
+
+writer.WriteEndArray();
+```
+
+`Names(reader)` is the columns of the reader, for a header line. A column the
+target has no way to write at all (a list in a target without `Collection`) is
+left out and listed by `Unwritten(reader)`.
+
+`Write` of a table, or `WriteAll` of a single row or reader of one row, is an
+`InvalidOperationException` that says which to use: "A DataTable holds many
+items. Use WriteAll." and "A DataRow is one item. Use Write."
+
+A `DataRow` or a reader that is a member of an object, or a value of a
+dictionary, is left out and listed by `Unwritten`. One held in an `object` is
+left out too, but cannot be listed: what an `object` holds is only known when
+it is written.
+
+## Your own sources
+
+An item of a [source of your own](sources.md) is written value by value through
+the source: the values it has, in the order it lists them, under its own names.
+This needs the source to list its names (`Names`), since the method is made
+before any item is read. Without them the engine says so:
+
+```
+the line's fields are not known before an item is read, so JsonTarget cannot write them. Give the source its Names.
+```
+
+Where the source is not registered, three members of `Source<TItem>` take the
+target:
+
+```csharp
+NamedLineSource people = new(new Field("Id", 0, 4), new Field("Name", 4, 12), new Field("Born", 16, 10), new Field("Score", 26, 8));
+string ada = "42  Ada         1815-12-10123.5   ";
+
+people.Write(ada, writer, json);                 // {"Id":"42","Name":"Ada","Born":"1815-12-10","Score":"123.5"}
+people.WriteAll(new[] { ada, ada }, line, csv);  // two lines: 42,Ada,1815-12-10,123.5
+Action<string, Utf8JsonWriter> write = people.For(json);
+```
+
+`NamedLineSource` is the one of [Your own sources](sources.md#source-members).
+The values are what the source reads: this source reads text, so the JSON has
+numbers as strings. A source that reads an `int` has a number. The method is
+kept in the source instance, for each target.
+
+A source that is registered with `MapperSources.Add` is reached through the
+target, like any other type:
+
+```csharp
+public sealed class Badge(int id, string label)
+{
+    public int Id => id;
+
+    public string Label => label;
+}
+
+public sealed class BadgeSource : Source<Badge>
+{
+    protected override IReadOnlyList<string>? Names => ["Id", "Label"];
+
+    protected override SourceValue<Badge>? Find(IReadOnlyList<string> names) => names[0] switch
+    {
+        "Id" => Of(static badge => badge.Id, "The id"),
+        "Label" => Of(static badge => badge.Label, "The label"),
+        _ => null,
+    };
+}
+
+MapperSources.Add(new BadgeSource());
+
+json.Write(new Badge(3, "Visitor"), writer);   // {"Id":3,"Label":"Visitor"}
+```
+
+A badge that is a member of another object is written by its source too, under
+the member's name with `Nested`, and left out without it. The source's values
+are what is written: a public `Hidden` property of the class that `Find` does
+not answer for is not.
+
+An object of the item type inside an item is read through the same source,
+whether the source is registered or not.
+
+A read that fails is reported as for mapping, through the source's `Failed`.
+The description says what was being written: `Field 'Boom' could not be written
+as 'Boom'`.
+
+## For a loop of your own
+
+`Write` looks the method up in the target on each call. For a loop, ask for it
+once:
+
+```csharp
+Action<Order, Utf8JsonWriter> write = json.For<Order>();
+
+writer.WriteStartArray();
+
+foreach (Order order in orders)
+{
+    write(order, writer);
+}
+
+writer.WriteEndArray();
+```
+
+`For<Order>()` gives the same delegate each time. It writes what `Write`
+writes. For a type that does not say what it holds (a reader, a row) `For<T>()`
+looks the shape up on each call; `For(sample)` looks it up once.
+
+## What it costs
+
+- **A put is a direct call** where the delegate is a `static` method, or a
+  method of an object (also an extension method closed over its first argument,
+  and a virtual method, which is called virtually). Any other delegate is
+  called through `Invoke`: a multicast delegate, one from
+  `Expression.Compile`, one on a struct. A lambda that does not capture is a
+  method of an object. Both are fast; the direct call can be inlined.
+- **Nothing is looked up for each value.** Puts, names and the methods of nested
+  objects are constants of the compiled method. A name is made once, when the
+  method is compiled.
+- **A nested object is one more method call**, to the target's own method for
+  its type.
+- **A value declared as `object` costs a lookup** of the method for the class it
+  holds, and so does each entry of a dictionary (the name of the key is
+  looked up in a cache of the target, and the name function runs once for each
+  distinct key).
+- **A list or an array is walked without an enumerator**; any other sequence by
+  its own enumerator.
+- **Compiling takes a lock** in the target, once for each type, and is safe
+  from many threads. A hit does not take one.
+- **A graph is checked for depth** at the entry of each object's method, not for
+  each value.
+
+## Limits
+
+- **The source decides what is written.** An item is written as its source has
+  it: the readable members of a class, the columns of a row, the keys of a
+  dictionary, the names a user source lists. A join comes out flat, a row for
+  each line. Parents with their children are written by mapping to objects
+  first (see [Folding](folding.md)) and writing those.
+- **Static types**, except for `object`. A member declared as a base class is
+  written as that class.
+- **No cycles.** A graph that contains itself fails with an
+  `InvalidOperationException`: "The objects are nested too deep to write. A
+  graph with a cycle cannot be written." The same happens to a graph that is
+  only very deep.
+- **No names for a type, and nothing ignored.** A target does not rename a
+  member or skip one for a type. A source that does not list a value does not
+  have it written.
+- **`TWriter` should be a class.** A struct is passed by value to each put.
+- **A struct method group** given as a put is called through its own copy: the
+  target's field is not updated.
+- **A reader or a row met as a value** under a name is left out: listed by
+  `Unwritten` where its type says what it is, and not listed where it is held
+  in an `object`.
+- **A source without `Names`** cannot be written. A `Source<string>` that is
+  not registered reads each item through its source, never as the text it is;
+  its values, which are text too, are single values like any other.
+- **Types of the framework that are not single values** are objects: `Type`,
+  `CultureInfo`, `Uri`, and anything else with readable properties that is not
+  a number, text, date, `Guid` or the like. They are written as objects of
+  their properties, so a `Type` or `CultureInfo` member fails: its properties
+  lead back to it (the message about a cycle, or the writer's own limit on
+  depth) or raise an error of their own. A relative `Uri` fails because it has
+  no `AbsolutePath`. Register a conversion to text for the type
+  (`MapperConversions.Add`, rule 2) where such a member is wanted.
+- **No async form**, and no writer of CSV or JSON of the library's own: a target
+  of your own writes them.
+
+[Back to the README](../README.md)

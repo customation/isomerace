@@ -39,7 +39,7 @@ internal sealed record CompiledMap<TSource, TTarget>(Func<TSource, TTarget> Map,
 /// which says which value and member failed.
 /// </para>
 /// </remarks>
-internal static class PlanEmitter
+internal static partial class PlanEmitter
 {
     private static readonly MethodInfo NoDerivedMapMethod = typeof(PlanEmitter).GetMethod(nameof(NoDerivedMap))!;
     private static readonly MethodInfo NoCollectionMethod = typeof(PlanEmitter).GetMethod(nameof(NoCollection))!;
@@ -144,7 +144,7 @@ internal static class PlanEmitter
         => new InvalidOperationException(
             $"{source.GetType().Name} cannot be mapped to {target.Name}: the target is abstract and no derived pair is registered for this source.");
 
-    private sealed class Emitter
+    private sealed partial class Emitter
     {
         private readonly ILGenerator _il;
         private readonly EmitContext _context;

@@ -39,6 +39,21 @@ internal abstract class MapSource
     public virtual IReadOnlyList<SourceValue>? Ordered => null;
 
     /// <summary>
+    /// The values with the names they are written under, in the source's own
+    /// order, for a target that writes what a source holds. Null for a source
+    /// that cannot say before an item is read.
+    /// </summary>
+    public virtual IReadOnlyList<(string Name, SourceValue Value)>? Named => null;
+
+    /// <summary>
+    /// The values inside <paramref name="value"/>, which is an object, read
+    /// from the same item: its members under their own names. Null for a
+    /// source that cannot read them, and for a value that is no object.
+    /// </summary>
+    /// <param name="value">One of the source's values.</param>
+    public virtual IReadOnlyList<(string Name, SourceValue Value)>? Inside(SourceValue value) => null;
+
+    /// <summary>
     /// Whether <paramref name="target"/> is made from one value of this
     /// source, and not member by member.
     /// </summary>

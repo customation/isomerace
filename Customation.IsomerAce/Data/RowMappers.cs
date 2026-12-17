@@ -1,6 +1,7 @@
 using System.Data;
 using System.Data.Common;
 using System.Runtime.CompilerServices;
+using static Customation.IsomerAce.Data.ColumnShapes;
 
 namespace Customation.IsomerAce.Data;
 
@@ -118,11 +119,7 @@ internal static class RowMappers<T>
     // otherwise be allocated on every lookup, also one that finds.
     private static Entry<DbDataReader> Add(DbDataReader reader, Type readerType, int start, int length)
     {
-        Column[] columns = new Column[length];
-        for (int i = 0; i < columns.Length; i++)
-        {
-            columns[i] = new Column(reader.GetName(start + i), reader.GetFieldType(start + i));
-        }
+        Column[] columns = Of(reader, start, length);
 
         Func<DbDataReader, T>? whole = DynamicRows.ForReader<T>(columns, start);
         Entry<DbDataReader> added = new(readerType, start, columns,
@@ -163,11 +160,7 @@ internal static class RowMappers<T>
 
     private static Entry<IDataRecord> Add(IDataRecord record)
     {
-        Column[] columns = new Column[record.FieldCount];
-        for (int i = 0; i < columns.Length; i++)
-        {
-            columns[i] = new Column(record.GetName(i), record.GetFieldType(i));
-        }
+        Column[] columns = Of(record);
 
         Func<IDataRecord, T>? whole = DynamicRows.ForRecord<T>(columns);
         Entry<IDataRecord> added = new(null, 0, columns,
@@ -205,11 +198,7 @@ internal static class RowMappers<T>
 
     private static Entry<DataRow> Add(DataColumnCollection tableColumns)
     {
-        Column[] columns = new Column[tableColumns.Count];
-        for (int i = 0; i < columns.Length; i++)
-        {
-            columns[i] = new Column(tableColumns[i].ColumnName, tableColumns[i].DataType);
-        }
+        Column[] columns = Of(tableColumns);
 
         Func<DataRow, T>? whole = DynamicRows.ForRow<T>(columns);
         Entry<DataRow> added = new(null, 0, columns,
@@ -415,49 +404,4 @@ internal static class RowMappers<T>
     /// <summary>A dictionary or dynamic target takes every column as it comes; it has no members to set.</summary>
     private static InvalidOperationException NotFilledByMember()
         => new($"An existing {typeof(T).Name} cannot be filled from a row: it takes a row's columns as a whole.");
-
-    private static bool Matches(Column[] columns, DbDataReader reader, int start)
-    {
-        for (int i = 0; i < columns.Length; i++)
-        {
-            if (reader.GetFieldType(start + i) != columns[i].Type || reader.GetName(start + i) != columns[i].Name)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool Matches(Column[] columns, IDataRecord record)
-    {
-        for (int i = 0; i < columns.Length; i++)
-        {
-            if (record.GetFieldType(i) != columns[i].Type || record.GetName(i) != columns[i].Name)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool Matches(Column[] columns, DataColumnCollection tableColumns)
-    {
-        if (tableColumns.Count != columns.Length)
-        {
-            return false;
-        }
-
-        for (int i = 0; i < columns.Length; i++)
-        {
-            DataColumn column = tableColumns[i];
-            if (column.DataType != columns[i].Type || column.ColumnName != columns[i].Name)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
 }

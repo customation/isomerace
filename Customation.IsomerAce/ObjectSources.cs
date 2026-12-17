@@ -74,6 +74,35 @@ internal sealed class ObjectSource(Type type) : MapSource
 
     public override SourceValue Single(Type target) => new SelfValue(type);
 
+    private IReadOnlyList<(string Name, SourceValue Value)>? _named;
+
+    /// <summary>The readable members, in the order the type declares them, each as one value.</summary>
+    public override IReadOnlyList<(string Name, SourceValue Value)> Named
+        => _named ??= [.. SourceBinding.Readable(type).Select(member => (member.Name, (SourceValue)new MemberValue(type, new SourcePath([member], SourceBinding.TypeOf(member)))))];
+
+    /// <summary>
+    /// The members of a member that is an object, as values read through it:
+    /// a null object on the way makes each of them a missing value.
+    /// </summary>
+    public override IReadOnlyList<(string Name, SourceValue Value)>? Inside(SourceValue value)
+    {
+        if (value is not MemberValue { Members: var path } member)
+        {
+            return null;
+        }
+
+        // A struct that may be missing is an object whose values are missing when it is.
+        Type objectType = Nullable.GetUnderlyingType(member.Type) ?? member.Type;
+
+        if (!SourceBinding.IsObject(objectType))
+        {
+            return null;
+        }
+
+        return [.. SourceBinding.Readable(objectType).Select(inner
+            => (inner.Name, (SourceValue)new MemberValue(type, new SourcePath([.. path, inner], SourceBinding.TypeOf(inner)))))];
+    }
+
     public override bool CanBeNull => true;
 
     public override bool AssignsDefaultWhenMissing => true;
@@ -93,7 +122,7 @@ internal sealed class ObjectSource(Type type) : MapSource
 
         public override int GetHashCode() => path.Members[^1].Name.GetHashCode(StringComparison.Ordinal);
 
-        private MemberInfo[] Members => path.Members;
+        public MemberInfo[] Members => path.Members;
 
         /// <summary>The object the last member is read from, when it is not the source itself.</summary>
         private LocalBuilder? _owner;
@@ -123,7 +152,19 @@ internal sealed class ObjectSource(Type type) : MapSource
                 EmitGet(il, path.Members[i], owner);
                 owner = SourceBinding.TypeOf(path.Members[i]);
 
-                if (!owner.IsValueType)
+                if (Nullable.GetUnderlyingType(owner) is { } underlying)
+                {
+                    // A nullable without a value on the way is a missing value; with one, its value is the owner.
+                    LocalBuilder nullable = il.DeclareLocal(owner);
+                    il.Emit(OpCodes.Stloc, nullable);
+                    il.Emit(OpCodes.Ldloca, nullable);
+                    il.Emit(OpCodes.Call, owner.GetProperty(nameof(Nullable<int>.HasValue))!.GetMethod!);
+                    il.Emit(OpCodes.Brfalse, skip);
+                    il.Emit(OpCodes.Ldloca, nullable);
+                    il.Emit(OpCodes.Call, owner.GetMethod(nameof(Nullable<int>.GetValueOrDefault), Type.EmptyTypes)!);
+                    owner = underlying;
+                }
+                else if (!owner.IsValueType)
                 {
                     LocalBuilder reference = il.DeclareLocal(owner);
                     il.Emit(OpCodes.Stloc, reference);
@@ -154,7 +195,10 @@ internal sealed class ObjectSource(Type type) : MapSource
         }
 
         public override Expression ToExpression(Expression source)
-            => path.Members.Aggregate(source, (owner, member) => Expression.MakeMemberAccess(owner, member));
+            => path.Members.Aggregate(
+                source,
+                (owner, member) => Expression.MakeMemberAccess(
+                    Nullable.GetUnderlyingType(owner.Type) != null ? Expression.Property(owner, nameof(Nullable<int>.Value)) : owner, member));
 
         /// <summary>Replaces the object on the stack with the value of one of its members.</summary>
         private static void EmitGet(ILGenerator il, MemberInfo member, Type owner)
@@ -238,6 +282,12 @@ internal sealed class DictionarySource(Type type, MethodInfo tryGetValue, string
     }
 
     public override string Description => $"the keys of {type.Name}";
+
+    private IReadOnlyList<(string Name, SourceValue Value)>? _named;
+
+    /// <summary>The known keys, in the order they were given; null when they are only known when a dictionary is read.</summary>
+    public override IReadOnlyList<(string Name, SourceValue Value)>? Named
+        => known == null ? null : _named ??= [.. known.Select(key => (key, (SourceValue)new KeyValue(this, [key])))];
 
     /// <summary>
     /// With unknown keys every name is a candidate, tried when a dictionary

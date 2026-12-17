@@ -446,6 +446,32 @@ the lines are read when the result is enumerated.
 A target that collects nothing from the source is mapped item by item, in
 `MapAll` and in `Stream`.
 
+## Writing items to a target
+
+A source that lists its `Names` can also be written from: each item goes to a
+[target](targets.md), value by value, in the source's order and under its own
+names.
+
+```csharp
+NamedLineSource people = new(new Field("Id", 0, 4), new Field("Name", 4, 12), new Field("Born", 16, 10), new Field("Score", 26, 8));
+JsonTarget json = new();
+
+people.Write("42  Ada         1815-12-10123.5   ", writer, json);    // {"Id":"42","Name":"Ada","Born":"1815-12-10","Score":"123.5"}
+people.WriteAll(lines, writer, json);                                 // an array of such objects
+Action<string, Utf8JsonWriter> write = people.For(json);              // for a loop of one's own
+```
+
+`Write` and `WriteAll` take the item (or items) first, then the writer, then the
+target. `For` takes the target and gives the method for an item and a writer. The method is made for each target on first use and kept in the source
+instance. A source without `Names` cannot be written, since its values are not
+known before an item is read: `For` says so and names the source by its
+`Description`. A failing read is reported through `Failed`, with "could not be
+written as" and the name in place of the member.
+
+An item of a source that is registered is written by the target itself:
+`json.Write(item, writer)`. [Writing to targets of your own](targets.md) has
+the rules.
+
 ## What it costs
 
 - **A value is read by a direct call** where the delegate is a `static`

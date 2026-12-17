@@ -183,6 +183,15 @@ internal static class Planner
         };
     }
 
+    /// <summary>How <paramref name="value"/> of <paramref name="source"/> is read as a <paramref name="to"/>.</summary>
+    /// <param name="source">The source the value is of.</param>
+    /// <param name="value">What to read.</param>
+    /// <param name="to">The type to end up with.</param>
+    /// <param name="description">What the read is for, in words.</param>
+    /// <param name="target">The type the read is part of, for the message when there is no conversion.</param>
+    public static ReadPlan Read(MapSource source, SourceValue value, Type to, string description, Type target)
+        => new Builder(source, MapOptions.None).Read(value, to, description, target);
+
     /// <summary>The plan for setting the members of an object that exists already.</summary>
     public static ObjectPlan Members(Type target, MapSource source, MapOptions options)
         => new Builder(source, options).Object(target, construct: false);

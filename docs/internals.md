@@ -69,6 +69,46 @@ not a collection to map element by element (`CollectionMaps`), and not a
 source kind. Folding and streaming a user source run the compiled step of
 the fold, as for rows. [Your own sources](sources.md) describes it from outside.
 
+## Targets
+
+A `Target<TWriter, TName>` sits on the same contract, read the other way. What
+a source says about its values is consulted for writing too: `MapSource.Named`
+lists the values of a source with their names (the readable members of an
+object, the columns of a row, the keys of a dictionary, the names of a user
+source), and `Inside` gives the values inside a member that is an object, for
+writing it flat.
+
+A plan is made first, as data (`WritePlan`): for each value, how it is written
+(a put, a conversion then a put, a run-time class, a call of another method,
+flattened, left out). `WritePlanner` makes it by the rules in
+[Writing to targets](targets.md#how-a-value-is-written). `Names` and
+`Unwritten` are answered from the plan, not from a second walk. A value is read
+into a local through the planner's own `Read`, so a conversion is the one a
+mapper uses. `PlanEmitter` writes the plan down as IL, with the `Emitter`'s own
+way of reading a value and of reporting a failure.
+
+The registrations are held as delegates in the target and called like a
+source's reads: directly where the method can be called directly, through
+`Invoke` on a constant otherwise. A name is made by the name function when the
+method is compiled and is a constant, in a typed holder for a struct, so that
+it is read with a field load and not unboxed.
+
+The compiled methods are kept in a table in the target, one for each source
+type and for named or element use, made under a lock that a hit does not
+take. A type that contains itself is looked up as it is first reached, and
+methods are published only when the outermost compile succeeded. A nested
+object, a collection, a dictionary and an object met at run time are written
+through methods held in the target, never through a mapper. The one place that
+asks whether a type is a source kind is `WriteKinds`.
+
+A row, a table or a reader plugs in as a source kind for writing, as it does
+for mapping: the kind finds the method for the columns in front of it, kept in
+the target with the lookup of `RowMappers<T>` (a hit compares the columns and
+takes no lock; at most 128 shapes of each kind). Each shape is compiled by its
+own table, built as for a source that is not registered. A source that is not
+registered is written by a table of its own, so that an item inside an item is
+read through the same source and nothing is shared with the registry.
+
 ## The builds
 
 The library is built three times: for .NET 8, for .NET 10 and for .NET

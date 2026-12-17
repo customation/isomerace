@@ -56,6 +56,33 @@ internal abstract class SourceKind
     /// so it must be one that can be read twice.
     /// </summary>
     public virtual List<TTarget>? Together<TSource, TTarget>(IEnumerable<TSource> sources) => null;
+
+    /// <summary>
+    /// Writes the one item the source is, or is on, to a target's writer. The
+    /// shape is looked up on each call, in what the target keeps for its
+    /// shapes. Null for a source that only holds many items.
+    /// </summary>
+    public abstract Action<TSource, TWriter>? WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table);
+
+    /// <summary>
+    /// Writes every item the source holds, as a collection without a name.
+    /// Null for a source that is one item.
+    /// </summary>
+    public virtual Action<TSource, TWriter>? WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table) => null;
+
+    /// <summary>The method that writes sources of the shape <paramref name="sample"/> has, to look up once.</summary>
+    public abstract Action<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample);
+
+    /// <summary>
+    /// As <see cref="WriteOne"/>, for the length of one call that writes a
+    /// sequence of such sources: a kind whose sources mostly share a shape
+    /// overrides it to remember the last shape.
+    /// </summary>
+    public virtual Action<TSource, TWriter>? WriteSession<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
+        => WriteOne<TSource, TWriter, TName>(table);
+
+    /// <summary>What is written for the shape <paramref name="sample"/> has: for a source that holds many, for each of its items.</summary>
+    public abstract WritePlan WritePlanFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample);
 }
 
 /// <summary>The source kinds there are. Filled when the library loads.</summary>

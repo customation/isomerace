@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Data;
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 
 namespace Customation.IsomerAce;
@@ -49,6 +50,8 @@ public abstract class Source<TItem> : IUserFailures
     private static readonly object NoFold = new();
     private readonly ConcurrentDictionary<Type, object> _folds = new();
     private volatile (Type From, Type To, Delegate Function)[] _converts = [];
+    private readonly Lock _writesGate = new();
+    private readonly ConditionalWeakTable<object, Delegate> _writes = new();
 
     /// <summary>For derived classes.</summary>
     protected Source()
@@ -261,6 +264,65 @@ public abstract class Source<TItem> : IUserFailures
     /// <exception cref="InvalidOperationException">The target cannot be built from the source.</exception>
     public Func<TItem, TTarget> For<TTarget>()
         => _creates.TryGetValue(typeof(TTarget), out Delegate? made) ? (Func<TItem, TTarget>)made : Create<TTarget>(new CompileScope());
+
+    /// <summary>
+    /// Writes one item to <paramref name="writer"/> through <paramref name="target"/>,
+    /// read by this source. For a source that is not registered; an item
+    /// of a registered source is written by <c>target.Write</c>.
+    /// </summary>
+    /// <param name="item">The item to write.</param>
+    /// <param name="writer">What to write it to.</param>
+    /// <param name="target">How values are written.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="target"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">A value has no put that takes it, or the source does not list its <see cref="Names"/>.</exception>
+    public void Write<TWriter, TName>(TItem item, TWriter writer, Target<TWriter, TName> target) => For(target)(item, writer);
+
+    /// <summary>
+    /// Writes every item to <paramref name="writer"/> through <paramref name="target"/>,
+    /// as a collection without a name, each read by this source.
+    /// </summary>
+    /// <param name="items">The items to write.</param>
+    /// <param name="writer">What to write them to.</param>
+    /// <param name="target">How values are written.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="items"/> or <paramref name="target"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">A value has no put that takes it, or the source does not list its <see cref="Names"/>.</exception>
+    public void WriteAll<TWriter, TName>(IEnumerable<TItem> items, TWriter writer, Target<TWriter, TName> target)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        target.WriteItems(items, writer, For(target));
+    }
+
+    /// <summary>
+    /// The compiled method that writes an item through <paramref name="target"/>,
+    /// for callers that write many items in a loop of their own. It is the one
+    /// <see cref="Write{TWriter, TName}"/> uses.
+    /// </summary>
+    /// <param name="target">How values are written.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="target"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">A value has no put that takes it, or the source does not list its <see cref="Names"/>.</exception>
+    public Action<TItem, TWriter> For<TWriter, TName>(Target<TWriter, TName> target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+
+        if (_writes.TryGetValue(target, out Delegate? made))
+        {
+            return (Action<TItem, TWriter>)made;
+        }
+
+        // Compiled outside the lock: it may take other locks, and two threads that compile it once each make equal methods.
+        Action<TItem, TWriter> write = target.ForSource(this);
+
+        lock (_writesGate)
+        {
+            if (_writes.TryGetValue(target, out made))
+            {
+                return (Action<TItem, TWriter>)made;
+            }
+
+            _writes.Add(target, write);
+            return write;
+        }
+    }
 
     /// <summary>The conversions registered with <see cref="Convert{TFrom, T}"/>, in the order they were registered.</summary>
     internal IReadOnlyList<(Type From, Type To, Delegate Function)> Converts => _converts;

@@ -34,6 +34,10 @@ internal sealed class UserSource<TItem>(Source<TItem> source, CompileScope scope
 
     public override IReadOnlyList<SourceValue>? Ordered => _names == null ? null : _ordered ??= Values(_names);
 
+    /// <summary>The names the source lists, each with the value it finds for it; null for a source without names.</summary>
+    public override IReadOnlyList<(string Name, SourceValue Value)>? Named
+        => _names == null ? null : [.. _names.Select((name, index) => (name, Ordered![index]))];
+
     public override bool IsSingle(Type target)
         => _names == null ? !SourceBinding.IsObject(target) : TargetBinding.IsScalar(target);
 
