@@ -79,6 +79,14 @@ internal abstract class MapSource
     /// </summary>
     public virtual MethodInfo? FailureReporter => null;
 
+    /// <summary>
+    /// What the failure reporter needs besides the descriptions, for a
+    /// reporter that is a static method and so cannot hold it. It is the
+    /// second of the compiled method's constants, and the reporter reads it
+    /// from <c>constants[1]</c>. Null for a reporter that needs nothing.
+    /// </summary>
+    public virtual object? ReporterState => null;
+
     /// <summary>Whether the source argument as a whole can be null; the method then returns the default.</summary>
     public virtual bool CanBeNull => false;
 

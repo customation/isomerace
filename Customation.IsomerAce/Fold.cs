@@ -430,6 +430,7 @@ internal static class KeyedFolds<TSource, TTarget>
     public static readonly bool Possible
         = !typeof(TTarget).IsValueType
             && DictionarySource.Lookup(typeof(TSource)) != null
+            && !MapSources.IsRegistered(typeof(TSource))
             && TargetBinding.Collections(typeof(TTarget)).Count > 0;
 
     private static readonly Lock Gate = new();

@@ -75,6 +75,12 @@ Person person = Mapper<Person>.Map(values);
 List<Customer> customers = Mapper<Customer>.MapAll(reader);
 ```
 
+Where the data is not rows, objects or dictionaries, write a source for it: a
+class that says which values an item has and how each is read. The engine does
+the conversions, nested objects, collections and folding, and compiles the
+method. [Your own sources](docs/sources.md) has a fixed-width line and a JSON
+element as examples.
+
 No configuration is needed for any of this. Names match by member name,
 ignoring case and underscores, and values are converted where types differ.
 The database layer is in the namespace `Customation.IsomerAce.Data`;
@@ -91,6 +97,7 @@ everything else is in `Customation.IsomerAce`.
 | [`Mapper<T>`](docs/mapper.md) | One front for objects, dictionaries, rows, tables and readers; filling an existing object; copying |
 | [Objects to objects](docs/objects.md) | Flattening and its reverse, collections, derived classes, graphs with cycles, checks for unmapped members, projections inside a LINQ query |
 | [Measurements](docs/measurements.md) | Against hand-written code, Dapper, EF Core, linq2db, RepoDb, PetaPoco, AutoMapper, Mapster and Mapperly |
+| [Your own sources](docs/sources.md) | A `Source<TItem>` of your own for lines of text, JSON or any other item: values by name or probed per item, conversions, failures, folding and streaming, registration with `MapperSources.Add` |
 | [How it is built](docs/internals.md) | One engine: a plan, sources, and back ends; running the tests |
 
 ## How fast
@@ -130,7 +137,6 @@ libraries differ there in memory, not speed.
   results as the others, with a few limits: no `DateOnly` or `TimeOnly`, slower
   CSV reading, and savepoints in bulk insert only where the provider has them.
   [The list](docs/internals.md#the-builds) is complete.
-- **Your own sources** cannot be registered yet; the source contract is internal.
 
 ## Origin
 

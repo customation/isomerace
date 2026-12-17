@@ -125,9 +125,10 @@ internal static class Routes
         }
     }
 
-    /// <summary>A sequence of items, as opposed to one item: not text, not a dictionary read by key.</summary>
+    /// <summary>A sequence of items, as opposed to one item: not text, not a dictionary read by key, not a type with a source registered.</summary>
     private static bool IsSequence(Type type)
-        => type != typeof(string) && typeof(IEnumerable).IsAssignableFrom(type) && DictionarySource.Lookup(type) == null;
+        => type != typeof(string) && typeof(IEnumerable).IsAssignableFrom(type) && DictionarySource.Lookup(type) == null
+            && !MapSources.IsRegistered(type);
 
     private static Func<TSource, List<TTarget>> Each<TSource, TElement, TTarget>() where TSource : IEnumerable<TElement>
     {

@@ -38,6 +38,37 @@ finishes a parent when another key comes, forgets what it held of it, and
 keeps the keys of the parents handed out. The abstraction exists only while a mapper is generated: the IL for a reader is
 what a generator written for readers alone would produce, and measures the same.
 
+## Sources of your own
+
+A `Source<TItem>` written by a caller sits on the same contract as the built-in
+sources. For each compilation the engine makes a `UserSource<TItem>`, a
+`MapSource` that holds the caller's source and answers `Find` with a
+`UserValue<TItem>`: one `SourceValue` that wraps what the caller described
+(`Of` or `Try`, `Unless`, `Or`, `At`) and what the planner asked for on top of
+it (`As`: a conversion, a nested method, an element method). A value is
+equal to another that wraps an equal description and the same step, which
+the planner needs to know that two finds are one value.
+
+The value emits the read as a direct call where the delegate's method can be
+called directly (a static method, a method of an object, an extension method
+closed over its first argument), and as a call of `Invoke` on the delegate,
+held as a constant, for any other. Nothing is looked up for each value.
+
+A user source has a failure reporter: a static method, so the source it hands
+a failure to is the compiled method's second constant (`MapSource.ReporterState`).
+A nested object's or an element's method is made with the outer one, and one
+whose type is being compiled further out is looked up when it is first used.
+Methods are kept in the `Source<TItem>` instance, one for each target type and
+kind, and made under a lock that a cache hit does not take.
+
+A registered source is one more way `MapSources.For` answers: a type with a
+registration is read through a fresh `UserSource<TItem>` for each compilation.
+Everything else that asks what a type is as a source agrees: a registered
+type is not a sequence (`Routes`), not a dictionary read by key (`KeyedFolds`),
+not a collection to map element by element (`CollectionMaps`), and not a
+source kind. Folding and streaming a user source run the compiled step of
+the fold, as for rows. [Your own sources](sources.md) describes it from outside.
+
 ## The builds
 
 The library is built three times: for .NET 8, for .NET 10 and for .NET

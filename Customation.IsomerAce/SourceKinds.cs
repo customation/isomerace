@@ -75,6 +75,11 @@ internal static class SourceKinds
     /// <summary>The kind that sources declared as <paramref name="sourceType"/> are of, or null for plain objects.</summary>
     public static SourceKind? Find(Type sourceType)
     {
+        if (MapSources.IsRegistered(sourceType))
+        {
+            return null;
+        }
+
         foreach (SourceKind kind in _kinds)
         {
             if (kind.Handles(sourceType))

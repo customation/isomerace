@@ -153,7 +153,7 @@ internal static class PlanEmitter
         private readonly Type _target;
         private readonly MapOptions _options;
 
-        /// <summary>Per value read, what to say when it fails. Slot 0 of the constants, for sources that report failures.</summary>
+        /// <summary>Per value read, what to say when it fails. Slot 0 of the constants, for sources that report failures; slot 1 is the reporter's state, if it has one.</summary>
         private readonly List<string> _descriptions = [];
         private LocalBuilder? _current;
 
@@ -169,6 +169,11 @@ internal static class PlanEmitter
             if (source.FailureReporter != null)
             {
                 _context.Reserve(_descriptions);
+
+                if (source.ReporterState is { } state)
+                {
+                    _context.Reserve(state);
+                }
             }
         }
 
@@ -181,9 +186,11 @@ internal static class PlanEmitter
             LocalBuilder result = _il.DeclareLocal(_target);
             bool single = _source.IsSingle(_target);
 
+            // A null item holds nothing: a single value is not read from it either.
+            EmitReturnIfSourceNull(result);
+
             if (!single)
             {
-                EmitReturnIfSourceNull(result);
                 EmitDerived(fill: false);
 
                 if ((_target.IsAbstract || _target.IsInterface) && _options.Derived.Count > 0)

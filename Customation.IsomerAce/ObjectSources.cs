@@ -7,9 +7,34 @@ namespace Customation.IsomerAce;
 /// <summary>Picks the source for a mapper's source type.</summary>
 internal static class MapSources
 {
-    /// <summary>The source that reads from a <paramref name="type"/>: the most specific one there is.</summary>
+    private static readonly Lock Gate = new();
+    private static volatile Dictionary<Type, Func<MapSource>> _registered = [];
+
+    /// <summary>
+    /// Makes <paramref name="make"/> the way a source of exactly <paramref name="type"/>
+    /// is read from now on. A later registration replaces an earlier one.
+    /// </summary>
+    public static void Register(Type type, Func<MapSource> make)
+    {
+        lock (Gate)
+        {
+            Dictionary<Type, Func<MapSource>> added = new(_registered) { [type] = make };
+            _registered = added;
+        }
+    }
+
+    /// <summary>
+    /// Whether a source was registered for exactly <paramref name="type"/>. Such
+    /// a type is one item read through its source, whatever else it is: also
+    /// when it is a sequence, a dictionary or a kind of source of its own.
+    /// </summary>
+    public static bool IsRegistered(Type type) => _registered.ContainsKey(type);
+
+    /// <summary>The source that reads from a <paramref name="type"/>: the one registered for it, else the most specific one there is.</summary>
     public static MapSource For(Type type)
-        => DictionarySource.Lookup(type) is MethodInfo tryGetValue ? new DictionarySource(type, tryGetValue) : new ObjectSource(type);
+        => _registered.TryGetValue(type, out Func<MapSource>? make) ? make()
+        : DictionarySource.Lookup(type) is MethodInfo tryGetValue ? new DictionarySource(type, tryGetValue)
+        : new ObjectSource(type);
 
     /// <summary>
     /// The source for dictionaries that all hold <paramref name="keys"/>: a

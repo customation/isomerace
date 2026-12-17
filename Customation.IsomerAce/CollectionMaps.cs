@@ -25,10 +25,11 @@ internal static class CollectionMaps
     /// <paramref name="to"/> collection, or null when they are not such a pair.
     /// Targets: arrays, <see cref="List{T}"/>, <see cref="HashSet{T}"/> and
     /// <see cref="Dictionary{TKey, TValue}"/>, and the interfaces those implement.
+    /// A <paramref name="from"/> with a registered source is one item, not a collection.
     /// </summary>
     public static MethodInfo? Find(Type from, Type to)
     {
-        if (ElementType(from) is not Type fromElement)
+        if (MapSources.IsRegistered(from) || ElementType(from) is not Type fromElement)
         {
             return null;
         }
@@ -53,7 +54,7 @@ internal static class CollectionMaps
     /// </summary>
     public static (string Method, Type FromElement, Type ToElement)? Describe(Type from, Type to)
     {
-        if (ElementType(from) is not Type fromElement)
+        if (MapSources.IsRegistered(from) || ElementType(from) is not Type fromElement)
         {
             return null;
         }
@@ -138,7 +139,8 @@ internal static class CollectionMaps
         return MapEach<TFrom, TTo>(source);
     }
 
-    private static List<TTo> Folded<TFrom, TTo>(IEnumerable<TFrom> source, CompiledFold<TFrom, TTo> fold)
+    /// <summary>Every item through the fold's step: one object per key, in the order the keys first came.</summary>
+    public static List<TTo> Folded<TFrom, TTo>(IEnumerable<TFrom> source, CompiledFold<TFrom, TTo> fold)
     {
         object[] state = fold.Begin();
         Action<TFrom, object[]> step = fold.Step;
@@ -188,9 +190,11 @@ internal static class CollectionMaps
         => type == typeof(object) || type.IsValueType || !SourceBinding.IsObject(type);
 
     private static List<TTo> Each<TFrom, TTo>(IEnumerable<TFrom> source)
-    {
-        Func<TFrom, TTo> map = Mapper<TFrom, TTo>.Compiled;
+        => Each(source, Mapper<TFrom, TTo>.Compiled);
 
+    /// <summary>Every element through <paramref name="map"/>, in order.</summary>
+    public static List<TTo> Each<TFrom, TTo>(IEnumerable<TFrom> source, Func<TFrom, TTo> map)
+    {
         if (source is List<TFrom> list)
         {
             List<TTo> mapped = new(list.Count);
@@ -229,7 +233,18 @@ internal static class CollectionMaps
             return [.. (IEnumerable<TTo>)source];
         }
 
-        Func<TFrom, TTo> map = Mapper<TFrom, TTo>.Compiled;
+        return ArrayOf(source, Mapper<TFrom, TTo>.Compiled);
+    }
+
+    /// <summary>
+    /// As <see cref="ToArray{TFrom, TTo}"/>, through the method given and not the
+    /// pair's own: for a source that is not registered. Null gives null.
+    /// </summary>
+    public static TTo[]? MapToArray<TFrom, TTo>(IEnumerable<TFrom>? source, Func<TFrom, TTo> map)
+        => source == null ? null : ArrayOf(source, map);
+
+    private static TTo[] ArrayOf<TFrom, TTo>(IEnumerable<TFrom> source, Func<TFrom, TTo> map)
+    {
         ReadOnlySpan<TFrom> items = source switch
         {
             TFrom[] array => array,
@@ -253,7 +268,18 @@ internal static class CollectionMaps
             return new HashSet<TTo>((IEnumerable<TTo>)source);
         }
 
-        Func<TFrom, TTo> map = Mapper<TFrom, TTo>.Compiled;
+        return SetOf(source, Mapper<TFrom, TTo>.Compiled);
+    }
+
+    /// <summary>
+    /// As <see cref="ToHashSet{TFrom, TTo}"/>, through the method given and not the
+    /// pair's own: for a source that is not registered. Null gives null.
+    /// </summary>
+    public static HashSet<TTo>? MapToHashSet<TFrom, TTo>(IEnumerable<TFrom>? source, Func<TFrom, TTo> map)
+        => source == null ? null : SetOf(source, map);
+
+    private static HashSet<TTo> SetOf<TFrom, TTo>(IEnumerable<TFrom> source, Func<TFrom, TTo> map)
+    {
         HashSet<TTo> result = [];
         foreach (TFrom item in source)
         {
@@ -262,6 +288,13 @@ internal static class CollectionMaps
 
         return result;
     }
+
+    /// <summary>
+    /// As <see cref="ToList{TFrom, TTo}"/>, through the method given and not the
+    /// pair's own: for a source that is not registered. Null gives null.
+    /// </summary>
+    public static List<TTo>? MapToList<TFrom, TTo>(IEnumerable<TFrom>? source, Func<TFrom, TTo> map)
+        => source == null ? null : Each(source, map);
 
     /// <summary>Keys and values are mapped one by one. The target uses the default comparer for its keys.</summary>
     public static Dictionary<TToKey, TToValue> ToDictionary<TFromKey, TFromValue, TToKey, TToValue>(
