@@ -1,8 +1,9 @@
 name: Release
 
 # Packs Customation.IsomerAce, signs it as Customation AS and publishes it,
-# after every test has passed against SQL Server and PostgreSQL: as a release
-# of this repository always, and on nuget.org when the account is set up.
+# after every test has passed against SQL Server and PostgreSQL: to the
+# owner's package feed on GitHub and as a release of this repository always,
+# and on nuget.org when the account is set up.
 #
 # Signed with an SSL.com eSigner certificate through SSL.com's CodeSignTool.
 # The key is in SSL.com's cloud HSM and never reaches the runner: the tool
@@ -25,8 +26,9 @@ name: Release
 #   * The repository variable ACCEPT_MSSQL_EULA set to Y, so that the gate
 #     includes the SQL Server tests (see ci.yml for what that accepts).
 #
-# That publishes the signed package as a release of this repository. For
-# nuget.org as well:
+# That publishes the signed package to the owner's package feed on GitHub
+# (https://nuget.pkg.github.com/<owner>/index.json, which asks every reader to
+# sign in) and as a release of this repository. For nuget.org as well:
 #   * NUGET_USER on the 'release' environment: the nuget.org profile name that
 #     owns the package (not an email). While it is missing, or still the
 #     placeholder, the run says so and stops after the release here.
@@ -92,6 +94,8 @@ jobs:
     permissions:
       # To make the release of this repository that carries the package.
       contents: write
+      # To put the package in the owner's package feed on GitHub.
+      packages: write
       # For nuget.org's Trusted Publishing: lets the job prove which run it is.
       id-token: write
     # Headroom, not a target. CodeSignTool prompts for a one-time code if it is
@@ -421,6 +425,20 @@ jobs:
           name: package
           path: ${{ env.PACKAGE }}
           if-no-files-found: error
+
+      # First of the places it goes, so that a feed that refuses it leaves no
+      # release behind. The run's own token is the key; the package says which
+      # repository it comes from, and GitHub ties the two together.
+      # --skip-duplicate: a re-run finds the version there and goes on.
+      - name: Push to the owner's package feed on GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dotnet nuget push "$PACKAGE" \
+            --source "https://nuget.pkg.github.com/$GITHUB_REPOSITORY_OWNER/index.json" \
+            --api-key "$GH_TOKEN" \
+            --skip-duplicate
+          echo "Pushed $PACKAGE_ID $VERSION to the package feed of $GITHUB_REPOSITORY_OWNER."
 
       # The signed and verified package, as a release of this repository:
       # tag v<version> on the commit released. A tag made with the run's own
