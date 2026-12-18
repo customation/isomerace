@@ -1,0 +1,75 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Each build of the library is tested on the runtime it is for. -->
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <!-- .NET Framework 4.8 loads the .NET Standard 2.0 build of the library. Windows only. -->
+    <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(TargetFrameworks);net48</TargetFrameworks>
+    <LangVersion>14.0</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <!-- Test targets have fields that only a mapper assigns. -->
+    <NoWarn>$(NoWarn);CS0649</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.4" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+  <!-- The providers follow the runtime: their current lines no longer run on .NET 8. -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.*" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="9.0.*" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.*" />
+  </ItemGroup>
+
+  <!-- Entity Framework Core does not run on .NET Framework: its tests are left out there. -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.*" />
+  </ItemGroup>
+
+  <!--
+    .NET Framework has none of the newer language and framework members the tests
+    use. The library's own stand-ins are compiled into the test assembly too; they
+    are guarded by NETSTANDARD2_0, which is set here for that purpose.
+  -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net48'">
+    <DefineConstants>$(DefineConstants);NETSTANDARD2_0</DefineConstants>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
+    <!-- Entity Framework Core does not run on .NET Framework: the one file that uses it is left out. -->
+    <Compile Remove="ProjectionTests.cs" />
+    <!-- Shadow copying moves the test assembly away from the native SQLite library that sits beside it. -->
+    <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+    <Reference Include="System.Data.DataSetExtensions" />
+    <Compile Include="..\IsomerAce\Compatibility\DbAsync.cs" Link="Compatibility\DbAsync.cs" />
+    <Compile Include="..\IsomerAce\Compatibility\CompilerSupport.cs" Link="Compatibility\CompilerSupport.cs" />
+    <Compile Include="..\IsomerAce\Compatibility\IndexRange.cs" Link="Compatibility\IndexRange.cs" />
+    <Compile Include="..\IsomerAce\Compatibility\ArgumentChecks.cs" Link="Compatibility\ArgumentChecks.cs" />
+    <Compile Include="..\IsomerAce\Compatibility\FrameworkMembers.cs" Link="Compatibility\FrameworkMembers.cs" />
+    <Compile Include="..\IsomerAce\Compatibility\StringMembers.cs" Link="Compatibility\StringMembers.cs" />
+    <Compile Include="..\IsomerAce\Compatibility\CollectionMembers.cs" Link="Compatibility\CollectionMembers.cs" />
+    <Compile Include="..\IsomerAce\Compatibility\StreamMembers.cs" Link="Compatibility\StreamMembers.cs" />
+    <Compile Include="..\IsomerAce\Compatibility\TranscodingStream.cs" Link="Compatibility\TranscodingStream.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\IsomerAce\IsomerAce.csproj" />
+  </ItemGroup>
+
+</Project>

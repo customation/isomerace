@@ -1,0 +1,290 @@
+using System.Data;
+using System.Data.Common;
+using System.Runtime.CompilerServices;
+
+namespace IsomerAce.Data;
+
+/// <summary>
+/// Makes rows, tables and readers usable through <see cref="Mapper{TTarget}"/>.
+/// Their shape is their columns, which <see cref="RowMappers{T}"/> looks up.
+/// </summary>
+internal static class RowSourceKinds
+{
+    // The engine does not know this layer, so the layer announces itself when the library loads.
+#pragma warning disable CA2255
+    [ModuleInitializer]
+#pragma warning restore CA2255
+    internal static void Register()
+    {
+        SourceKinds.Add(new RowKind());
+        SourceKinds.Add(new TableKind());
+        SourceKinds.Add(new RowCollectionKind());
+        SourceKinds.Add(new RecordKind());
+    }
+
+    /// <summary>
+    /// A function of <typeparamref name="TBase"/> as a function of a source
+    /// declared as <typeparamref name="TSource"/>. For a class derived from
+    /// the base it is the same delegate. A source declared as something wider
+    /// (an interface the base implements) or as a struct gets a cast in between.
+    /// </summary>
+    private static Func<TSource, TResult> Adapt<TBase, TSource, TResult>(Func<TBase, TResult> function)
+        => (object)function as Func<TSource, TResult> ?? WithCast<TBase, TSource, TResult>(function);
+
+    // Apart from Adapt, so that the usual case, which needs no cast, allocates nothing.
+    private static Func<TSource, TResult> WithCast<TBase, TSource, TResult>(Func<TBase, TResult> function)
+        => source => function((TBase)(object)source!);
+
+    /// <summary>As <see cref="Adapt"/>, for the function that fills an existing target.</summary>
+    private static Action<TSource, TTarget> AdaptFill<TBase, TSource, TTarget>(Action<TBase, TTarget> fill)
+        => (object)fill as Action<TSource, TTarget> ?? FillWithCast<TBase, TSource, TTarget>(fill);
+
+    private static Action<TSource, TTarget> FillWithCast<TBase, TSource, TTarget>(Action<TBase, TTarget> fill)
+        => (source, target) => fill((TBase)(object)source!, target);
+
+    private static InvalidOperationException NoMethodForMany(string name)
+        => new($"{name} holds many items. Ask for the method with one of its rows.");
+
+    private sealed class RowKind : SourceKind
+    {
+        public override string Name => "a DataRow";
+
+        public override bool Handles(Type sourceType) => typeof(DataRow).IsAssignableFrom(sourceType);
+
+        public override Func<TSource, TTarget> One<TSource, TTarget>()
+            => Adapt<DataRow, TSource, TTarget>(row => RowMappers<TTarget>.For(row.Table)(row));
+
+        public override Action<TSource, TTarget> Fill<TSource, TTarget>()
+            => AdaptFill<DataRow, TSource, TTarget>(RowMappers<TTarget>.Fill);
+
+        /// <summary>Rows in a sequence mostly come from one table: its method is kept while the table stays the same.</summary>
+        public override Func<TSource, TTarget> Session<TSource, TTarget>()
+        {
+            DataTable? table = null;
+            Func<DataRow, TTarget>? map = null;
+
+            return Adapt<DataRow, TSource, TTarget>(row =>
+            {
+                if (!ReferenceEquals(row.Table, table))
+                {
+                    table = row.Table;
+                    map = RowMappers<TTarget>.For(table);
+                }
+
+                return map!(row);
+            });
+        }
+
+        public override Func<TSource, TTarget> For<TSource, TTarget>(TSource sample)
+            => Adapt<DataRow, TSource, TTarget>(RowMappers<TTarget>.For(((DataRow)(object)sample!).Table));
+
+        public override Action<TSource, TWriter>? WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
+            => AdaptFill<DataRow, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).Write);
+
+        /// <summary>Rows in a sequence mostly come from one table: its method is kept while the table stays the same.</summary>
+        public override Action<TSource, TWriter>? WriteSession<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
+            => AdaptFill<DataRow, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).RowSession());
+
+        public override Action<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
+        {
+            Action<DataRow, TWriter> write = RowWriters<TWriter, TName>.Of(table).RowFor(((DataRow)(object)sample!).Table);
+            return AdaptFill<DataRow, TSource, TWriter>(write);
+        }
+
+        public override WritePlan WritePlanFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
+            => RowWriters<TWriter, TName>.Of(table).PlanOf(((DataRow)(object)sample!).Table);
+
+        // Only a target with a collection member can take several rows into one object.
+        public override List<TTarget>? Together<TSource, TTarget>(IEnumerable<TSource> sources)
+        {
+            if (!RowMappers<TTarget>.CouldFold)
+            {
+                return null;
+            }
+
+            if (sources is IEnumerable<DataRow> rows)
+            {
+                return RowMappers<TTarget>.MapAll(rows);
+            }
+
+            // A sequence that does not say what it holds: only when it holds rows and nothing else.
+            return sources.All(source => source is DataRow) ? RowMappers<TTarget>.MapAll(sources.Cast<DataRow>()) : null;
+        }
+    }
+
+    private sealed class TableKind : SourceKind
+    {
+        public override string Name => "a DataTable";
+
+        public override bool Handles(Type sourceType) => typeof(DataTable).IsAssignableFrom(sourceType);
+
+        public override Func<TSource, TTarget>? One<TSource, TTarget>() => null;
+
+        public override Action<TSource, TTarget>? Fill<TSource, TTarget>() => null;
+
+        public override Func<TSource, List<TTarget>> Many<TSource, TTarget>()
+            => Adapt<DataTable, TSource, List<TTarget>>(RowMappers<TTarget>.MapAll);
+
+        public override Func<TSource, TTarget> For<TSource, TTarget>(TSource sample) => throw NoMethodForMany("A DataTable");
+
+        public override Action<TSource, TWriter>? WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table) => null;
+
+        public override Action<TSource, TWriter> WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
+            => AdaptFill<DataTable, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).WriteAll);
+
+        public override Action<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
+            => throw NoMethodForMany("A DataTable");
+
+        public override WritePlan WritePlanFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
+            => RowWriters<TWriter, TName>.Of(table).PlanOf((DataTable)(object)sample!);
+    }
+
+    /// <summary>The <c>Rows</c> of a table.</summary>
+    private sealed class RowCollectionKind : SourceKind
+    {
+        public override string Name => "a DataRowCollection";
+
+        public override bool Handles(Type sourceType) => typeof(DataRowCollection).IsAssignableFrom(sourceType);
+
+        public override Func<TSource, TTarget>? One<TSource, TTarget>() => null;
+
+        public override Action<TSource, TTarget>? Fill<TSource, TTarget>() => null;
+
+        public override Func<TSource, List<TTarget>> Many<TSource, TTarget>()
+            => Adapt<DataRowCollection, TSource, List<TTarget>>(rows =>
+            {
+                List<TTarget> list = new(rows.Count);
+                if (rows.Count == 0)
+                {
+                    return list;
+                }
+
+                // The rows of a table's own collection are the table.
+                if (RowMappers<TTarget>.Folds(rows[0].Table))
+                {
+                    return RowMappers<TTarget>.MapAll(rows[0].Table);
+                }
+
+                Func<DataRow, TTarget> map = RowMappers<TTarget>.For(rows[0].Table);
+                foreach (DataRow row in rows)
+                {
+                    list.Add(map(row));
+                }
+
+                return list;
+            });
+
+        public override Func<TSource, TTarget> For<TSource, TTarget>(TSource sample) => throw NoMethodForMany("A DataRowCollection");
+
+        public override Action<TSource, TWriter>? WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table) => null;
+
+        public override Action<TSource, TWriter> WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
+            => AdaptFill<DataRowCollection, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).WriteAll);
+
+        public override Action<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
+            => throw NoMethodForMany("A DataRowCollection");
+
+        public override WritePlan WritePlanFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
+            => ((DataRowCollection)(object)sample!) is { Count: > 0 } rows
+                ? RowWriters<TWriter, TName>.Of(table).PlanOf(rows[0].Table)
+                : throw new InvalidOperationException("A DataRowCollection has no rows, so its columns are not known.");
+    }
+
+    /// <summary>Readers, and records that are not readers: the row they are on.</summary>
+    private sealed class RecordKind : SourceKind
+    {
+        public override string Name => "a data record";
+
+        public override bool Handles(Type sourceType) => typeof(IDataRecord).IsAssignableFrom(sourceType);
+
+        public override Func<TSource, TTarget> One<TSource, TTarget>()
+            => typeof(DbDataReader).IsAssignableFrom(typeof(TSource))
+                ? Adapt<DbDataReader, TSource, TTarget>(reader => RowMappers<TTarget>.For(reader)(reader))
+                : Adapt<IDataRecord, TSource, TTarget>(record => record is DbDataReader reader
+                    ? RowMappers<TTarget>.For(reader)(reader)
+                    : RowMappers<TTarget>.ForRecord(record)(record));
+
+        public override Action<TSource, TTarget> Fill<TSource, TTarget>()
+            => typeof(DbDataReader).IsAssignableFrom(typeof(TSource))
+                ? AdaptFill<DbDataReader, TSource, TTarget>(RowMappers<TTarget>.Fill)
+                : AdaptFill<IDataRecord, TSource, TTarget>(RowMappers<TTarget>.Fill);
+
+        public override Func<TSource, List<TTarget>>? Many<TSource, TTarget>()
+        {
+            if (typeof(DbDataReader).IsAssignableFrom(typeof(TSource)))
+            {
+                return Adapt<DbDataReader, TSource, List<TTarget>>(RowMappers<TTarget>.MapAll);
+            }
+
+            if (typeof(IDataReader).IsAssignableFrom(typeof(TSource)))
+            {
+                return Adapt<IDataReader, TSource, List<TTarget>>(RowMappers<TTarget>.MapAll);
+            }
+
+            // A record that is a sequence of something is mapped as that sequence.
+            if (CollectionMaps.ElementType(typeof(TSource)) != null)
+            {
+                return null;
+            }
+
+            // Declared as a record only: it can be moved on if it turns out to be a reader.
+            return Adapt<IDataRecord, TSource, List<TTarget>>(record => record is IDataReader reader
+                ? RowMappers<TTarget>.MapAll(reader)
+                : throw new InvalidOperationException("A data record that is not a reader is one item. Use Map."));
+        }
+
+        public override Func<TSource, TTarget> For<TSource, TTarget>(TSource sample)
+            => sample is DbDataReader reader
+                ? Adapt<DbDataReader, TSource, TTarget>(RowMappers<TTarget>.For(reader))
+                : Adapt<IDataRecord, TSource, TTarget>(RowMappers<TTarget>.ForRecord((IDataRecord)sample!));
+
+        public override Action<TSource, TWriter> WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
+        {
+            RowWriters<TWriter, TName> writers = RowWriters<TWriter, TName>.Of(table);
+
+            return typeof(DbDataReader).IsAssignableFrom(typeof(TSource))
+                ? AdaptFill<DbDataReader, TSource, TWriter>(writers.Write)
+                : AdaptFill<IDataRecord, TSource, TWriter>(writers.Write);
+        }
+
+        public override Action<TSource, TWriter>? WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
+        {
+            RowWriters<TWriter, TName> writers = RowWriters<TWriter, TName>.Of(table);
+
+            if (typeof(DbDataReader).IsAssignableFrom(typeof(TSource)))
+            {
+                return AdaptFill<DbDataReader, TSource, TWriter>(writers.WriteAll);
+            }
+
+            if (typeof(IDataReader).IsAssignableFrom(typeof(TSource)))
+            {
+                return AdaptFill<IDataReader, TSource, TWriter>(writers.WriteAll);
+            }
+
+            // A record that is a sequence of something is written as that sequence.
+            if (CollectionMaps.ElementType(typeof(TSource)) != null)
+            {
+                return null;
+            }
+
+            // Declared as a record only: it can be moved on if it turns out to be a reader.
+            return AdaptFill<IDataRecord, TSource, TWriter>((record, writer) =>
+            {
+                if (record is not IDataReader reader)
+                {
+                    throw WriteKinds.OneItem("A data record that is not a reader");
+                }
+
+                writers.WriteAll(reader, writer);
+            });
+        }
+
+        public override Action<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
+            => sample is DbDataReader reader
+                ? AdaptFill<DbDataReader, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).ReaderFor(reader))
+                : AdaptFill<IDataRecord, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).RecordFor((IDataRecord)sample!));
+
+        public override WritePlan WritePlanFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
+            => RowWriters<TWriter, TName>.Of(table).PlanOf((IDataRecord)sample!);
+    }
+}

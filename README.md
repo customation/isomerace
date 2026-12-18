@@ -13,6 +13,9 @@ code: database rows to objects, objects to objects, dictionaries to objects.
   code, also from a streamed query: each parent is handed out when its rows end.
 - **A CSV file streams into a table**, or into objects, through the same
   compiled mappers.
+- **JSON, read and written** on System.Text.Json: objects, lists and
+  dictionaries from text or a stream, a large array one element at a time, and
+  a query's reader straight to a response stream.
 - **No dependencies** on .NET 8 and .NET 10. The .NET Standard build needs a few
   of Microsoft's own packages for what .NET Framework lacks.
 
@@ -40,7 +43,7 @@ download the `.nupkg` into a folder and name that folder as a package source.
 
 ```
 dotnet nuget add source <folder> --name isomerace
-dotnet add package Customation.IsomerAce
+dotnet add package IsomerAce
 ```
 
 Once it is on nuget.org, the second line is all it takes.
@@ -48,8 +51,8 @@ Once it is on nuget.org, the second line is all it takes.
 ## A first look
 
 ```csharp
-using Customation.IsomerAce;
-using Customation.IsomerAce.Data;
+using IsomerAce;
+using IsomerAce.Data;
 
 // Rows to objects. Parameters come from an object; a collection is expanded for "in".
 List<Product> tools = connection.Query<Product>(
@@ -88,10 +91,27 @@ a CSV file or a source of your own, and compiles the method that makes the
 calls. [Writing to targets](docs/targets.md) has a JSON, a CSV and a dictionary
 target as examples.
 
+JSON is both: a source and a target of the library's own, written on the same
+public API.
+
+```csharp
+using IsomerAce.Json;
+
+Order? order = Json.Read<Order>("""{"id":7,"customer":"Ada","lines":[{"product":"Anvil","quantity":2}]}""");
+
+string text = Json.Text(order);   // {"Id":7,"Customer":"Ada",...}
+
+// A query's rows straight to a response stream, without holding them.
+await Json.WriteAllAsync(reader, response.Body, cancellationToken);
+```
+
+[JSON](docs/json.md) has the rules, and where the text differs from
+`JsonSerializer`'s.
+
 No configuration is needed for any of this. Names match by member name,
 ignoring case and underscores, and values are converted where types differ.
-The database layer is in the namespace `Customation.IsomerAce.Data`;
-everything else is in `Customation.IsomerAce`.
+The database layer is in the namespace `IsomerAce.Data`;
+everything else is in `IsomerAce`.
 
 ## What it does
 
@@ -104,6 +124,7 @@ everything else is in `Customation.IsomerAce`.
 | [`Mapper<T>`](docs/mapper.md) | One front for objects, dictionaries, rows, tables and readers; filling an existing object; copying |
 | [Objects to objects](docs/objects.md) | Flattening and its reverse, collections, derived classes, graphs with cycles, checks for unmapped members, projections inside a LINQ query |
 | [Measurements](docs/measurements.md) | Against hand-written code, Dapper, EF Core, linq2db, RepoDb, PetaPoco, AutoMapper, Mapster and Mapperly |
+| [JSON](docs/json.md) | `Json.Read`, `ReadAll` and a large array streamed one element at a time; `Json.Text`, `WriteAll` and `WriteAllAsync` for a reader or an async sequence; names, enums, dictionaries, `JsonElement` members, options, and what differs from `JsonSerializer` |
 | [Your own sources](docs/sources.md) | A `Source<TItem>` of your own for lines of text, JSON or any other item: values by name or probed per item, conversions, failures, folding and streaming, registration with `MapperSources.Add` |
 | [Writing to targets](docs/targets.md) | A `Target<TWriter, TName>` of your own for JSON, CSV lines, dictionaries or any writer: objects, rows, tables, readers, CSV files and your own sources written to it, flattening, what is left out |
 | [How it is built](docs/internals.md) | One engine: a plan, sources, and back ends; running the tests |
@@ -142,6 +163,9 @@ libraries differ there in memory, not speed.
   MySQL is untried, and a bulk insert there is one prepared insert per row.
 - **CSV:** reading only; the library has no CSV writer of its own. A
   [target](docs/targets.md) of your own can write one.
+- **JSON:** reading goes through `JsonDocument`, and there is no `JsonNode`, no
+  polymorphism, no `JsonSerializerOptions` and only `[JsonPropertyName]` and
+  `[JsonIgnore]` of System.Text.Json's attributes. [The list](docs/json.md#limits) is complete.
 - **The .NET Standard build** (.NET Framework, Mono, Unity) gives the same
   results as the others, with a few limits: no `DateOnly` or `TimeOnly`, slower
   CSV reading, and savepoints in bulk insert only where the provider has them.

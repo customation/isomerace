@@ -1,0 +1,62 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!--
+      One build per runtime line that is in use. A project on .NET 10 or later
+      gets the .NET 10 build, which uses what that runtime added; .NET 8 and 9
+      get the .NET 8 build. Neither has a package dependency. The .NET Standard
+      2.0 build is for .NET Framework 4.6.2 and later, Mono and Unity: it
+      carries stand-ins for what those runtimes lack and a few Microsoft
+      packages (below). The language is the same for all three.
+    -->
+    <TargetFrameworks>netstandard2.0;net8.0;net10.0</TargetFrameworks>
+    <LangVersion>14.0</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Company>Customation AS</Company>
+    <Authors>Customation AS</Authors>
+    <Copyright>Copyright (c) 2026 Customation AS</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <Description>Compiled mappers: database rows to objects, objects to objects, and object mappings inside queries</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Only the .NET Standard build: its stand-ins for span decoding pin the bytes they read. -->
+    <AllowUnsafeBlocks Condition="'$(TargetFramework)' == 'netstandard2.0'">true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <!--
+    The package. MAJOR.MINOR is kept by hand here; the release workflow puts its
+    run number in as the patch, so no release needs anyone to type a version
+    and no two can claim the same one.
+  -->
+  <PropertyGroup>
+    <PackageId>IsomerAce</PackageId>
+    <Version>0.1.0</Version>
+    <PackageTags>mapper;orm;micro-orm;ado.net;sql;data;object-mapper;mapping;csv;json;bulk-insert</PackageTags>
+    <PackageIcon>icon.png</PackageIcon>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <!-- The release workflow packs a copy whose links are absolute: nuget.org shows the README without the repository beside it. -->
+    <PackageReadmePath Condition="'$(PackageReadmePath)' == ''">$(MSBuildThisFileDirectory)..\README.md</PackageReadmePath>
+    <PackageProjectUrl>https://github.com/customation/isomerace</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/customation/isomerace</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <!-- The commit comes from git; with the symbols inside the assembly a debugger steps into the source. -->
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+
+  <!-- Spans, dynamic methods, async streams, data annotations and JSON, which .NET Framework does not ship; the versions are the lowest that work, so an application keeps its own newer ones. -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
+    <PackageReference Include="System.Memory" Version="4.5.5" />
+    <PackageReference Include="System.Reflection.Emit.Lightweight" Version="4.7.0" />
+    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="8.0.0" />
+    <PackageReference Include="System.ComponentModel.Annotations" Version="5.0.0" />
+    <PackageReference Include="System.Text.Json" Version="8.0.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="$(PackageReadmePath)" Pack="true" PackagePath="\README.md" Visible="false" />
+    <None Include="$(MSBuildThisFileDirectory)..\docs\images\icon.png" Pack="true" PackagePath="\icon.png" Visible="false" />
+  </ItemGroup>
+
+</Project>

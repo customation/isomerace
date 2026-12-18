@@ -61,6 +61,43 @@ whose type is being compiled further out is looked up when it is first used.
 Methods are kept in the `Source<TItem>` instance, one for each target type and
 kind, and made under a lock that a cache hit does not take.
 
+A source says which of its items is null (`IsNull`) and which cannot be read
+value by value (`NotAnObject`). Whether a class overrides either is found once
+for each class. `UserSource<TItem>` then tells the emitter, which asks only
+then: the method returns at once for a null item (where the target has a null),
+and calls `NotAnObject` after it, in every method that builds an object from the
+item's values. A refusal is thrown as an exception of the engine's own, before
+the method's try block where a nested method can have been the caller: the
+caller's reporter names the member, as it does for any failed read. The method
+the root of a mapping calls is wrapped for a source that refuses items, which
+reports the refusal as the type that could not be read; the nested path calls
+the unwrapped one. A fill and a step of a fold are called only by the root, and
+report inside their own try block. An element that is a single value (a number, a
+text, a list of them) is made by a method of its own that has no reporter, so
+that the collection (`CollectionMaps.MapToList`, `MapToArray`, `MapToHashSet`)
+names it by its place, unless the source has reported it.
+
+A source says which members of a target it reads and under which names
+(`Includes`, `NamesOf`). Whether a class overrides either is found once for each
+class; `MapSource.NamesMembers` then tells the planner, which asks only then.
+The planner takes the members of a type from `TargetBinding`, which keeps nothing
+per source, and puts each through `MapSource.NamesOf` as it builds a plan:
+a member the source leaves out is dropped, the others are copied with their new
+names (`TargetMember.With`, `CollectionMember.With`), and a key's names the same
+way. A constructor parameter that matches a dropped member has no source. A property
+that has no setter and that a constructor parameter of its name stands for is asked about
+too (`TargetBinding.ConstructorOnlyMembers`), for a type that its parameterless constructor
+does not build. The
+answers are held by the `UserSource<TItem>` of one compilation, so another
+source or a row mapped to the same type sees the engine's own names. A method
+that does not ask costs nothing: the plan is the one it was.
+
+A constructor parameter that declares a default value is passed it where the
+source has none (`TargetBinding.DeclaredDefault`). Where the plan knows there is
+no value it is a constant; where the item decides, the emitter stores the
+default in the argument's local before the reads, and a read that finds nothing
+leaves it.
+
 A registered source is one more way `MapSources.For` answers: a type with a
 registration is read through a fresh `UserSource<TItem>` for each compilation.
 Everything else that asks what a type is as a source agrees: a registered
@@ -93,6 +130,18 @@ source's reads: directly where the method can be called directly, through
 method is compiled and is a constant, in a typed holder for a struct, so that
 it is read with a field load and not unboxed.
 
+The planner is where the target's say about members is asked, once for each
+member as a plan is made: `SourceValue.Member` is the property or field a value
+of an object source is (null for a column, a key or a user source's value),
+`Includes` decides whether it is in the plan at all, and `NameOf` makes its
+name. A dictionary's keys are named at run time through the target's key
+function and a bounded cache, not by the plan. Open puts are asked from
+`WritePlanner.Classify`, after the exact puts and before the conversions, once
+for each type and target; an answer is kept, null too. `PutNull(put, members:
+false)` is two fields of a plan: `ObjectWrite.NullMember`, what a member that
+holds null is written as, and `NullValue`, what a null entry of a dictionary is,
+so that the emitter picks one by the plan it is in.
+
 The compiled methods are kept in a table in the target, one for each source
 type and for named or element use, made under a lock that a hit does not
 take. A type that contains itself is looked up as it is first reached, and
@@ -109,6 +158,80 @@ own table, built as for a source that is not registered. A source that is not
 registered is written by a table of its own, so that an item inside an item is
 read through the same source and nothing is shared with the registry.
 
+## The JSON source and the proof project
+
+JSON is a [source](sources.md) and a [target](targets.md) of the library's own
+(`JsonSource` and `JsonTarget`, in `IsomerAce/Json/`), written on the
+public API that is open to a caller and nothing else. Two things hold that to
+account.
+
+**The proof project.** `IsomerAce.PublicApiProof` is a class library
+for .NET 10 that compiles the very same files, linked and not copied, against
+the library as any other assembly sees it. It is not in the library's
+`InternalsVisibleTo`, so it builds only while the JSON code needs nothing but
+the public and protected members of the library. Its types also exist in the
+library it references, so it silences the compiler's CS0436 and says why.
+Nothing references it, and the two builds compile the same code.
+
+**One hook in the engine.** A `JsonElement` mapped to a class has to be read as
+JSON without anyone registering a source, or it would be read as an object with
+the properties `ValueKind` and so on. `MapSources.Registered`, which answers
+`For` and `IsRegistered` for a type, finds none registered for a value type
+named `System.Text.Json.JsonElement` and calls a separate method that is not
+inlined, which registers `JsonSource.Default` under the registry's lock if
+nobody has by then, and goes on as if it had been registered. This is the one
+place where the engine knows about JSON. The type is compared by name, never
+by `typeof`, so System.Text.Json is not loaded by an application that maps
+rows, objects or a `DataRow`. The check runs when a method is compiled, never
+per item. A source registered by the caller wins, before or after.
+
+**What the JSON code uses of the engine.** `JsonSource` registers its scalars
+as `Convert<JsonElement, X>` and its null and non-object answers as the
+`IsNull` and `NotAnObject` hooks, its array as a conversion to a struct
+sequence of the elements (`JsonArrayItems`: `Count` and the array's own struct
+enumerator) and its object as one to a struct sequence of entries
+(`JsonObjectEntries`), and `[JsonPropertyName]` and `[JsonIgnore]` through
+`NamesOf` and `Includes`. `JsonTarget` registers its numbers, texts and enums as
+puts, null as `PutNull`, and its attributes through `NameOf` and `Includes`.
+It keeps no collection or dictionary code of its own: lists, arrays, sets and
+dictionaries, as a root, an element, a member or a value, are the engine's, a
+type such as `Uri` or `Half` is a single value because the source converts to it,
+and a `JsonElement` that is kept is cloned by its conversion. What `JsonSource`
+answers by shape (enums and the number types without a conversion of their own)
+is one open conversion.
+
+Two more changes to the engine came with it. A source can register an open
+conversion (`Convert<TFrom>(Func<Type, Delegate?>)`): `UserSource<TItem>` asks
+it in `As` after an exact `Convert` and the value as it is, and before rules 4 to 6, once for each
+value type and wanted type in each method compiled (a nested type's method has its
+own cache, so it may be asked again), and refuses a delegate that is not
+a `Func<TFrom, W>`. And the cache of key names in a target's `WriteTable`
+keeps at most 1,024 names, so that a dictionary keyed by ids does not grow it
+for ever: a key that does not fit is named for the one write, with no eviction
+and no lock on a hit.
+
+**Collections, dictionaries and single values of a user source.** A target is
+one value, not an object built from members, for `UserSource<TItem>` when the
+source converts an item to it: a `Convert<TItem, T>` for exactly the type, or an
+open conversion that answers for it (`IsSingle`, which asks through `Open`, the
+cache that makes each question once in a method's compilation). So the root, an element, a
+member and the value of a dictionary are made by the conversion, and
+`NotAnObject` is asked only where an object is built. `UserValue.As` builds a
+collection from a sequence of items (rule 5) and a `Dictionary<TKey, V>` from a
+sequence of entries (rule 6) in one place: `SequenceForm` finds the sequence,
+the value itself or the first registered conversion of it whose result is an
+`IEnumerable<T>` or a struct that `foreach` takes, and `TargetOps` makes the step.
+The interface form is a `CollectionStep`, which calls a `CollectionMaps.MapTo...`
+method; the struct form is an `EnumeratorStep`, which stores the struct in a
+local, calls its `GetEnumerator()` (and `Count`, or pushes -1) and calls
+`CollectionMaps.EachTo...<TEnumerator, ...>`. Those methods are generic over the
+enumerator, so the JIT makes a copy for each struct enumerator with direct calls,
+and they hold the one `try` block of the loop (it cannot be emitted inline: the
+evaluation stack of a value step is not empty), name a failing element by its
+index or key and dispose the enumerator in a `finally`. Writing an item through a
+target asks `IsNull` in `PlanEmitter.EmitNullItem`, after the test for a null
+reference, only for a source that overrides it.
+
 ## The builds
 
 The library is built three times: for .NET 8, for .NET 10 and for .NET
@@ -121,7 +244,10 @@ extension members that supply what .NET Standard 2.0 lacks (`Index`, `Range`,
 `Lock.cs` are compiled only for .NET Standard 2.0; `Lock.cs` is compiled for
 every runtime before .NET 9. The rest is marked `#if NETSTANDARD2_0` (or
 `#if NET10_0_OR_GREATER`) at the line. The .NET Standard build takes a few
-Microsoft packages; the other two take none.
+Microsoft packages; the other two take none. One of them is System.Text.Json
+(8.0.5, the lowest 8.0 without a known advisory) for the JSON source and target;
+.NET 8 and .NET 10 have it in the framework. Nothing in the engine's start-up
+touches it: it is loaded when JSON is used.
 
 The rule is that every build gives the same results, with the same exceptions
 and messages; only speed and memory may differ. The exceptions to it are
@@ -161,9 +287,9 @@ The tests are built for .NET 8 and .NET 10, and on Windows for .NET Framework
 4.8, which runs the .NET Standard build. Each runs on its own runtime, so all
 must be installed; `-f net8.0`, `-f net10.0` or `-f net48` runs one.
 
-`dotnet test Customation.IsomerAce.slnx` runs everything. The unit tests need
+`dotnet test IsomerAce.slnx` runs everything. The unit tests need
 nothing but the SDK. The server tests are in
-`Customation.IsomerAce.IntegrationTests`, and fail without their servers.
+`IsomerAce.IntegrationTests`, and fail without their servers.
 They work in temporary tables; the few that need a real table (a trigger
 cannot sit on a temporary one, and a second connection cannot see it) make it
 in the database they are given and drop it again. One test waits out SQL Server's 30-second bulk copy limit and

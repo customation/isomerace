@@ -1,0 +1,35 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    What this project proves: the JSON code of the library uses the library's
+    public API and nothing else. It compiles the very same files as the library
+    (linked, not copied), against the library as any other assembly sees it: its
+    internal types and members are not visible here, and this project is not in
+    the library's InternalsVisibleTo. So it builds only while the JSON code
+    needs nothing but what a caller of the library has. Nothing references it
+    and nothing is built from it.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>14.0</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!--
+      CS0436: the types compiled here also exist in the library this project
+      references, and the compiler uses the ones in source. That is the point of
+      compiling the same files, so the warning says nothing here.
+    -->
+    <NoWarn>$(NoWarn);CS0436</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\IsomerAce\Json\**\*.cs" Link="Json\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\IsomerAce\IsomerAce.csproj" />
+  </ItemGroup>
+
+</Project>

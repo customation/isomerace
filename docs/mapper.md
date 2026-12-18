@@ -4,7 +4,7 @@
 dictionary, a `DataRow`, a `DataTable`, a reader.
 
 ```csharp
-using Customation.IsomerAce.Data;   // for MapAllAsync
+using IsomerAce.Data;   // for MapAllAsync
 
 OrderDto dto = Mapper<OrderDto>.Map(order);
 Person person = Mapper<Person>.Map(values);                       // a Dictionary<string, object?>

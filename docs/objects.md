@@ -17,8 +17,10 @@ from `Customer.Name`, and the other way round a `Customer` is built from
 configuration. Collections map element by element into arrays, lists, sets and
 dictionaries; nested objects map through their own pair; numbers, enums and
 strings convert. A value of the same type is copied as it is, so a nested
-object of the same class is shared. Null gives the target type's default. A
-member pair with no conversion is an error when the mapper is compiled, not
+object of the same class is shared. Null gives the target type's default: a
+member of the source object that holds null passes null on, also to a
+constructor parameter that declares a default (only a member the source object
+does not have gets the declared default). A member pair with no conversion is an error when the mapper is compiled, not
 when it runs.
 
 ```csharp
@@ -46,7 +48,10 @@ Item item = Mapper<Item>.Map((object)dynamicRow);   // a row read as dynamic, gi
 ```
 
 A key that is missing, or holds null, leaves the member as the constructor
-made it. A dictionary found as a value becomes the object the member asks
+made it. A constructor parameter without a key gets the default value it
+declares; one that declares none gets the type's default where the key is
+missing in a dictionary, and the constructor is not used for an object that
+has no such member. A dictionary found as a value becomes the object the member asks
 for. Whether keys match in any case is up to the dictionary's comparer. A
 member typed `object` is likewise converted by what it holds.
 

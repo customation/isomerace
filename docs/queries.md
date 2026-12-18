@@ -1,7 +1,7 @@
 # Queries
 
 ```csharp
-using Customation.IsomerAce.Data;
+using IsomerAce.Data;
 
 List<Product> tools = connection.Query<Product>(
     "select * from Product where Kind = @kind and Id in @ids",

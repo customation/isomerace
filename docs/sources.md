@@ -13,7 +13,7 @@ derived from `Source<TItem>`.
 ```csharp
 public abstract class Source<TItem>
 {
-    protected internal abstract SourceValue<TItem>? Find(IReadOnlyList<string> names);
+    protected abstract SourceValue<TItem>? Find(IReadOnlyList<string> names);
 }
 ```
 
@@ -134,6 +134,10 @@ JsonSource json = new();
 Person person = json.Map<Person>(JsonDocument.Parse("""{"name":"Ada","age":36,"home":{"city":"London"}}""").RootElement);
 ```
 
+The library has a `JsonSource` of its own, written this way and on this public
+API only. It is [documented here](json.md); the one above is the short form of
+the idea.
+
 Here the item is the value of its own properties: a property is a
 `JsonElement` again, so an object inside an object, and an array of them, are
 read by the source's own method (see [how a value becomes what a member
@@ -199,12 +203,24 @@ Letters result = new LetterSource().Map<Letters>("xyz");   // A "x", B "y", C "z
 `CustomerName` and `CustomerId`. False for a source whose `Find` answers every
 name.
 
+**`Includes(member)`** and **`NamesOf(member, names)`** say which members of a
+target are read from this source, and under which names: see
+[Members by name](#members-by-name).
+
 **`Folds`** is true when many items can fold into fewer objects: see
 [Folding](#folding-and-streaming).
 
 **`Convert<TFrom, T>(convert)`** registers how a value this source reads
 becomes another type. Call it in the constructor. It is used for a value of
 exactly `TFrom`.
+
+**`Convert<TFrom>(conversion)`** is the open form: a conversion to every type
+the source cannot name when it is written, such as every enum. Call it in the
+constructor too. See [open conversions](#open-conversions).
+
+**`IsNull(item)`** says which item stands for nothing, and **`NotAnObject(item)`**
+says which item cannot be read value by value: see
+[Items that are not objects](#items-that-are-not-objects).
 
 **`Failed(error, what)`** says what to throw when reading a value fails: see
 [Failures](#failures).
@@ -280,8 +296,13 @@ same value must therefore give equal values. For that:
 
 A missing value leaves the member as the constructor made it, as a null column
 does for rows. A read, or a conversion of one, that gives a null reference is a
-missing value. A missing constructor argument gets the type's default. An item
-that is null gives `default` of the target.
+missing value. A constructor argument whose value is missing for an item (the read
+finds nothing or gives null) gets the default its parameter declares (`int Sides = 3`),
+and the type's default where it declares none. A parameter that `Find` has no value
+for at all, and that declares no default, cannot be filled: that constructor is not
+used, and a type with no other one cannot be built. An item
+that is null gives `default` of the target: a null reference, or what the
+source's [`IsNull`](#items-that-are-not-objects) says is null.
 
 ## How a value becomes what a member wants
 
@@ -289,35 +310,250 @@ For each member the engine asks the value for what the member's type is
 (without `Nullable`). The first of these that applies is used:
 
 1. An `Or<T>` of the value with `T` exactly the wanted type.
-2. The value's own type is the wanted type, or is assignable to it: the value
+2. A `Convert<TFrom, T>` of the source with `TFrom` the value's type and `T`
+   the wanted type: the value read and converted. This includes a conversion of
+   a type to itself, or to a type it is assignable to (`Convert<TItem, TItem>`,
+   `Convert<TItem, object>`): the source that registers one means it, so it is
+   applied where the value would otherwise be handed on as it is. The same goes
+   for the elements of a collection of the source's own items: where the wanted
+   element type is `TItem` itself, an exact `Convert<TItem, TItem>` is applied
+   to each element, also where the member is an `IEnumerable<TItem>` that the
+   source has a `Convert` to: the elements are then converted and the member
+   holds a list of them. An element wanted as an interface or an abstract class
+   that `TItem` implements gets the exact `Convert<TItem, thatType>` if there
+   is one, and else is the item as it is. The same holds for the root: mapping
+   to `TItem` where that is a struct, or to such an interface, gives the item
+   or its exact conversion.
+3. The value's own type is the wanted type, or is assignable to it: the value
    as it is.
-3. A `Convert<TFrom, T>` of the source with `TFrom` the value's type and `T`
-   the wanted type: the value read and converted.
+
+   3b. An open `Convert<TFrom>(conversion)` of the source with `TFrom` the
+   value's type, when rule 2 found none: each is asked in the order they were
+   registered, with the wanted type, and the first that gives a delegate is
+   used. See [open conversions](#open-conversions).
 4. The value's type is `TItem`, and the wanted type is an object (not a
-   number, a string, a collection): the value is itself an item, and is mapped
-   by this source's own method for the wanted type. A JSON object inside a
-   JSON object.
+   number, a string, a collection, and not a type the source converts an item
+   to, by rule 2 or an open conversion of rule 3b: that is one value, made by
+   the conversion, whatever members the type has): the value is itself an item,
+   and is mapped by this source's own method for the wanted type. A JSON object
+   inside a JSON object.
 5. The wanted type is an array, a `List<E>`, a `HashSet<E>` or an interface
-   they implement, and the value is an `IEnumerable<TItem>` or has a
-   `Convert` to one: each element is mapped by this source's own method for
-   `E`. `E` may be a number or text: the rules here apply to the element.
-6. The first registered `Convert<TFrom, X>` with `TFrom` the value's type,
+   they implement, and the value is a sequence of items or has a `Convert` to
+   one: each element is mapped by this source's own method for `E`. `E` may be
+   a number or text: the rules here apply to the element. A sequence of items is
+   an `IEnumerable<TItem>`, or a struct that `foreach` takes and that gives
+   `TItem` (see [Sequences without an allocation](#sequences-without-an-allocation)).
+   Where several conversions of the value's type make one, the first registered
+   is used.
+6. The wanted type is a `Dictionary<TKey, V>`, an `IDictionary<TKey, V>` or an
+   `IReadOnlyDictionary<TKey, V>`, and the value is a sequence of entries
+   (`KeyValuePair<TKey, TItem>`, in the same two forms as rule 5) or has a
+   `Convert` to one: a `Dictionary<TKey, V>` is built, each entry's key as it
+   is and each value mapped by this source's own method for `V`, as an element
+   is by rule 5. See [Dictionaries](#dictionaries).
+7. The first registered `Convert<TFrom, X>` with `TFrom` the value's type,
    from whose `X` the engine has a conversion to the wanted type that is
    fixed when the method is compiled: the value is converted to `X`, and the
    engine does the rest. With `Convert<JsonElement, double>` first, a `float`
    and a `short` member are read through a `double`; a `decimal` member is read
-   so only where the source has no `Convert` to `decimal` (rule 3). Registered
+   so only where the source has no `Convert` to `decimal` (rule 2). Registered
    in the other order, the first one the engine can continue from wins; one
-   registered for exactly the member's type (rule 3) always wins. An enum
-   read by name needs its own `Convert` to the enum.
-7. Otherwise the value as it is: the engine looks for a conversion from the
+   registered for exactly the member's type (rule 2) always wins. An enum
+   read by name needs its own `Convert` to the enum, or an open conversion
+   (rule 3b).
+8. Otherwise the value as it is: the engine looks for a conversion from the
    value's own type, and fails with its usual message if there is none.
 
-Rules 4 and 5 go through the source instance, not through `Mapper`, so a
+Rules 4 to 6 go through the source instance, not through `Mapper`, so a
 source that is not registered gives the same results as one that is.
 
+### Open conversions
+
+`Convert<TFrom, T>` names the type it converts to, which is no help for a type
+that is not known when the source is written. An enum is such a type, and so
+is a dictionary of any value type. The open form is asked instead:
+
+```csharp
+protected void Convert<TFrom>(Func<Type, Delegate?> conversion);
+```
+
+When a member wants a type `W`, the value's type is exactly `TFrom`, and no
+`Convert<TFrom, W>` is registered, each open conversion for `TFrom` is asked,
+in the order they were registered, with `W`. The first that returns a delegate
+is used; one that returns null does not convert to `W`, and the next is asked.
+The delegate must be a `Func<TFrom, W>`: anything else is an
+`InvalidOperationException` when the method is compiled, that names the
+source, `TFrom`, `W` and what was returned.
+
+It is asked while a method is compiled, once for each value type and wanted
+type in each method compiled (a nested type has a method of its own and may be
+asked again there), never for each item. `W` is never `Nullable<T>`: a
+`Level?` member asks for `Level`. What it returns is called as any other
+conversion is, with a direct call where the delegate allows one. Give the same
+delegate for the same type each time, as a `static` method group does, so that
+two descriptions of one value stay equal.
+
+An answer takes the place of what the engine would do after an exact
+conversion. A source that answers for an object or a list reads that type
+itself, instead of rules 4 to 6. That is the source's say.
+
+This source reads settings written as `status=paid;retries=3`, with every
+enum by its name, ignoring case:
+
+```csharp
+public enum Status { New = 1, Paid = 2, Shipped = 3 }
+
+[Flags]
+public enum Rights { None = 0, Read = 1, Write = 2 }
+
+public sealed class Settings
+{
+    public Status Status { get; set; }
+    public Rights? Rights { get; set; }
+    public int Retries { get; set; }
+}
+
+public sealed class SettingsSource : Source<string>
+{
+    private static readonly MethodInfo EnumerationMethod = typeof(SettingsSource).GetMethod(nameof(Enumeration), BindingFlags.NonPublic | BindingFlags.Static)!;
+
+    public SettingsSource()
+    {
+        Convert<string, int>(static text => int.Parse(text, CultureInfo.InvariantCulture));
+        Convert<string>(ToEnum);
+    }
+
+    public override bool PrefixedValues => false;
+
+    protected override SourceValue<string>? Find(IReadOnlyList<string> names)
+        => Try<string, string>(Setting, names[0].ToLowerInvariant(), $"Setting '{names[0]}'");
+
+    private static bool Setting(string line, string key, out string value)
+    {
+        foreach (string part in line.Split(';'))
+        {
+            string[] pair = part.Split('=');
+
+            if (pair.Length == 2 && pair[0] == key)
+            {
+                value = pair[1];
+                return true;
+            }
+        }
+
+        value = null!;
+        return false;
+    }
+
+    private static Delegate? ToEnum(Type wanted)
+        => wanted.IsEnum
+            ? EnumerationMethod.MakeGenericMethod(wanted).CreateDelegate(typeof(Func<,>).MakeGenericType(typeof(string), wanted))
+            : null;
+
+    private static T Enumeration<T>(string text)
+        where T : struct, Enum
+        => (T)Enum.Parse(typeof(T), text, ignoreCase: true);
+}
+
+Settings settings = new SettingsSource().Map<Settings>("status=paid;rights=read, write;retries=3");
+// Status Paid, Rights Read | Write, Retries 3
+```
+
+`Retries` is rule 2 (`Convert<string, int>`), and the two enums are rule 3b.
+A setting that is not in the line is a missing value, so `Status` stays 0 and
+`Rights` stays null. The library's own `JsonSource` uses the open form for
+enums and for the number types the engine has no conversion for; its arrays and
+objects are struct sequences (rules 5 and 6), and its `Uri`, `Version` and
+`JsonElement` are exact conversions.
+
 A source without `Names` makes a single value (`json.Map<int>(element)`) from
-the item itself, by rule 3 or 6. With `Names` it is the first value.
+the item itself, by rule 2 or 7. With `Names` it is the first value.
+
+A type the source converts an item to (rule 2, or an open conversion that
+answers for it) is a single value too, however many members it has: as the root
+(`Map<Uri>(item)`, `MapAll`, `Stream`, `For`), as an element of a list, an array
+or a set, as a member and as the value of a dictionary, it is made by the
+conversion and not built from members, and an item that is no object is not
+refused for it (`NotAnObject` is asked only where an object is built from
+values). The question is asked once for each type in each method compiled, never for each item.
+An item that is null gives null where the type has one, and is read as any other
+item where it has none, so the conversion says what is wrong. Filling an
+existing object of such a type is refused, as for any single value. A source
+that lists its `Names` is not changed by this.
+
+### Dictionaries
+
+A source says how an item becomes a collection by converting it to a sequence
+of items (rule 5); it says how an item becomes a dictionary by converting it to
+a sequence of entries, `KeyValuePair<TKey, TItem>`:
+
+```csharp
+Convert<Node, IEnumerable<KeyValuePair<string, Node>>>(node => node.Entries());
+```
+
+A member, a root, an element or a dictionary value that wants a
+`Dictionary<string, V>` (also as `IDictionary` or `IReadOnlyDictionary`) then
+gets a `Dictionary<string, V>`: each entry's key as it is, each value made by
+the source's own method for `V`, exactly as an element of a list is made. `V`
+may be a number, a text, an object, a nullable, a list, another dictionary, or
+`TItem` itself (through `Convert<TItem, TItem>` where the source has one).
+
+- An exact conversion to the dictionary type, the value as it is, and an open
+  conversion that answers for it all come before this rule, so that a source
+  that answers for a dictionary type itself keeps doing so.
+- A key that comes twice: the later entry wins.
+- A value that fails is named by its key: `The entry 'b' could not be read as
+  Int32: <the reason>`, an `InvalidOperationException` that the member's read
+  then reports with the value and the member named. A failure the source has
+  reported already (an object's own member that failed) passes as it is. A
+  failure while the sequence itself is read names the key last read, or says
+  `The entries could not be read: <the reason>` when there is none.
+- A conversion that returns a null reference gives a missing value, as for
+  collections. A value item that is null is null where `V` has a null, and
+  otherwise is read as any other item: for a `Dictionary<string, int>` the
+  entry fails, as a null in a `List<int>` does.
+- Only these three dictionary types are built, and only with the key type of the
+  sequence's entries. Other types (`SortedDictionary`, `ConcurrentDictionary`,
+  the immutable ones) and a `TKey` that differs are left to the rules after it.
+
+### Sequences without an allocation
+
+A sequence of items (or of entries) is an `IEnumerable<TItem>` exactly, or a
+struct that `foreach` takes: a public instance `GetEnumerator()` without
+parameters whose result implements `IEnumerator<TItem>`, as a struct or as a
+class. A public instance property `int Count` sizes the collection. The first
+registered conversion from the value's type whose result is one of these is the
+sequence.
+
+```csharp
+public readonly struct Elements(Node node)
+{
+    public int Count => node.Children.Length;
+    public Enumerator GetEnumerator() => new(node.Children);
+
+    public struct Enumerator(Node[] children) : IEnumerator<Node>
+    {
+        private int _index = -1;
+        public Node Current => children[_index];
+        object IEnumerator.Current => Current;
+        public bool MoveNext() => ++_index < children.Length;
+        public void Reset() => _index = -1;
+        public void Dispose() { }
+    }
+}
+
+Convert<Node, Elements>(static node => new Elements(node));
+```
+
+For a struct sequence the engine does not box the struct, does not allocate a
+struct enumerator and calls `MoveNext` and `Current` directly: the compiled
+method holds the struct, takes its enumerator and calls a helper that is
+generic over the enumerator type, which loops, names a failing element by its
+place and disposes the enumerator. The same helpers build lists, arrays, sets
+and dictionaries. The types need not be public. A struct sequence cannot be
+null, so nothing is tested. A source that registers `IEnumerable<TItem>` keeps
+the interface path as it was. A value that is itself a struct sequence (a
+`Find` that describes a value of that type) is enumerated the same way.
 
 ## Registration
 
@@ -395,7 +631,17 @@ protected override Exception Failed(Exception error, string what)
 ```
 
 A failure that was reported already passes through the methods that call each
-other (a nested object, an element of an array) as it is, once.
+other (a nested object, an element of an array) as it is, once. An element of
+an array, a list or a set that fails without having been reported (a number
+that is no number) is named by its place, and the member's read then reports
+that as usual:
+
+```csharp
+Property 'scores' could not be read into Result.Scores (List`1): The element at index 2 could not be read as Int32: <the message of the exception>
+```
+
+An element that is an object reports its own failure, which names the member
+that failed in it, and the collection does not add to that.
 
 A target that cannot be built from the source is not a read failure. It is
 found when the method is made, and `For<T>()` throws it: no usable value for a
@@ -403,6 +649,190 @@ member, a type without a conversion, a nested object that cannot be built.
 Both a nested object's and a collection element's methods are made with the
 outer one, so their errors surface there too. A type that contains itself (a
 tree) is the exception: its method is looked up when it is first used.
+
+## Items that are not objects
+
+Two questions about an item are the source's to answer. Both have a default
+that fits an item that is a reference: null is null, and any item can be read
+value by value.
+
+```csharp
+protected virtual bool IsNull(TItem item) => item is null;
+protected virtual string? NotAnObject(TItem item) => null;
+```
+
+**`IsNull`** is for a source whose items are structs (a JSON element that is JSON
+null), or whose library has a null object of its own. Where the engine asks
+whether an item is a null reference, it asks `IsNull` instead: at the start of
+the method for a target, of a fill and of a fold, and so for a nested object and
+for each element of a collection. A null item gives `default` where the wanted
+type has a null (a reference type, or a `Nullable<T>`); `Map(item, target)` with
+one leaves the target alone, `MapAll` and `Stream` give null for it. Where the
+wanted type has no null (`int`, a struct) the item is read as any other, so the
+source's own read or conversion says what is wrong with it. A member whose nested
+object or collection comes out null is left as the constructor made it, and an
+element of a collection that is null is a null element. So is a value that a
+member reads: where the member's type has a null (a reference type, or a
+`Nullable<T>`), an item that is null is no value, and the source's conversion
+is not called for it. The member is left as the constructor made it, and a
+constructor parameter gets the default it declares, else the type's default. A
+null reference is null whatever `IsNull` says, and is never passed to it.
+`IsNull` is asked for the items that are written through a target (`Write`,
+`WriteAll`, `For(target)`) too, after the test for a null reference: a null item is
+written as a null reference is, as the target's null put for an element (`PutNullElement`)
+and for a root. A source that does not override `IsNull` has nothing added to the
+method that writes.
+
+**`NotAnObject`** gives the reason an item cannot be read value by value, in
+words, or null when it can. It is asked after `IsNull`, at the start of every
+method that builds an object from the values of an item (the root of
+`Map<T>`, a member that is an object, an element of a collection of objects, a
+fill, a fold), and a text means the item is refused: nothing is read from it.
+A struct without settable members is refused the same way. The methods that read
+the item as a single value or as a collection do not ask.
+
+A refusal is reported through `Failed`, once. A member's, and an element of a
+collection member's, with the value and the member named; the root's as the type
+that could not be read:
+
+```csharp
+Property 'Next' could not be read into Node.Next (Node): A record is wanted, and this is a Number.
+Node could not be read: A record is wanted, and this is a Number.
+```
+
+Both are asked for each item, and only by a source that overrides them: for a
+source that does not, the compiled method is the one it was before.
+
+This source reads a tree of values that are structs: a cell is a number, a
+text, a record or a list, and a cell of no kind is null.
+
+```csharp
+public enum CellKind { Null, Number, Text, Record, List }
+
+public readonly record struct Cell(CellKind Kind, object? Payload);
+
+public sealed class Node
+{
+    public string? Name { get; set; }
+    public Node? Next { get; set; }
+    public List<Node?> Kids { get; set; } = [];
+}
+
+public sealed class CellSource : Source<Cell>
+{
+    public CellSource()
+    {
+        Convert<Cell, string>(static cell => cell.Kind == CellKind.Text ? (string)cell.Payload! : throw Wrong("A text", cell));
+        Convert<Cell, IEnumerable<Cell>>(static cell => cell.Kind switch
+        {
+            CellKind.List => (Cell[])cell.Payload!,
+            CellKind.Null => null!,
+            _ => throw Wrong("A list", cell),
+        });
+    }
+
+    public override bool PrefixedValues => false;
+
+    protected override bool IsNull(Cell item) => item.Kind == CellKind.Null;
+
+    protected override string? NotAnObject(Cell item)
+        => item.Kind == CellKind.Record ? null : $"A record is wanted, and this is a {item.Kind}.";
+
+    protected override SourceValue<Cell>? Find(IReadOnlyList<string> names)
+        => Try<string, Cell>(Member, names[0], $"Property '{names[0]}'");
+
+    private static bool Member(Cell item, string name, out Cell value)
+    {
+        foreach ((string key, Cell member) in (IEnumerable<(string, Cell)>)item.Payload!)
+        {
+            if (string.Equals(key, name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = member;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
+    }
+
+    private static Exception Wrong(string wanted, Cell cell) => new FormatException($"{wanted} is wanted, and this is a {cell.Kind}.");
+}
+
+Node node = new CellSource().Map<Node>(cell);   // a null cell gives null; a cell that is no record fails
+```
+
+A `next` that is a null cell leaves `Next` null, a `kids` element that is a null
+cell is a null element, and a `next` that is a number fails with the first
+message above. Without the two overrides a null cell would be an object
+without values, and a number would be read as one.
+
+## Members by name
+
+The engine looks for the value of a member under the member's own name and the
+names its `[SourceName]` attributes give. A source for a format with naming
+attributes of its own, or its own way to leave a member out, says so with two
+members:
+
+```csharp
+protected virtual bool Includes(MemberInfo member) => true;
+protected virtual IReadOnlyList<string> NamesOf(MemberInfo member, IReadOnlyList<string> names) => names;
+```
+
+When a method is compiled, the engine asks `Includes` for each property or
+field it would read: one that is set, one passed to a constructor parameter of
+the same name (also a property that has no setter), a nested object, a collection
+member, a member that makes up a key. False means the member is not read from this
+source at all, and a constructor parameter that matches it is missing: it gets the
+default it declares; one that declares none cannot be filled. Then it asks `NamesOf` with
+the names the engine has for the member, best first, and looks for the value
+under what comes back, in that order, with the prefix of a nested object or of
+a collection's element in front as for the engine's own names. An empty list
+is the same as `Includes` saying no. For a nested object that is built from the
+values named with its name in front, `names` is the member's own name only,
+which is all the engine looks for there. A constructor parameter that matches
+no member keeps its own name and is not asked about, and neither is the target
+of a single value or a tuple.
+
+Both are asked while a method is compiled, never for an item, and only by a
+source that overrides one of them: for a source that does not, nothing changes.
+The answers belong to the source: another source, or a row, mapped to the same
+type afterwards still sees the engine's names.
+
+```csharp
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field)]
+public sealed class FieldAttribute(string name) : Attribute
+{
+    public string Name => name;
+}
+
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field)]
+public sealed class SkipAttribute : Attribute;
+
+public sealed class TaggedSource(params string[] keys) : Source<Dictionary<string, string>>
+{
+    protected override bool Includes(MemberInfo member) => !member.IsDefined(typeof(SkipAttribute));
+
+    protected override IReadOnlyList<string> NamesOf(MemberInfo member, IReadOnlyList<string> names)
+        => member.GetCustomAttribute<FieldAttribute>() is { } field ? [field.Name, .. names] : names;
+
+    protected override SourceValue<Dictionary<string, string>>? Find(IReadOnlyList<string> names)
+        => names.FirstOrDefault(name => keys.Contains(name)) is { } key
+            ? Of<string, string>(Read, key, $"Field '{key}'")
+            : null;
+
+    private static string Read(Dictionary<string, string> item, string key) => item[key];
+}
+
+public sealed class Person
+{
+    [Field("full_name")] public string? Name { get; set; }
+    [Skip] public string? Password { get; set; }
+}
+
+TaggedSource tagged = new("full_name", "Password");
+Person person = tagged.Map<Person>(new() { ["full_name"] = "Ada", ["Password"] = "x" });   // Name "Ada", Password null
+```
 
 ## Folding and streaming
 
@@ -468,6 +898,10 @@ known before an item is read: `For` says so and names the source by its
 `Description`. A failing read is reported through `Failed`, with "could not be
 written as" and the name in place of the member.
 
+A source that overrides [`IsNull`](#items-that-are-not-objects) is asked of each item
+that is written, as of each that is read: a null item is written as the target's null
+put for an element, as a null reference is.
+
 An item of a source that is registered is written by the target itself:
 `json.Write(item, writer)`. [Writing to targets of your own](targets.md) has
 the rules.
@@ -492,7 +926,15 @@ the rules.
 
 - A source reads exactly `TItem`: not classes derived from it.
 - A pair with a registered source cannot be a query projection.
-- `Dictionary` targets are not collected through rule 5.
+- A struct sequence's `Count` only sizes the collection, and only up to about a
+  million elements before anything is read: a count that is wrong, or too large to
+  believe, costs a copy and not a wrong result. It is read before the enumerator
+  is taken.
+- An exception from the enumerator's `Dispose` replaces what the read was doing
+  (as a `foreach` does): it is not named by an element or an entry.
+- Rule 6 builds a `Dictionary<TKey, V>` and nothing else: a `SortedDictionary`,
+  a `ConcurrentDictionary`, an immutable dictionary, and a `TKey` that differs from
+  the key of the source's entries are left to the rules after it.
 - Used through its instance, a source that is not registered has no say about
   what an item of an enumerable `TItem` is: such an item read as the value
   itself is a plain list to the engine, which converts it as it converts any

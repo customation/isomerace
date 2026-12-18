@@ -1,6 +1,6 @@
 # Measurements
 
-BenchmarkDotNet short runs, .NET 10, i9-11900K. `dotnet run -c Release --project Customation.IsomerAce.Benchmarks -- --filter *`
+BenchmarkDotNet short runs, .NET 10, i9-11900K. `dotnet run -c Release --project IsomerAce.Benchmarks -- --filter *`
 
 Rows, against hand-written code and Dapper 2.1, on each provider:
 
@@ -117,7 +117,7 @@ else the machine is doing; compare within a table.
 
 What was measured: Windows 11, .NET SDK 11.0.101 running .NET 10,
 BenchmarkDotNet 0.15.8 with its short job, on one desktop machine. The package
-versions are in `Customation.IsomerAce.Benchmarks.csproj`. AutoMapper is
+versions are in `IsomerAce.Benchmarks.csproj`. AutoMapper is
 measured at 14.0.0, its last release under the MIT licence; later versions
 were not measured. These are numbers from one machine, not a verdict on any
 library: run the benchmarks on your own hardware and workload before choosing.
@@ -134,5 +134,38 @@ On SQL Server and PostgreSQL (local instances) the round trip to the server is
 nearly all of the time, so the three are equally fast and differ only in
 memory. The one-row times on SQL Server vary between about 68 and 79 µs from
 run to run for all three.
+
+## JSON
+
+Against `JsonSerializer` of .NET 10, on the same machine: 1,000 orders that
+each hold an address, an enum and up to three lines, 196 KB of JSON. These are
+not BenchmarkDotNet runs: a console program that uses the package as a caller
+does, the best of 15 rounds of 100 calls each after a warm-up, with the bytes
+allocated for one call. Every case first checks that both give the same
+objects, or the same bytes.
+
+| Writing 1,000 orders | `JsonSerializer` | Source-generated | This library |
+|---|---:|---:|---:|
+| To a `Utf8JsonWriter` over a reused buffer | 434 µs, 312 B | 312 µs, 0 B | 296 µs, 0 B |
+| To a new `byte[]` | 465 µs, 197 KB | | 327 µs, 196 KB |
+| To a new `string` | 511 µs, 393 KB | | 348 µs, 392 KB |
+
+| Reading 1,000 orders | `JsonSerializer` | This library |
+|---|---:|---:|
+| From UTF-8 bytes, names as the members | 793 µs, 448 KB | 1,016 µs, 427 KB |
+| From UTF-8 bytes, names in camel case | 844 µs, 448 KB | 1,286 µs, 427 KB |
+| From a `string` | 831 µs, 448 KB | 1,009 µs, 427 KB |
+| From a stream, one order at a time | 1,014 µs, 434 KB | 1,860 µs, 491 KB |
+| From the elements of a parsed `JsonDocument` | 828 µs, 902 KB | 554 µs, 418 KB |
+| 1,000 objects of 20 members, from bytes | 999 µs, 376 KB | 2,072 µs, 367 KB |
+
+Writing is ahead of the serializer and level with its source generator.
+Reading text or bytes is behind it, by a quarter for these orders and by half
+where the JSON is in camel case, and it takes twice as long for wide objects
+and for a stream: the library parses a `JsonDocument` first (390 µs of the
+1,016) and looks each member up in it, where the serializer reads straight from
+the bytes. Hand-written code over the same elements takes 422 µs where the
+library takes 554 µs. Where the elements are there already, the library is
+the faster of the two.
 
 [Back to the README](../README.md)

@@ -10,26 +10,34 @@ calls.
 A target is a class derived from `Target<TWriter, TName>`. `TWriter` is what is
 written to, and should be a class, since a struct would be passed by value to
 every call. `TName` is what a name is to the target: the name itself, an
-encoded name, a tag. The constructor takes the function that makes it.
+encoded name, a tag. The constructor takes the function that makes it, and
+optionally a second one for the keys of dictionaries (see
+[Names and keys](#names-and-keys)).
 
 ```csharp
 public abstract class Target<TWriter, TName>
 {
-    protected Target(Func<string, TName> name);
+    protected Target(Func<string, TName> name, Func<string, TName>? key = null);
 
     protected void Put<T>(Action<TWriter, TName, T> put);
-    protected void PutNull(Action<TWriter, TName> put);
+    protected void Put(Func<Type, Delegate?> put);
+    protected void PutNull(Action<TWriter, TName> put, bool members = true);
     protected void PutElement<T>(Action<TWriter, T> put);
+    protected void PutElement(Func<Type, Delegate?> put);
     protected void PutNullElement(Action<TWriter> put);
     protected void Item(Action<TWriter> begin, Action<TWriter> end);
     protected void Nested(Action<TWriter, TName> begin, Action<TWriter> end);
     protected void Collection(Action<TWriter, TName> begin, Action<TWriter> end);
     protected void Items(Action<TWriter> begin, Action<TWriter> end);
 
+    protected virtual bool Includes(MemberInfo member);
+    protected virtual TName NameOf(MemberInfo member, string name);
+
     public void Write<TSource>(TSource item, TWriter writer);
     public void WriteAll<TSource>(TSource items, TWriter writer);
     public Action<TSource, TWriter> For<TSource>();
     public Action<TSource, TWriter> For<TSource>(TSource sample);
+    public bool TryFor<TSource>(out Action<TSource, TWriter>? write);
     public IReadOnlyList<string> Names<TSource>();
     public IReadOnlyList<string> Names<TSource>(TSource sample);
     public IReadOnlyList<string> Unwritten<TSource>();
@@ -37,8 +45,10 @@ public abstract class Target<TWriter, TName>
 }
 ```
 
-The eight `protected` methods say what the target can write. Call them in the
-constructor. The rest writes.
+The `protected` methods that register say what the target can write. Call them
+in the constructor. The two `virtual` ones say which members are written and
+under what name; override them where the target has attributes of its own to
+honour (see [Members](#members)). The rest writes.
 
 ## A JSON target
 
@@ -78,6 +88,11 @@ public sealed class JsonTarget : Target<Utf8JsonWriter, JsonEncodedText>
 
 Make one instance and keep it. It holds the methods it compiled, one for each
 source type, made on first use.
+
+The library has a JSON target of its own, `JsonTarget`, written the same way on
+this public API only: it writes the text `JsonSerializer` writes, and also
+writes to streams and from readers without blocking. It is
+[documented here](json.md); the one above is the short form of the idea.
 
 ```csharp
 public sealed class Address
@@ -157,6 +172,15 @@ column that is `DBNull`, a value the source says it does not have. Without
 PutNull((writer, name) => writer.WriteNull(name));
 ```
 
+`PutNull(put, members: false)` leaves a member that holds null out, as if there
+were no `PutNull`, and uses the put only for an entry of a dictionary whose
+value is null: a member, a member written in the place of its object (see
+[Objects in objects](#objects-in-objects)) and a column of a row, a table or a
+reader are left out where they hold null, a dictionary's entry is not. A format
+where an absent member and a null entry mean different things wants this. The
+default is `members: true`, which writes every null that has a name. A later
+`PutNull` replaces an earlier one, `members` included.
+
 **`PutElement<T>(put)`** and **`PutNullElement(put)`** are the same for an
 element: an item that is one value, an element of a collection. Without
 `PutNullElement` a null element is left out.
@@ -197,6 +221,9 @@ nothing is written around the elements.
 Items(writer => writer.WriteStartArray(), writer => writer.WriteEndArray());
 ```
 
+**`Put(type => ...)`** and **`PutElement(type => ...)`** are open: they are
+asked for a type and give its put. See [Open puts](#open-puts).
+
 Each registration for the same thing replaces the earlier one and keeps its
 place in the order. A null delegate is an `ArgumentNullException`. A
 registration after the target has compiled a method is an
@@ -215,24 +242,30 @@ rules that applies. "A put for `T`" means `Put<T>` for a named value and
 is an `int` that may be missing.
 
 1. **A put for exactly the value's type.**
-2. **A conversion registered with `MapperConversions.Add`** from the value's
+2. **A put an open `Put` or `PutElement` gives for the type** (see
+   [Open puts](#open-puts)). It takes the place of what the engine would do with
+   the type, also for a class or a collection.
+3. **A conversion registered with `MapperConversions.Add`** from the value's
    type to a type the target has a put for: the value is converted, then put.
    Where several puts qualify, the first registered is the one.
-3. **The value is declared as `object`.** It is written as the class it
+4. **The value is declared as `object`.** It is written as the class it
    turns out to have, by these rules for that class. `DBNull` is null. The
    method for each class met is made once and kept in the target. A target
    that has a put for `object` does not get this: rule 1 gives it the value as
    it is.
-4. **A dictionary with string keys** is an object whose values are its
-   entries. Each key is a name, made by the name function once for each
-   distinct key. Each value is written by these rules for the dictionary's
-   value type.
-5. **A sequence** is a collection: an array (also `byte[]`), a list, a set,
+5. **A dictionary with string keys** is an object whose values are its
+   entries. Each key is a name, made by the key function (the name function
+   where there is none) once for each distinct key, up to 1,024 keys for each
+   table of keys the target keeps (one for the types it writes, one for each
+   source of your own that is not registered, one for each shape of rows or
+   reader); a key that comes after that is named again for each write. Each
+   value is written by these rules for the dictionary's value type.
+6. **A sequence** is a collection: an array (also `byte[]`), a list, a set,
    anything that is an `IEnumerable<T>` but not a `string`. Each element is
    written by these rules, as an element. A sequence that does not say what it
    holds (an `ArrayList`) has objects for elements, each written as the class
    it is.
-6. **A single value** is written by the first put, in the order the puts were
+7. **A single value** is written by the first put, in the order the puts were
    registered, for a type that takes it without loss:
    - its own type, or one it is assignable to;
    - for an enum, its number type, or a number type that holds it;
@@ -246,7 +279,7 @@ is an `int` that may be missing.
 
    Failing that, a put for `object` gets the value boxed. Failing that, the
    method cannot be made.
-7. **Anything else is an object** with values of its own: a class or struct
+8. **Anything else is an object** with values of its own: a class or struct
    with readable properties and public fields, a record, or an item of a
    registered source. Its values are written by a method of the target's own for
    that type.
@@ -292,7 +325,7 @@ new TextFirst().Write(new Ticket { Status = Status.Closed }, text);          // 
 Register `Put<string>` last unless numbers should be text.
 
 A conversion of your own is registered for the whole process, as for mapping,
-and a target uses it by rule 2:
+and a target uses it by rule 3:
 
 ```csharp
 public readonly record struct Celsius(double Degrees);
@@ -318,13 +351,114 @@ Flagged.Active cannot be written by IntsOnly: it has no Put for Boolean, and non
 For an element it says `PutElement`. The text names the value (a member as
 `Class.Member`, a column as `Column 'Name' (String)`).
 
-A target that has a `string` put never meets this for a value type: rule 6
+A target that has a `string` put never meets this for a value type: rule 7
 writes it as text. The CSV target below writes a `bool` as `True`.
 
 Types are the static types the source declares, except for `object`. A member
 declared as a base class is written as that class, not as the derived class it
 holds. A member declared as `object` is written as the class it holds, unless
 the target has a put for `object` (see the dictionary target below).
+
+## Open puts
+
+A target that can write a whole family of types (every enum, every type of a
+library) does not list them. `Put(type => ...)` and `PutElement(type => ...)`
+are asked for a type that has no put of its own, and give the put for it, or
+null:
+
+```csharp
+Put(type => type.IsEnum ? EnumPut(type) : null);
+
+private static Delegate EnumPut(Type type)
+    => (Delegate)typeof(JsonTarget).GetMethod(nameof(MakeEnumPut), BindingFlags.NonPublic | BindingFlags.Static)!
+        .MakeGenericMethod(type).Invoke(null, null)!;
+
+private static Action<Utf8JsonWriter, JsonEncodedText, T> MakeEnumPut<T>() where T : struct, Enum
+    => (writer, name, value) => writer.WriteString(name, value.ToString());
+```
+
+- `Put` gives an `Action<TWriter, TName, T>` for the type `T` it is asked for;
+  `PutElement` gives an `Action<TWriter, T>`. Nothing else will do: a delegate
+  of any other type is an `InvalidOperationException` that names the target,
+  the type and what was given.
+- A value of type `T` that has no exact `Put<T>` (or `PutElement<T>`) is
+  looked up by asking each open put for `T`, in the order they were
+  registered. The first delegate given is used as the exact put for `T` would
+  be. Null from all of them leaves the type to the rules that follow (rule 2).
+- Each type is asked once for each open put in a target. The answer, null
+  included, is kept.
+- The type asked for is never a `Nullable<T>`: a nullable is its underlying
+  type, and a missing value is `PutNull`.
+- An answer takes the place of what the engine would otherwise do with the type,
+  also for a class or a collection: a target that answers for one writes it
+  itself, and nothing of it is read member by member.
+- Open puts are added, not replaced: a second `Put(type => ...)` is asked after
+  the first. They are registered in the constructor like every put.
+
+## Members
+
+An object is written member by member: its public readable properties and
+public fields. Two `virtual` methods say which and under what name:
+
+```csharp
+protected virtual bool Includes(MemberInfo member) => true;
+protected virtual TName NameOf(MemberInfo member, string name) => /* the name function */;
+```
+
+A target with attributes of its own to honour overrides them:
+
+```csharp
+public sealed class IgnoringTarget : Target<StringBuilder, string>
+{
+    // ... puts as above ...
+
+    protected override bool Includes(MemberInfo member)
+        => member.GetCustomAttribute<IgnoreAttribute>() == null;
+
+    protected override string NameOf(MemberInfo member, string name)
+        => member.GetCustomAttribute<RenameAttribute>()?.Name ?? base.NameOf(member, name);
+}
+```
+
+- Both are asked once for each member when a method is compiled, never for each
+  item, and a target that overrides neither costs nothing.
+- A member that is not included is not written. It is not listed by
+  `Unwritten` (it is left out on purpose, not for want of a way to write it)
+  and not by `Names`. `Names` lists the names as the engine has them, before
+  `NameOf`.
+- `name` is what the engine would call the member: its own name, or, for a
+  member written in the place of its object, the flattened name
+  (`AddressCity`). `base.NameOf(member, name)` gives it to the name function.
+- An object written in the place of its member (no `Nested`) is left out whole
+  when `Includes` says no for the member that holds it. The members inside it
+  are asked one by one, each with its flattened name.
+- Not members, and not asked: the columns of a row, a table or a reader, the
+  keys of a dictionary, the names a [source of your own](sources.md) lists.
+  Those are named by the name function (and the key function).
+
+## Names and keys
+
+The constructor takes two functions. **`name`** names what the engine derives
+from code and schema: the members of an object, a member written in the place
+of its object (its flattened name), the columns of rows and readers, the names
+of a source of your own. **`key`** names the keys of a dictionary written as an
+object, which are data. Without `key`, keys are named by `name`. A format that
+has a naming policy for members (camel case) gives `key` too, or the policy
+renames data:
+
+```csharp
+public sealed class CamelCaseTarget : Target<Utf8JsonWriter, JsonEncodedText>
+{
+    public CamelCaseTarget()
+        : base(name => JsonEncodedText.Encode(char.ToLowerInvariant(name[0]) + name[1..]),
+               key => JsonEncodedText.Encode(key))
+    {
+        // ...
+    }
+}
+```
+
+`Counts["Mon"]` is `"Mon"` there, and the member `Counts` is `counts`.
 
 ## A CSV target
 
@@ -411,7 +545,7 @@ target's own method for the type, which is looked up as it is first reached.
 
 A target writes what it can, and says what it could not. **`Names<T>()`** is
 the names a written `T` gives, in order, as the source has them (before the
-name function): a header line. Where an object is written in the place of a
+name function and `NameOf`): a header line. Where an object is written in the place of a
 member, its names are there. **`Unwritten<T>()`** is what was left out, as
 `Class.Member`, or the name alone for a column or a key.
 
@@ -434,7 +568,10 @@ nullable without a value, a null object, collection or dictionary, a column
 that is `DBNull`, a value a user source finds blank. A missing named value is
 `PutNull(writer, name)`, or nothing where there is no `PutNull`. A missing
 element is `PutNullElement(writer)`, or nothing. A scope (`Nested`,
-`Collection`, `Item`) is never begun for a null.
+`Collection`, `Item`) is never begun for a null. With `PutNull(put, members:
+false)` a member, a member written in the place of its object or a column that
+is missing is left out, and the put is for a dictionary entry whose value is
+null.
 
 A null item given to `Write` is a missing element: `PutNullElement`. A null
 `items` given to `WriteAll` is an `ArgumentNullException`.
@@ -502,7 +639,7 @@ Dictionary<string, object?> values = (Dictionary<string, object?>)cursor.Result!
 // values["Lines"] is a List<object?> of Dictionary<string, object?>, values["Placed"] is null.
 ```
 
-There is only `Put<object>`, so every single value goes to it, boxed (rule 6).
+There is only `Put<object>`, so every single value goes to it, boxed (rule 7).
 Because the target has a put for `object`, a member declared as `object` is
 given to it as it is, also when it holds an object. With the JSON target a
 member declared as `object` holds a `Line`, a number or `DBNull.Value`
@@ -681,6 +818,24 @@ writer.WriteEndArray();
 writes. For a type that does not say what it holds (a reader, a row) `For<T>()`
 looks the shape up on each call; `For(sample)` looks it up once.
 
+`TryFor` asks first whether a sample is needed:
+
+```csharp
+if (json.TryFor(out Action<T, Utf8JsonWriter>? write))
+{
+    // The type says what it holds: write is the method For<T>() gives.
+}
+else
+{
+    // A row, a record of a reader, an item declared as object: its shape is
+    // only known from an item. Wait for the first one and use For(sample).
+}
+```
+
+It is false for exactly those types, and throws what `For<T>()` throws for a
+type that cannot be written at all (a value with no put that takes it, a
+source without `Names`, a table, which is many items).
+
 ## What it costs
 
 - **A put is a direct call** where the delegate is a `static` method, or a
@@ -696,8 +851,12 @@ looks the shape up on each call; `For(sample)` looks it up once.
   its type.
 - **A value declared as `object` costs a lookup** of the method for the class it
   holds, and so does each entry of a dictionary (the name of the key is
-  looked up in a cache of the target, and the name function runs once for each
-  distinct key).
+  looked up in a cache of the target, and the key function runs once for each
+  distinct key, up to 1,024 of them for each table of keys; after that it runs for
+  each write).
+- **`Includes`, `NameOf` and the open puts cost nothing when a value is
+  written.** They are asked while a method is compiled; a target that overrides
+  or registers none of them compiles and runs the same code as before.
 - **A list or an array is walked without an enumerator**; any other sequence by
   its own enumerator.
 - **Compiling takes a lock** in the target, once for each type, and is safe
@@ -718,9 +877,11 @@ looks the shape up on each call; `For(sample)` looks it up once.
   `InvalidOperationException`: "The objects are nested too deep to write. A
   graph with a cycle cannot be written." The same happens to a graph that is
   only very deep.
-- **No names for a type, and nothing ignored.** A target does not rename a
-  member or skip one for a type. A source that does not list a value does not
-  have it written.
+- **Names and what is skipped are the target's say.** A target renames or skips
+  the members of an object by overriding `NameOf` and `Includes`; the engine
+  knows no attribute for it. The columns of a row, the keys of a dictionary and
+  the names of a source of your own are not members and are not asked about. A
+  source that does not list a value does not have it written.
 - **`TWriter` should be a class.** A struct is passed by value to each put.
 - **A struct method group** given as a put is called through its own copy: the
   target's field is not updated.
@@ -737,8 +898,9 @@ looks the shape up on each call; `For(sample)` looks it up once.
   lead back to it (the message about a cycle, or the writer's own limit on
   depth) or raise an error of their own. A relative `Uri` fails because it has
   no `AbsolutePath`. Register a conversion to text for the type
-  (`MapperConversions.Add`, rule 2) where such a member is wanted.
-- **No async form**, and no writer of CSV or JSON of the library's own: a target
-  of your own writes them.
+  (`MapperConversions.Add`, rule 3) where such a member is wanted.
+- **No async form** in `Target` itself (the JSON target has `WriteAllAsync`
+  of its own), and no writer of CSV of the library's own: a target of your own
+  writes it.
 
 [Back to the README](../README.md)

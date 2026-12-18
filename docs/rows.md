@@ -11,7 +11,10 @@ A member takes the column named by `[SourceName("name")]` (several allowed,
 first match wins) or `[Column("name")]`, else the column with its own name.
 Case and underscores do not matter: `user_id` fills `UserId`. `[NotMapped]`
 members are skipped. A member without a column, or whose column is null, is
-left alone.
+left alone. A constructor parameter without a column gets the default value it
+declares (`int Sides = 3`); one that declares none needs its column, or the
+constructor is not used. A parameter whose column is null gets the default it
+declares, else the type's default.
 
 A member that is an object and has no column of its own is built from the
 columns named with its name in front, so a join needs no splitting:

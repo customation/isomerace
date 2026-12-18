@@ -72,12 +72,12 @@ jobs:
 
       # The whole solution, so that the benchmarks keep compiling too.
       - name: Build
-        run: dotnet build Customation.IsomerAce.slnx -c Release
+        run: dotnet build IsomerAce.slnx -c Release
 
       # A prefix and not a file name for the results: each target framework
       # then writes a file of its own.
       - name: Unit tests
-        run: dotnet test Customation.IsomerAce.UnitTests -c Release --no-build --logger "trx;LogFilePrefix=unit"
+        run: dotnet test IsomerAce.UnitTests -c Release --no-build --logger "trx;LogFilePrefix=unit"
 
       - name: PostgreSQL tests
         env:
@@ -85,7 +85,7 @@ jobs:
           # This job has no SQL Server: the tests that copy between the two servers are skipped.
           ISOMERACE_ONE_SERVER: 1
         run: >-
-          dotnet test Customation.IsomerAce.IntegrationTests -c Release --no-build
+          dotnet test IsomerAce.IntegrationTests -c Release --no-build
           --filter "FullyQualifiedName~PostgresTests" --logger "trx;LogFilePrefix=postgres"
 
       - name: Keep the test results
@@ -130,7 +130,7 @@ jobs:
             10.0.x
 
       - name: Build
-        run: dotnet build Customation.IsomerAce.IntegrationTests -c Release
+        run: dotnet build IsomerAce.IntegrationTests -c Release
 
       - name: SQL Server tests
         env:
@@ -138,7 +138,7 @@ jobs:
           # This job has no PostgreSQL: the tests that copy between the two servers are skipped.
           ISOMERACE_ONE_SERVER: 1
         run: >-
-          dotnet test Customation.IsomerAce.IntegrationTests -c Release --no-build
+          dotnet test IsomerAce.IntegrationTests -c Release --no-build
           --filter "FullyQualifiedName~SqlServerTests" --logger "trx;LogFilePrefix=sqlserver"
 
       - name: Keep the test results
@@ -171,7 +171,7 @@ jobs:
       # are not run on .NET Framework here; they are run locally against
       # PostgreSQL and SQL Server.
       - name: Unit tests
-        run: dotnet test Customation.IsomerAce.UnitTests -c Release -f net48 --logger "trx;LogFilePrefix=unit-net48"
+        run: dotnet test IsomerAce.UnitTests -c Release -f net48 --logger "trx;LogFilePrefix=unit-net48"
 
       - name: Keep the test results
         if: always()

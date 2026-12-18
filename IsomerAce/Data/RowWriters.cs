@@ -1,0 +1,292 @@
+using System.Data;
+using System.Data.Common;
+
+namespace IsomerAce.Data;
+
+/// <summary>
+/// The compiled methods of one target for rows, tables and readers, one per
+/// result shape (column names and types, in order) and source: rows, a reader
+/// class, or any record through the interface. Kept in the target, which is
+/// what makes the methods.
+/// A lookup compares the source's columns with each known shape; it allocates
+/// nothing and takes no lock. A target is normally written from a handful of shapes.
+/// </summary>
+internal sealed class RowWriters<TWriter, TName>(WriteTable<TWriter, TName> table)
+{
+    /// <summary>Beyond this many shapes the cache starts over, so it cannot grow without bound.</summary>
+    private const int MaxShapes = 128;
+
+    /// <summary>
+    /// The method for one shape, and what it writes. SourceType is the reader
+    /// class it was compiled against; null for rows and for records read
+    /// through the interface.
+    /// </summary>
+    private sealed class Entry<TBase>(Type? sourceType, Column[] columns, Action<TBase, TWriter> write, WritePlan plan)
+    {
+        public Type? SourceType { get; } = sourceType;
+
+        public Column[] Columns { get; } = columns;
+
+        public Action<TBase, TWriter> Write { get; } = write;
+
+        public WritePlan Plan { get; } = plan;
+    }
+
+    private readonly Lock _gate = new();
+    private volatile Entry<DbDataReader>[] _readers = [];
+    private volatile Entry<DataRow>[] _rows = [];
+    private volatile Entry<IDataRecord>[] _records = [];
+
+    /// <summary>What this target keeps for rows, tables and readers.</summary>
+    public static RowWriters<TWriter, TName> Of(WriteTable<TWriter, TName> table)
+        => table.State(made => new RowWriters<TWriter, TName>(made));
+
+    /// <summary>Writes the row <paramref name="reader"/> is on.</summary>
+    public void Write(DbDataReader? reader, TWriter writer)
+    {
+        if (reader is null)
+        {
+            table.WriteNullElement(writer);
+            return;
+        }
+
+        Find(reader).Write(reader, writer);
+    }
+
+    /// <summary>Writes a record: the row a reader is on, or a record that is not a reader.</summary>
+    public void Write(IDataRecord? record, TWriter writer)
+    {
+        if (record is DbDataReader reader)
+        {
+            Find(reader).Write(reader, writer);
+        }
+        else if (record is null)
+        {
+            table.WriteNullElement(writer);
+        }
+        else
+        {
+            FindRecord(record).Write(record, writer);
+        }
+    }
+
+    /// <summary>Writes a row.</summary>
+    public void Write(DataRow? row, TWriter writer)
+    {
+        if (row is null)
+        {
+            table.WriteNullElement(writer);
+            return;
+        }
+
+        Find(row.Table).Write(row, writer);
+    }
+
+    /// <summary>Writes every remaining row of <paramref name="reader"/>.</summary>
+    public void WriteAll(DbDataReader reader, TWriter writer)
+    {
+        Entry<DbDataReader> entry = Find(reader);
+        table.BeginItems(writer);
+
+        while (reader.Read())
+        {
+            entry.Write(reader, writer);
+        }
+
+        table.EndItems(writer);
+    }
+
+    /// <summary>
+    /// As <see cref="WriteAll(DbDataReader, TWriter)"/> for any reader. A
+    /// <see cref="DbDataReader"/> gets the method tuned to its class; any
+    /// other reader is read through the interface, with the same results.
+    /// </summary>
+    public void WriteAll(IDataReader reader, TWriter writer)
+    {
+        if (reader is DbDataReader dbReader)
+        {
+            WriteAll(dbReader, writer);
+            return;
+        }
+
+        Entry<IDataRecord> entry = FindRecord(reader);
+        table.BeginItems(writer);
+
+        while (reader.Read())
+        {
+            entry.Write(reader, writer);
+        }
+
+        table.EndItems(writer);
+    }
+
+    /// <summary>Writes every row of <paramref name="source"/>.</summary>
+    public void WriteAll(DataTable source, TWriter writer)
+    {
+        Entry<DataRow> entry = Find(source);
+        table.BeginItems(writer);
+
+        foreach (DataRow row in source.Rows)
+        {
+            entry.Write(row, writer);
+        }
+
+        table.EndItems(writer);
+    }
+
+    /// <summary>Writes every row of a table's own collection of rows.</summary>
+    public void WriteAll(DataRowCollection rows, TWriter writer)
+    {
+        if (rows.Count == 0)
+        {
+            table.BeginItems(writer);
+            table.EndItems(writer);
+            return;
+        }
+
+        WriteAll(rows[0].Table, writer);
+    }
+
+    /// <summary>
+    /// The method that writes rows, remembering the table of the last one: rows
+    /// in a sequence mostly come from one table.
+    /// </summary>
+    public Action<DataRow, TWriter> RowSession()
+    {
+        DataTable? last = null;
+        Action<DataRow, TWriter>? write = null;
+
+        return (row, writer) =>
+        {
+            if (row is null)
+            {
+                table.WriteNullElement(writer);
+                return;
+            }
+
+            if (!ReferenceEquals(row.Table, last))
+            {
+                last = row.Table;
+                write = Find(last).Write;
+            }
+
+            write!(row, writer);
+        };
+    }
+
+    /// <summary>The method for the result the reader is on, looked up once.</summary>
+    public Action<DbDataReader, TWriter> ReaderFor(DbDataReader reader) => Find(reader).Write;
+
+    /// <summary>The method for a record that is not a reader, looked up once.</summary>
+    public Action<IDataRecord, TWriter> RecordFor(IDataRecord record) => FindRecord(record).Write;
+
+    /// <summary>The method for the rows of <paramref name="source"/>, looked up once.</summary>
+    public Action<DataRow, TWriter> RowFor(DataTable source) => Find(source).Write;
+
+    /// <summary>What is written for the result the reader is on.</summary>
+    public WritePlan PlanOf(DbDataReader reader) => Find(reader).Plan;
+
+    /// <summary>What is written for a record: as for a reader if it is one.</summary>
+    public WritePlan PlanOf(IDataRecord record) => record is DbDataReader reader ? Find(reader).Plan : FindRecord(record).Plan;
+
+    /// <summary>What is written for a row of <paramref name="source"/>.</summary>
+    public WritePlan PlanOf(DataTable source) => Find(source).Plan;
+
+    private Entry<DbDataReader> Find(DbDataReader reader)
+    {
+        Type readerType = reader.GetType();
+        int length = reader.FieldCount;
+
+        foreach (Entry<DbDataReader> entry in _readers)
+        {
+            if (entry.SourceType == readerType && entry.Columns.Length == length && ColumnShapes.Matches(entry.Columns, reader, 0))
+            {
+                return entry;
+            }
+        }
+
+        return Add(reader, readerType, length);
+    }
+
+    // Adding is apart from finding: what the compile step holds on to would
+    // otherwise be allocated on every lookup, also one that finds.
+    private Entry<DbDataReader> Add(DbDataReader reader, Type readerType, int length)
+    {
+        Column[] columns = ColumnShapes.Of(reader, 0, length);
+        Entry<DbDataReader> added = Compile<DbDataReader>(readerType, columns, () => new ReaderSource(readerType, columns, 0));
+
+        lock (_gate)
+        {
+            _readers = _readers.Length >= MaxShapes ? [added] : [added, .. _readers];
+        }
+
+        return added;
+    }
+
+    private Entry<IDataRecord> FindRecord(IDataRecord record)
+    {
+        int length = record.FieldCount;
+
+        foreach (Entry<IDataRecord> entry in _records)
+        {
+            if (entry.Columns.Length == length && ColumnShapes.Matches(entry.Columns, record))
+            {
+                return entry;
+            }
+        }
+
+        return AddRecord(record);
+    }
+
+    private Entry<IDataRecord> AddRecord(IDataRecord record)
+    {
+        Column[] columns = ColumnShapes.Of(record);
+        Entry<IDataRecord> added = Compile<IDataRecord>(null, columns, () => new RecordSource(columns, 0));
+
+        lock (_gate)
+        {
+            _records = _records.Length >= MaxShapes ? [added] : [added, .. _records];
+        }
+
+        return added;
+    }
+
+    private Entry<DataRow> Find(DataTable source)
+    {
+        DataColumnCollection tableColumns = source.Columns;
+
+        foreach (Entry<DataRow> entry in _rows)
+        {
+            if (ColumnShapes.Matches(entry.Columns, tableColumns))
+            {
+                return entry;
+            }
+        }
+
+        return Add(source);
+    }
+
+    private Entry<DataRow> Add(DataTable source)
+    {
+        Column[] columns = ColumnShapes.Of(source.Columns);
+        Entry<DataRow> added = Compile<DataRow>(null, columns, () => new DataRowSource(columns));
+
+        lock (_gate)
+        {
+            _rows = _rows.Length >= MaxShapes ? [added] : [added, .. _rows];
+        }
+
+        return added;
+    }
+
+    /// <summary>
+    /// The method for one shape. It is made by a table of its own, in which
+    /// the item type is read through the source for these columns.
+    /// </summary>
+    private Entry<TBase> Compile<TBase>(Type? sourceType, Column[] columns, Func<MapSource> source)
+    {
+        WriteTable<TWriter, TName> shape = new(table.Target, (typeof(TBase), source));
+        WriterMethod<Action<TBase, TWriter>> method = (WriterMethod<Action<TBase, TWriter>>)shape.Method(typeof(TBase), named: false);
+        return new Entry<TBase>(sourceType, columns, method.Method!, method.Plan!);
+    }
+}

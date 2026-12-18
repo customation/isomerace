@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="IsomerAce.Benchmarks/IsomerAce.Benchmarks.csproj" />
+  <Project Path="IsomerAce.IntegrationTests/IsomerAce.IntegrationTests.csproj" />
+  <Project Path="IsomerAce.PublicApiProof/IsomerAce.PublicApiProof.csproj" />
+  <Project Path="IsomerAce.UnitTests/IsomerAce.UnitTests.csproj" />
+  <Project Path="IsomerAce/IsomerAce.csproj" />
+</Solution>

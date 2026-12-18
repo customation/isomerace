@@ -1,6 +1,6 @@
 name: Release
 
-# Packs Customation.IsomerAce, signs it as Customation AS and publishes it,
+# Packs IsomerAce, signs it as Customation AS and publishes it,
 # after every test has passed against SQL Server and PostgreSQL: to the
 # owner's package feed on GitHub and as a release of this repository always,
 # and on nuget.org when the account is set up.
@@ -57,8 +57,8 @@ concurrency:
 
 env:
   DOTNET_NOLOGO: true
-  PROJECT: Customation.IsomerAce/Customation.IsomerAce.csproj
-  PACKAGE_ID: Customation.IsomerAce
+  PROJECT: IsomerAce/IsomerAce.csproj
+  PACKAGE_ID: IsomerAce
   # The organisation (O=) the signing certificates must name, exactly. A
   # package signed by anyone else is not ours.
   SIGNER: Customation AS
@@ -273,7 +273,7 @@ jobs:
           ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
         run: |
           # One assembly per target framework the project builds for; all of them are packed.
-          $built = Join-Path $env:GITHUB_WORKSPACE "Customation.IsomerAce\bin\Release"
+          $built = Join-Path $env:GITHUB_WORKSPACE "IsomerAce\bin\Release"
           $assemblies = @(Get-ChildItem -LiteralPath $built -Directory |
             ForEach-Object { Join-Path $_.FullName "$env:PACKAGE_ID.dll" } |
             Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })

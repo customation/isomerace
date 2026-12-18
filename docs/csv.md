@@ -1,7 +1,7 @@
 # CSV files and bulk insert
 
 ```csharp
-using Customation.IsomerAce.Data;
+using IsomerAce.Data;
 
 // A file straight into a table. Nothing is held in memory.
 long rows = connection.BulkInsert("Orders", Csv.Read("orders.csv"));

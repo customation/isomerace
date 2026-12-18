@@ -1,0 +1,709 @@
+# JSON
+
+The library reads and writes JSON on top of System.Text.Json. Reading is a
+[source](sources.md) and writing is a [target](targets.md), written with the
+same public API that is open to you: nothing in them uses what a caller of the
+library cannot use. So everything the other documents say holds here: names
+are matched by member name, values are converted to the types the members
+have, a nested object is a nested method, and a failure says which property
+and which member.
+
+There are three types in the namespace `IsomerAce.Json`:
+
+- **`JsonSource`** reads a `JsonElement` into objects.
+- **`JsonTarget`** writes objects, dictionaries, rows, tables and readers to a
+  `Utf8JsonWriter`.
+- **`Json`** is the short form of both, over `JsonSource.Default` and
+  `JsonTarget.Default`.
+
+The examples here use these classes:
+
+```csharp
+public sealed class Address
+{
+    public string? City { get; set; }
+    public string? Street { get; set; }
+}
+
+public sealed class Line
+{
+    public string? Product { get; set; }
+    public int Quantity { get; set; }
+}
+
+public sealed class Order
+{
+    public int Id { get; set; }
+    public string? Customer { get; set; }
+    public Address? Address { get; set; }
+    public decimal Total { get; set; }
+    public DateTime? Placed { get; set; }
+    public List<Line> Lines { get; set; } = [];
+}
+```
+
+```csharp
+using IsomerAce.Json;
+
+Order? order = Json.Read<Order>(text);   // from JSON text
+string json = Json.Text(order);          // to JSON text
+```
+
+## Reading
+
+The short forms are on `Json`, and the same methods are on a `JsonSource`:
+
+| | |
+|---|---|
+| `Read<T>(string)`, `Read<T>(ReadOnlySpan<byte>)`, `Read<T>(Stream)` | One JSON document, as a `T`. |
+| `ReadAll<T>(string)`, `ReadAll<T>(ReadOnlySpan<byte>)` | The elements of a JSON array, as a `List<T>`. |
+| `ReadAll<T>(Stream)` | The elements of a JSON array, one at a time as the stream is read. |
+| `ReadAllAsync<T>(Stream, CancellationToken)` | The same without blocking, as an `IAsyncEnumerable<T>`. |
+
+`T` is a class, a record, a struct, a single value, or a list or array of
+those. Bytes may start with a byte order mark.
+
+```csharp
+string text = """{"id":7,"customer":"Ada","address":{"city":"London","street":"Main St"},"total":25.5,"placed":"2026-03-01T10:00:00Z","lines":[{"product":"Anvil","quantity":2},{"product":"Rope","quantity":1}]}""";
+
+Order? order = Json.Read<Order>(text);   // Id 7, Customer "Ada", Address.City "London", Total 25.5, two Lines
+Order? fromBytes = Json.Read<Order>(utf8);
+Order? fromStream = Json.Read<Order>(stream);
+
+int five = Json.Read<int>("5");
+List<Order>? orders = Json.Read<List<Order>>("[ ... ]");
+List<int> numbers = Json.ReadAll<int>("[1,2,3]"u8);   // 1, 2, 3
+Order? nothing = Json.Read<Order>("null");            // null
+```
+
+A document that is JSON null gives `default`. A text or a stream that is null
+is an `ArgumentNullException`; text that is not JSON is the `JsonException`
+that System.Text.Json gives. No method closes a stream.
+
+### Names
+
+A member is read from the property with its name, exactly as written, and
+otherwise from the property with the name the naming policy gives it. For
+`JsonSource.Default` and the short forms that is camel case: `FirstName` is
+read from `FirstName`, else from `firstName`. Where a member has
+`[SourceName("nick")]`, those names come first. The first property that is
+found and is not JSON null is the value.
+
+```csharp
+public sealed class Customer
+{
+    public string? FirstName { get; set; }
+
+    [SourceName("nick")]
+    public string? Alias { get; set; }
+}
+
+Json.Read<Customer>("""{"FirstName":"Exact","firstName":"Camel"}""");    // FirstName "Exact"
+Json.Read<Customer>("""{"firstName":"Camel"}""");                        // FirstName "Camel"
+Json.Read<Customer>("""{"nick":"Countess"}""");                          // Alias "Countess"
+
+new JsonSource(JsonNamingPolicy.SnakeCaseLower).Read<Customer>("""{"first_name":"Snake"}""");   // FirstName "Snake"
+new JsonSource(null).Read<Customer>("""{"firstName":"Camel","FirstName":"Own"}""");             // FirstName "Own"
+```
+
+`new JsonSource(naming)` takes any `JsonNamingPolicy`; `null` reads the
+member's own name only. Make one source and keep it: it holds the methods it
+compiled, one for each type, made on first use.
+
+### Attributes of System.Text.Json
+
+Two are honoured, both ways, on properties, fields and the properties that
+constructor parameters stand for (`[property: JsonPropertyName("x")]` on a
+record's parameter):
+
+- **`[JsonPropertyName("full_name")]`** is the member's name in the JSON, exactly
+  as given: no naming policy changes it, on reading or writing. On reading
+  it is the only name tried first, and the member's own name is not tried
+  at all; the names of `[SourceName]` follow it. A failure names the property
+  as the attribute gives it.
+- **`[JsonIgnore]`** leaves the member out, on reading and on writing, with no
+  condition or with `Always`. `Never` leaves nothing out. `WhenWriting`
+  (where System.Text.Json has it) leaves the member out of the text and reads
+  it; `WhenReading` writes it and does not read it. `WhenWritingNull` and
+  `WhenWritingDefault` are read as `Never`: the target decides by the kind of a
+  member, not by its value, so the member is read and is always written
+  (`omitNulls` is the target's own way of leaving nulls out).
+
+```csharp
+public sealed class Person
+{
+    [JsonPropertyName("first_name")]
+    public string? First { get; set; }
+
+    [JsonIgnore]
+    public string? Secret { get; set; }
+}
+
+Json.Read<Person>("""{"first_name":"Ada","Secret":"x"}""");   // First "Ada", Secret null
+Json.Text(new Person { First = "Ada", Secret = "x" });        // {"first_name":"Ada"}
+```
+
+No other attribute is honoured: not `[JsonPropertyOrder]`, `[JsonInclude]`,
+`[JsonConstructor]`, `[JsonConverter]`, `[JsonStringEnumMemberName]`,
+`[JsonExtensionData]` or `[JsonNumberHandling]`.
+
+A property that is absent or JSON null is a missing value: the member stays
+as the constructor made it. A missing constructor argument gets the default
+value its parameter declares, and the type's default where it declares none.
+
+### Types
+
+A value is read as the type the member has, from the JSON kind that belongs
+to it:
+
+- `bool`, from `true` or `false`.
+- `byte`, `sbyte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `float`,
+  `double`, `decimal`, from a JSON number. `IntPtr`, `UIntPtr` and
+  `BigInteger` are read from a number too, and on .NET 8 and later `Half`,
+  `Int128` and `UInt128`. A number out of the range of the type, or with a
+  fraction for a whole-number type, is a failure.
+- `string`, from a JSON string; `char`, from a string of one character.
+- `Guid`, `DateTime` and `DateTimeOffset`, from a string in ISO 8601.
+  `TimeSpan` from `[-][d.]hh:mm:ss[.fffffff]`, with no white space around it.
+  On .NET 8 and later `DateOnly` from `yyyy-MM-dd` and `TimeOnly` from
+  `HH:mm:ss[.fffffff]`, where the seconds may be left out and a number may be
+  written with one digit (`12:34`, `1:2:3`), as `JsonSerializer` reads them.
+- `byte[]`, from a string in base64.
+- `Uri` and `Version`, from a string.
+- An array, a `List<T>`, a `HashSet<T>` or an interface they implement, from
+  a JSON array. `T` is any of these types or an object. A JSON null element is
+  null where `T` has a null (a class, a string, a nullable, a list), and a
+  failure where it has none (a number, a struct).
+- An object (class, record, struct), from a JSON object, which is mapped by
+  the source's own method: nested objects to any depth, and a type that
+  contains itself (a tree). A value of another kind (`{"address":5}`) is a
+  failure, not an object with nothing in it.
+- An enum and a `Dictionary<string, V>`, as below; a `JsonElement` and an
+  `object`, as below that.
+
+A `Nullable<T>` member is read as `T`. A JSON string is never read as a
+number, and a number is never read as a string: `{"total":"25.5"}` is a
+failure for a `decimal` member, as is `{"customer":5}` for a `string`.
+
+Public properties and public fields are members; init-only properties and
+constructor arguments are set as for any other source.
+
+### Enums
+
+A JSON number is the enum's number. A JSON string is the name of one of its
+members, in any case, and for flags a list of names: `"read, WRITE"`. A string
+that holds a number (`"3"`) is refused, and so is a name the enum does not
+have.
+
+```csharp
+public enum Status { New = 1, Paid = 2, Shipped = 3 }
+
+[Flags]
+public enum Rights { None = 0, Read = 1, Write = 2 }
+
+public sealed class Ticket
+{
+    public int Id { get; set; }
+    public Status Status { get; set; }
+    public Rights Rights { get; set; }
+}
+
+Json.Read<Ticket>("""{"id":1,"status":"paid","rights":"read, WRITE"}""");   // Paid, Read | Write
+Json.Read<Ticket>("""{"id":2,"status":3,"rights":3}""");                     // Shipped, Read | Write
+Json.Read<Ticket>("""{"status":"3"}""");                                     // DataException
+Json.Read<Ticket>("""{"status":"Lost"}""");                                  // DataException
+```
+
+A number that fits the enum's type but is not one of its members is
+accepted, as `Enum` itself does: `{"status":9}` is `(Status)9`.
+
+### Dictionaries
+
+A `Dictionary<string, V>` member (also as `IDictionary<string, V>` or
+`IReadOnlyDictionary<string, V>`) is read from a JSON object: each property is
+an entry, under its name as it is, whatever the naming policy. `V` is read by
+the rules above, so it may be a number, a string, an enum, an object, a list,
+a dictionary again, a `JsonElement` or an `object`. A JSON null entry is null
+where `V` has a null (a class, a string, a nullable), is a `JsonElement` of kind
+`Null` for a `JsonElement`, and is a failure that names the entry where `V` has
+none (`Dictionary<string, int>`), as a null element of a `List<int>` is. Where a
+key comes twice, the last one is kept.
+
+Only a `Dictionary<string, V>` and the two interfaces above are built: a
+`Dictionary<int, V>` (any other key type), a `SortedDictionary`, a
+`ConcurrentDictionary`, a `Hashtable`, a non-generic `IDictionary` and the
+immutable collections are not read, and fail with
+`InvalidOperationException` ("X has no usable source"), as any type the engine
+has no rule for does.
+
+```csharp
+public sealed class Basket
+{
+    public Dictionary<string, int> Counts { get; set; } = [];
+    public Dictionary<string, Line> Lines { get; set; } = [];
+}
+
+Basket? basket = Json.Read<Basket>("""{"counts":{"Apples":3,"Pears":4},"lines":{"a":{"product":"Anvil","quantity":2}}}""");
+
+// basket.Counts["Apples"] is 3, basket.Lines["a"].Product is "Anvil"
+```
+
+A dictionary is also read as the root: `Json.Read<Dictionary<string, int>>("""{"Apples":3}""")`.
+
+### `JsonElement` and `object` members
+
+A member of type `JsonElement` gets the property's element, and a member of
+type `object` the same element as an object. Both are cloned, so they stay
+usable after `Read` has disposed the document they came from. The same holds
+for the elements of a `List<JsonElement>`, a `JsonElement[]` or a
+`List<object>`, and for the values of a dictionary.
+
+```csharp
+public sealed class Envelope
+{
+    public int Number { get; set; }
+    public JsonElement Payload { get; set; }
+    public object? Extra { get; set; }
+}
+
+Envelope? envelope = Json.Read<Envelope>("""{"number":1,"payload":{"city":"Rome","tags":["a","b"]},"extra":[1,2]}""");
+
+string? city = envelope.Payload.GetProperty("city").GetString();   // "Rome"
+int tags = envelope.Payload.GetProperty("tags").GetArrayLength();   // 2
+JsonElement extra = (JsonElement)envelope.Extra!;                  // an array of two numbers
+```
+
+`Json.Read<JsonElement>(text)` and `Json.ReadAll<JsonElement>(text)` clone the same way,
+and so does everything that holds elements: `IEnumerable<JsonElement>` (which
+is a `List<JsonElement>`), `HashSet<JsonElement>`, `JsonElement?` and a list of it. A JSON null is `null` for an
+`object`, and a `JsonElement` of kind `Null` for a `JsonElement` that is a member, an
+element of a list or an entry of a dictionary. A root that is JSON null is the default
+of the type, as for every type: `Json.Read<JsonElement>("null")` is `default`, an
+element of kind `Undefined`. A nested object or
+array that is mapped to a class or a list is not cloned: it is read into the objects,
+and the document goes.
+
+### Failures
+
+A value that cannot be read as the member's type is a `DataException`, from
+the source's ordinary failure path. Its message is the property, the member and
+its type, and the reason; the exception that was thrown is the inner
+exception:
+
+```csharp
+Json.Read<Order>("""{"id":"seven"}""");
+// DataException: Property 'id' could not be read into Order.Id (Int32): <what System.Text.Json says>
+```
+
+The property is named as the naming policy gives the member's first name
+(the alias, where there is one), whether the document spells it that way or
+as the member is spelled: `{"Id":"x"}` read into an `Id` member says
+`Property 'id'`. An element of a list and an entry of a dictionary that fail
+say which one:
+
+```
+Property 'scores' could not be read into Result.Scores (List`1): The element at index 1 could not be read as Int32: <the reason>
+Property 'counts' could not be read into Basket.Counts (Dictionary`2): The entry 'a' could not be read as Int32: <the reason>
+```
+
+An element that is an object names its own property and member, as a nested
+object does. A value that is not an object where one is wanted is refused
+with `A JSON object is wanted, and this is a JSON number.`, in a nested
+object, as the root, as an element of a list or of `ReadAll`, and where an
+element is passed to `Map`. A member names itself (`Property 'address' could
+not be read into Order.Address (Address): A JSON object is wanted, and this is
+a JSON number.`), an element of a list its index, and a root the type
+(`Order could not be read: A JSON object is wanted, and this is a JSON array.`).
+A JSON array where an object is wanted is refused that way, and so is a value
+that is no array where a list is wanted: `A JSON array is wanted, and this is a
+JSON object.`
+
+A root or an element of `ReadAll` that is a single value, a list or a
+dictionary says which one it was:
+
+```
+The JSON could not be read into Int32: <the reason>
+Element 3 of the JSON array could not be read into Int32: <the reason>
+```
+
+### Streaming a large array
+
+`ReadAll<T>(Stream)` and `ReadAllAsync<T>(Stream)` read the stream in blocks.
+An element is mapped and handed out as soon as it is whole in the buffer,
+and its document is disposed, so a file of any length is read in the memory of
+its largest element.
+
+```csharp
+foreach (Order order in Json.ReadAll<Order>(stream))
+{
+    // one element at a time
+}
+
+await foreach (Order order in Json.ReadAllAsync<Order>(stream, cancellationToken))
+{
+    // the same, without blocking a thread
+}
+```
+
+- The method that maps is compiled when `ReadAll` is called, and the stream is
+  not touched until the result is enumerated.
+- A block may end anywhere: in a multi-byte character, an escape, a number,
+  between a comma and the next value. A byte order mark at the start is skipped.
+- An element that goes on over many blocks is scanned for its closing bracket
+  as the bytes come and parsed once, when it can be whole, so a huge element
+  costs no more than its size.
+- A malformed element is a `JsonException` when it is reached: the elements
+  before it have been handed out. A stream that ends before the array is
+  closed is a `JsonException`, and so is anything but white space after the
+  closing bracket.
+- A document that is not an array is an `InvalidOperationException` that says so
+  and names `Read`.
+- The stream is not closed.
+
+### JSON straight into a bulk insert
+
+An element at a time is what a bulk insert wants:
+
+```csharp
+using FileStream file = File.OpenRead("products.json");   // [{"id":1,"name":"Anvil"},{"id":2,"name":"Rope"}]
+
+long written = connection.BulkInsert("Product", Json.ReadAll<Product>(file));
+```
+
+The file is read as the insert asks for rows. See [CSV files and bulk
+insert](csv.md) for the insert itself.
+
+## Writing
+
+The short forms are on `Json`, and the same methods are on a `JsonTarget`:
+
+| | |
+|---|---|
+| `Text(item)`, `TextAll(items)` | JSON text, for one item or for many as an array. |
+| `Utf8(item)`, `Utf8All(items)` | The same in UTF-8, as a `byte[]`. |
+| `Write(item, Stream)`, `WriteAll(items, Stream)` | To a stream, which is not closed. |
+| `WriteAllAsync(DbDataReader, Stream, CancellationToken)` | Every remaining row of a reader as an array, without blocking. |
+| `WriteAllAsync(IAsyncEnumerable<T>, Stream, CancellationToken)` | The items of an async sequence as an array. |
+
+`JsonTarget` has `Write(item, IBufferWriter<byte>)` and `WriteAll` for a
+buffer writer as well, and the `Write(item, Utf8JsonWriter)` and
+`WriteAll(items, Utf8JsonWriter)` of every [target](targets.md).
+
+```csharp
+Order order = ...;   // Id 7, Customer "Ada", an address, a total of 25.5, two lines
+
+string text = Json.Text(order);
+```
+
+```
+{"Id":7,"Customer":"Ada","Address":{"City":"London","Street":"Main St"},"Total":25.5,"Placed":null,"Lines":[{"Product":"Anvil","Quantity":2},{"Product":"Rope","Quantity":1}]}
+```
+
+```csharp
+Json.TextAll(orders);                        // an array of such objects
+Json.Text(5);                                // 5
+Json.Text(new List<string?> { "a", null });  // ["a",null]
+```
+
+What is written is whatever the engine can read values from: an object, a
+record, a dictionary with string keys, a list, a single value, a `DataRow`, a
+`DataTable`, a reader, a CSV file, or a source of your own that lists its
+`Names`. [Writing to targets](targets.md) has the rules.
+
+### `Default` and `Web`
+
+`JsonTarget.Default` writes the names as they are. `JsonTarget.Web` writes them
+in camel case, as `JsonSerializerDefaults.Web` does. The short forms use
+`Default`.
+
+```csharp
+JsonTarget.Web.Text(order);
+```
+
+```
+{"id":7,"customer":"Ada","address":{"city":"London","street":"Main St"},"total":25.5,"placed":null,"lines":[{"product":"Anvil","quantity":2},{"product":"Rope","quantity":1}]}
+```
+
+### Options
+
+`new JsonTarget(naming, enumNames, omitNulls, encoder)`:
+
+- **`naming`** is a `JsonNamingPolicy` that changes every name; `null` leaves
+  them as they are.
+- **`enumNames`**: an enum is its number by default, as `JsonSerializer`
+  writes it. With `true` it is its name, and a combination of flags a list of
+  names. Every type that has a put of its own is written as before.
+- **`omitNulls`**: a member that is null is left out. A null element of an
+  array is still written.
+- **`encoder`** escapes names and values. The default is
+  `JavaScriptEncoder.Default`, which escapes `<`, `>` and every character
+  outside basic Latin.
+
+```csharp
+Ticket ticket = new() { Id = 1, Status = Status.Paid, Rights = Rights.Read | Rights.Write };
+
+Json.Text(ticket);                                                // {"Id":1,"Status":2,"Rights":3}
+new JsonTarget(null, enumNames: true).Text(ticket);               // {"Id":1,"Status":"Paid","Rights":"Read, Write"}
+new JsonTarget(JsonNamingPolicy.CamelCase, omitNulls: true).Text(order);   // no "placed"
+new JsonTarget(null, encoder: JavaScriptEncoder.UnsafeRelaxedJsonEscaping).Text("a<b>ø");   // "a<b>ø"
+Json.Text("a<b>ø");                                               // "a\u003Cb\u003E\u00F8"
+```
+
+Make one target and keep it. It holds the methods it compiled, one for each
+source type.
+
+### The same text as `JsonSerializer`
+
+For the types below, and for objects, nested objects, lists, arrays,
+dictionaries with string keys, nullables and enums made of them,
+`JsonTarget.Default.Text(x)` is the text `JsonSerializer.Serialize(x)` gives
+with default options, and `JsonTarget.Web.Text(x)` the text it gives with
+`JsonSerializerDefaults.Web`. The tests hold the two together over many models, on each framework's
+own System.Text.Json.
+
+`bool`, `byte`, `sbyte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`,
+`float`, `double`, `decimal`, `Guid`, `DateTime`, `DateTimeOffset`, `TimeSpan`
+(as `[-][d.]hh:mm:ss[.fffffff]`), `byte[]` (base64), `char` (a string of one
+character), `Uri` (as it was written), `Version`, `string`, `JsonElement` (as
+it is), and on .NET 8 and later `DateOnly`, `TimeOnly`, `Half`, `Int128` and
+`UInt128`. An enum is its number, or with `enumNames` what
+`JsonStringEnumConverter` writes: its name, the names of a flags value joined
+by `, `, and the number for a value that has no name. The keys of a
+dictionary are written as they are, whatever the naming policy, and a null
+entry of a dictionary is written as `null` whatever `omitNulls` says, as
+`JsonSerializer` does. `[JsonPropertyName]` and `[JsonIgnore]` are honoured
+([above](#attributes-of-systemtextjson)).
+
+```csharp
+JsonTarget.Default.Text(order) == JsonSerializer.Serialize(order);                                               // true
+JsonTarget.Web.Text(order) == JsonSerializer.Serialize(order, new JsonSerializerOptions(JsonSerializerDefaults.Web));   // true
+```
+
+Where it ends:
+
+- **A `float` or `double` that is NaN or infinite** throws an
+  `ArgumentException`, as the writer does.
+- **Attributes of System.Text.Json other than `[JsonPropertyName]` and
+  `[JsonIgnore]` are not read.** `[JsonPropertyOrder]`, `[JsonInclude]`,
+  `[JsonStringEnumMemberName]` and converters change what `JsonSerializer`
+  writes and do nothing here. `[JsonIgnore(Condition = WhenWritingNull)]` and
+  `WhenWritingDefault` do not leave the member out: it is always written.
+- **Public fields are written**, which `JsonSerializer` does only when told to.
+- **The naming policy does not name dictionary keys**, as with
+  `JsonSerializer`. A policy that gives two members one name writes that
+  name twice: the writer does not check, and most readers keep only the last.
+- **A key that is not valid text** (a lone surrogate) is written with U+FFFD in
+  its place, as `JsonSerializer` writes it, with the target's encoder. An
+  encoder that does not escape U+FFFD (`UnsafeRelaxedJsonEscaping`) writes the
+  character itself, where `JsonSerializer` writes the escape `\uFFFD`.
+- **An attribute is read from the property as its own class declares it.** One on
+  a virtual property of a base class is not seen through an override that has
+  none: `JsonSerializer` then writes both the override's name and the base
+  property's name, which a target that gives a member one name cannot do.
+- **Types with no put of their own are written as what they are, not as a
+  number.** `BigInteger` and `nint` are not among the puts above:
+  `BigInteger` is written as the object of its properties
+  (`{"IsPowerOfTwo":false,...}`), which is also what `JsonSerializer` writes
+  for it, and `nint` as a string, where `JsonSerializer` fails. The same holds
+  for a member of these types. A `Half` that is NaN or infinite throws an
+  `ArgumentException`, as a `float` does; `JsonSerializer` fails for it with
+  another exception. A dictionary whose keys
+  are not strings (`int`, `Guid`, an enum, a date) is written as an array of
+  `{"Key":...,"Value":...}`, where `JsonSerializer` writes an object with the
+  keys as text. For any of these, derive a target and register a put
+  ([below](#deriving-a-target)).
+- **The options of a writer you make** are its own: with
+  `Write(item, utf8JsonWriter)` the names are encoded by the target's
+  encoder and the values escaped by the writer's. The forms that make their own
+  writer use the target's encoder for both.
+- **No indentation, and no `JsonSerializerOptions`.** For indented output make
+  a `Utf8JsonWriter` with `new JsonWriterOptions { Indented = true }` and call
+  `Write(item, writer)`.
+- **Depth.** The writer allows 1,000 levels of nesting, `JsonSerializer` 64
+  unless told otherwise.
+- **A write that fails** (NaN, a value no put takes, a sequence that throws)
+  sends nothing more: what the writer still held is dropped, and the failure
+  that is thrown is the one that happened, also where the stream itself has
+  failed by then. What `WriteAllAsync` has already sent, in blocks of about
+  16 KB, stays in the stream.
+
+### Forms
+
+The forms write the same bytes:
+
+```csharp
+string text = Json.Text(order);
+byte[] utf8 = Json.Utf8(order);
+
+Json.Write(order, stream);                      // the stream is left open, and what was in it stays
+
+ArrayBufferWriter<byte> buffer = new();
+JsonTarget.Default.Write(order, buffer);        // any IBufferWriter<byte>
+
+using Utf8JsonWriter writer = new(stream, new JsonWriterOptions { Indented = true });
+JsonTarget.Default.Write(order, writer);        // your own writer; flush or dispose it
+```
+
+`Text` and `Utf8` keep a buffer for each thread, so a call does not allocate
+a new one. A buffer that has grown past 1 MB is not kept.
+
+### A query's reader straight to a response stream
+
+`WriteAllAsync` writes every remaining row of a reader as an array of
+objects. Rows are read with `ReadAsync`, and what is written is sent to the
+stream whenever it has grown to about 16 KB and at the end, so a large result
+is written in bounded memory. The method that writes a row is looked up
+once. An empty result is `[]`. Neither the reader nor the stream is closed.
+
+```csharp
+using DbDataReader reader = await command.ExecuteReaderAsync(cancellationToken);   // select Id, Name, Price from Item order by Id
+
+await JsonTarget.Web.WriteAllAsync(reader, response.Body, cancellationToken);
+```
+
+```
+[{"id":1,"name":"Anvil","price":2.5},{"id":2,"name":null,"price":4},{"id":3,"name":"Rope","price":0.5}]
+```
+
+`Json.WriteAll(reader, stream)` writes the same array with `Read()`, where
+blocking is fine. Cancellation is honoured between rows: the token that is given
+stops the writing with an `OperationCanceledException`, and what has been sent
+stays in the stream.
+
+### Objects from an unbuffered query
+
+`WriteAllAsync` takes any `IAsyncEnumerable<T>`, so the objects of
+`QueryUnbufferedAsync` go to the stream as they come:
+
+```csharp
+await Json.WriteAllAsync(connection.QueryUnbufferedAsync<Product>("select Id, Name from Item order by Id"), response.Body, cancellationToken);
+```
+
+```
+[{"Id":1,"Name":"Anvil"},{"Id":2,"Name":null},{"Id":3,"Name":"Rope"}]
+```
+
+The method that writes an item is looked up with the first item, so a
+sequence that is empty is `[]` whatever its type. An item type that cannot be
+written fails the returned task before anything is written, where the type is
+known from `T`; for `T` of `object` or an interface it fails on the first item.
+It is a failed task, not an exception thrown by the call.
+
+### Deriving a target
+
+`JsonTarget` is not sealed. A class derived from it registers puts for the
+types of its own in its constructor, as any [target](targets.md) does, and
+keeps everything the base writes:
+
+```csharp
+public sealed class Money(decimal amount, string currency)
+{
+    public decimal Amount { get; } = amount;
+    public string Currency { get; } = currency;
+}
+
+public sealed class Price
+{
+    public string? Name { get; set; }
+    public Money? Cost { get; set; }
+}
+
+public sealed class MoneyTarget : JsonTarget
+{
+    public MoneyTarget()
+    {
+        Put<Money>(static (writer, name, value) => writer.WriteString(name, Text(value)));
+        PutElement<Money>(static (writer, value) => writer.WriteStringValue(Text(value)));
+    }
+
+    private static string Text(Money money) => money.Amount.ToString("0.00", CultureInfo.InvariantCulture) + " " + money.Currency;
+}
+
+new MoneyTarget().Text(new Price { Name = "Anvil", Cost = new Money(12.5m, "NOK") });   // {"Name":"Anvil","Cost":"12.50 NOK"}
+new MoneyTarget().Text(new Money(3m, "USD"));                                          // "3.00 USD"
+```
+
+## Reading by default through `Mapper`
+
+A `JsonElement` is read as JSON wherever the mapper meets one, with nothing
+registered. Without that, it would be an ordinary object with the properties
+`ValueKind` and so on, which is never what is meant.
+
+```csharp
+JsonElement element = JsonDocument.Parse(text).RootElement;
+
+Order? order = Mapper<Order>.Map(element);
+List<Order> orders = Mapper<Order>.MapAll(new List<JsonElement> { element, element });
+```
+
+A member of type `JsonElement` in an object that is mapped to a class is read
+as an object member: mapping `new Envelope { Number = 3, Payload = element }`
+to a class with `Address? Payload` gives the address that the element holds.
+
+It is `JsonSource.Default` that does it, registered the first time a method is
+compiled for a `JsonElement` and no source is registered for it. A source that
+you register for `JsonElement` with `MapperSources.Add`, before or after, wins:
+see [registration](sources.md#registration). An application that never maps a
+`JsonElement` never loads System.Text.Json because of this library.
+[How it is built](internals.md#the-json-source-and-the-proof-project) says
+where the one hook is.
+
+## What it costs
+
+- **Both ways compile a method once for each type**, on first use, and keep it.
+  After that nothing is looked up for each value: puts, names, conversions and
+  the methods of nested objects are constants of the compiled method. The
+  first use of a type is slower than the next.
+- **Writing is a `Utf8JsonWriter` driven by that method.** There is no
+  converter lookup for each value and no reflection for each item; the names
+  are encoded once. `JsonSerializer` does the same job with its own metadata
+  and converters. 1,000 orders with an address and lines each took 296 µs
+  here, 434 µs with `JsonSerializer` and 312 µs with its source generator, and
+  nothing was allocated for the write.
+- **Reading goes through `JsonDocument`.** One object is parsed into the
+  document, and its members are read from the elements of it, where
+  `JsonSerializer` reads straight from the bytes with a `Utf8JsonReader` and
+  builds no document. That is more work than the serializer needs, and
+  reading text or bytes is slower than `JsonSerializer`: the same 1,000 orders
+  took 1,016 µs against 793 µs. It gets worse with the number of members,
+  because each one is looked up in the object (twice as long for 20 members),
+  and where the JSON is in camel case, because a member's own name is tried
+  first. From a `JsonElement` you already hold it is the other way round:
+  554 µs against 828 µs for `JsonSerializer.Deserialize(element)`. For an array
+  in a stream the document is for one element at a time, so memory does not
+  grow with the length of the array. A property is looked up by its UTF-8
+  name, which is made when the method is compiled, so a read does not allocate
+  for a name.
+- **The buffers are reused.** `Text` and `Utf8` keep one for each thread, the
+  streaming reader rents its buffer from the array pool and doubles it only
+  when one element does not fit.
+
+[Measurements](measurements.md#json) has the table.
+
+## Limits
+
+- Reading goes through `JsonDocument`, not straight from the bytes, and there
+  is no `JsonNode`. The depth of a document is `JsonDocument`'s own limit of 64.
+- No polymorphism: a member is read and written as the type it is declared
+  with, apart from `object` on writing, which is written as the class it
+  holds. There is no `$type`.
+- No `JsonSerializerOptions`: no comments or trailing commas in the input, no
+  numbers in strings, no case-insensitive match beyond the naming policy, no
+  indentation from the short forms. Only `[JsonPropertyName]` and
+  `[JsonIgnore]` of the attributes of System.Text.Json are honoured
+  ([above](#attributes-of-systemtextjson)); `[JsonConstructor]`, `[JsonInclude]`,
+  `[JsonPropertyOrder]`, `[JsonConverter]` and the rest are not. On reading,
+  `[SourceName]` gives a member another name to be found under.
+- `[JsonIgnore]` with `WhenWritingNull` or `WhenWritingDefault` reads the
+  member and always writes it.
+- `ReadAll<T>(Stream)` reads the stream with `Read` and `ReadAllAsync` with
+  `ReadAsync`.
+- Inside a namespace under `IsomerAce` the name `Json` is the
+  namespace `IsomerAce.Json` before it is the class in it, so write
+  `using Json = IsomerAce.Json.Json;` after the `namespace` line
+  there. Code in any other namespace is not affected.
+- On .NET Framework the library uses the System.Text.Json of the application,
+  at least 8.0.5, and the text it writes is equal to the serializer of that
+  version.
+
+[Back to the README](../README.md)
