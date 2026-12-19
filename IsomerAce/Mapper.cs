@@ -124,6 +124,19 @@ public static class Mapper<TTarget>
     }
 
     /// <summary>
+    /// Makes the calls that follow with a value for the functions that need
+    /// more than the source: those set with
+    /// <see cref="MapConfiguration{TSource, TTarget}.Set{TContext, TMember}"/> and the
+    /// conversions added with <see cref="MapperConversions.Add{TFrom, TContext, TTo}"/>.
+    /// The value is in force until the call returns, for every pair and
+    /// conversion it reaches. A null value is no value. Offered for the methods
+    /// that map at once; <see cref="For{TSource}"/> and the asynchronous ones of
+    /// <c>IsomerAce.Data</c> give a method or a task that runs later, and take no value.
+    /// </summary>
+    /// <param name="context">What differs from call to call: lookups, a tenant, a clock.</param>
+    public static MapperCall<TTarget> With<TContext>(TContext context) => new(context);
+
+    /// <summary>
     /// The method that maps sources of the same shape as <paramref name="source"/>,
     /// to look up once before a loop. <paramref name="source"/> is a sample:
     /// for a reader the method holds for the result the reader is on, for a

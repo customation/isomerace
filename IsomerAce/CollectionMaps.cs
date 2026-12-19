@@ -9,15 +9,15 @@ namespace IsomerAce;
 /// </summary>
 internal static class CollectionMaps
 {
-    private static readonly Type[] ListTargets =
+    internal static readonly Type[] ListTargets =
     [
         typeof(List<>), typeof(IEnumerable<>), typeof(ICollection<>), typeof(IList<>),
         typeof(IReadOnlyCollection<>), typeof(IReadOnlyList<>),
     ];
 
-    private static readonly Type[] SetTargets = [typeof(HashSet<>), typeof(ISet<>), typeof(IReadOnlySet<>)];
+    internal static readonly Type[] SetTargets = [typeof(HashSet<>), typeof(ISet<>), typeof(IReadOnlySet<>)];
 
-    private static readonly Type[] DictionaryTargets =
+    internal static readonly Type[] DictionaryTargets =
         [typeof(Dictionary<,>), typeof(IDictionary<,>), typeof(IReadOnlyDictionary<,>)];
 
     /// <summary>

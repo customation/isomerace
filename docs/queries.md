@@ -43,6 +43,11 @@ connection.Execute("dbo.CustomerTotal", parameters, commandType: CommandType.Sto
 decimal total = parameters.Get<decimal>("total");
 ```
 
+`parameters.Names` lists the names it holds, in the order a command gets them
+(the members of the objects first, then what was added one by one), for code
+that writes the command text from them:
+`$"select * from totals({string.Join(", ", parameters.Names.Select(name => "@" + name))})"`.
+
 A table goes in as one parameter (SQL Server):
 `new { ids = table.AsTableValuedParameter("dbo.IdList") }`.
 

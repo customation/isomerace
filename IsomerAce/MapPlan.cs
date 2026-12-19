@@ -17,11 +17,18 @@ internal abstract record ValuePlan;
 internal sealed record ReadPlan(SourceValue Value, Type To, string Target, bool Boxed, ValueConversion Conversion) : ValuePlan
 {
     /// <summary>
+    /// For a collection: the static method with no parameters that makes an empty one of <see cref="To"/>,
+    /// which a null value is read as. Null for every other read.
+    /// </summary>
+    public MethodInfo? EmptyForNull { get; init; }
+
+    /// <summary>
     /// Whether the conversion can find that there is nothing to convert: a
     /// null that the target type cannot hold as it is.
     /// </summary>
     public bool MaySkip
         => !Boxed
+            && EmptyForNull == null
             && !ValueConversion.IsAssignable(Value.Type, To)
             && (Nullable.GetUnderlyingType(Value.Type) != null || (!Value.Type.IsValueType && Value.CanBeNull));
 }
@@ -250,7 +257,7 @@ internal static class Planner
                             SourceValue value = found[constructor.SourceIndexes[i]];
                             constructed.Add(parameters[i].Name!);
                             _taken.Add(value);
-                            arguments[i] = Read(value, parameters[i].ParameterType,
+                            arguments[i] = ReadMember(value, parameters[i].ParameterType,
                                 $"parameter '{parameters[i].Name}' of {target.Name}", target);
                         }
                         else if (TargetBinding.DeclaredDefault(parameters[i]) is { } constant)
@@ -275,7 +282,7 @@ internal static class Planner
                 if (Own(member.SourceNames, prefix, target) is SourceValue value)
                 {
                     _taken.Add(value);
-                    plans.Add(new MemberPlan(member, Read(value, member.Type, member.Describe(), target)));
+                    plans.Add(new MemberPlan(member, ReadMember(value, member.Type, member.Describe(), target)));
                 }
                 else
                 {
@@ -625,7 +632,7 @@ internal static class Planner
                 if (Lookup(Prefixed(names, prefix), type) is SourceValue value && !(source.ReadsInOrder && _taken.Contains(value)))
                 {
                     _taken.Add(value);
-                    plans.Add(new MemberPlan(member, Read(value, member.Type, member.Describe(), type)));
+                    plans.Add(new MemberPlan(member, ReadMember(value, member.Type, member.Describe(), type)));
                 }
                 else if (Nested(member.Type, name, depth + 1) is ObjectPlan nested)
                 {
@@ -644,11 +651,59 @@ internal static class Planner
                 if (options.Values.TryGetValue(name, out Delegate? function))
                 {
                     options.Expressions.TryGetValue(name, out System.Linq.Expressions.LambdaExpression? expression);
-                    return new ConfiguredValue(function, expression, $"{target.Name}.{name}");
+                    options.Contexts.TryGetValue(name, out Type? context);
+                    return new ConfiguredValue(function, expression, $"{target.Name}.{name}", context);
                 }
             }
 
             return source.Find(names);
+        }
+
+        /// <summary>
+        /// As <see cref="Read"/>, for a member or constructor parameter: a collection is also given
+        /// a collection of its own and an empty one for null, where the pair says so. A value
+        /// configured with <c>Set</c> is the caller's own and is left as it is.
+        /// </summary>
+        private ReadPlan ReadMember(SourceValue value, Type to, string description, Type target)
+        {
+            ReadPlan plan = Read(value, to, description, target);
+
+            if ((!options.CopyCollections && !options.EmptyCollectionsForNull) || value is ConfiguredValue || plan.Boxed)
+            {
+                return plan;
+            }
+
+            Type from = plan.Value.Type;
+            bool copy = options.CopyCollections && plan.Conversion.Kind == ConversionKind.Assignable;
+            bool collection = plan.Conversion.Kind is ConversionKind.Assignable or ConversionKind.Collection;
+
+            if (!collection || !CollectionCopies.IsCollection(from) || !CollectionCopies.IsCollection(to))
+            {
+                return plan;
+            }
+
+            if (copy)
+            {
+                MethodInfo method = CollectionCopies.Copy(from, to)
+                    ?? throw new InvalidOperationException(
+                        $"{description} cannot be copied by CopyCollections: the engine builds no collection of that type. "
+                        + "Give it a value with Set, or leave it alone with Ignore.");
+
+                plan = plan with { Conversion = new ValueConversion(ConversionKind.Copy, method) };
+            }
+
+            // A struct holds no null.
+            if (options.EmptyCollectionsForNull && !from.IsValueType)
+            {
+                MethodInfo empty = CollectionCopies.Empty(to)
+                    ?? throw new InvalidOperationException(
+                        $"{description} cannot be made empty for null by EmptyCollectionsForNull: the engine builds no collection of that type. "
+                        + "Give it a value with Set, or leave it alone with Ignore.");
+
+                plan = plan with { EmptyForNull = empty };
+            }
+
+            return plan;
         }
 
         public ReadPlan Read(SourceValue value, Type to, string description, Type target)

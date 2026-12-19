@@ -31,6 +31,7 @@ internal static class ParameterBinder
     private const int DefaultStringSize = 4000;
 
     private static readonly ConcurrentDictionary<Type, Action<DbCommand, object>> Binders = new();
+    private static readonly ConcurrentDictionary<Type, string[]> MemberNames = new();
 
     /// <summary>
     /// What a null of each type is declared as. TimeSpan is left out: it is a
@@ -123,6 +124,32 @@ internal static class ParameterBinder
         Binders.GetOrAdd(param.GetType(), Compile)(command, param);
     }
 
+    /// <summary>
+    /// The names <see cref="Bind"/> gives a command for <paramref name="param"/>, in its order:
+    /// one per member or key, also for a collection that is expanded when it is bound.
+    /// </summary>
+    public static IReadOnlyList<string> Names(object param)
+    {
+        if (param is QueryParameters parameters)
+        {
+            return parameters.Names;
+        }
+
+        if (param is IEnumerable<KeyValuePair<string, object?>> named)
+        {
+            return [.. named.Select(pair => pair.Key)];
+        }
+
+        return MemberNames.GetOrAdd(param.GetType(),
+            static type => [.. Members(type).Select(member => member.Name)]);
+    }
+
+    /// <summary>The members of a parameter class that become parameters: public properties that can be read, and public fields.</summary>
+    private static IEnumerable<MemberInfo> Members(Type type)
+        => type.GetMembers(BindingFlags.Public | BindingFlags.Instance).Where(member
+            => member is FieldInfo
+                || (member is PropertyInfo { GetMethod.IsPublic: true } property && property.GetIndexParameters().Length == 0));
+
     private static Action<DbCommand, object> Compile(Type type)
     {
         // skipVisibility: anonymous types are internal to the caller's assembly.
@@ -135,11 +162,11 @@ internal static class ParameterBinder
         il.Emit(OpCodes.Unbox_Any, type);
         il.Emit(OpCodes.Stloc, typed);
 
-        foreach (MemberInfo member in type.GetMembers(BindingFlags.Public | BindingFlags.Instance))
+        foreach (MemberInfo member in Members(type))
         {
             Type memberType;
 
-            if (member is PropertyInfo { GetMethod.IsPublic: true } property && property.GetIndexParameters().Length == 0)
+            if (member is PropertyInfo property)
             {
                 memberType = property.PropertyType;
                 il.Emit(OpCodes.Ldarg_0);
@@ -147,17 +174,14 @@ internal static class ParameterBinder
                 il.Emit(type.IsValueType ? OpCodes.Ldloca : OpCodes.Ldloc, typed);
                 il.Emit(type.IsValueType ? OpCodes.Call : OpCodes.Callvirt, property.GetMethod!);
             }
-            else if (member is FieldInfo field)
+            else
             {
+                FieldInfo field = (FieldInfo)member;
                 memberType = field.FieldType;
                 il.Emit(OpCodes.Ldarg_0);
                 il.Emit(OpCodes.Ldstr, member.Name);
                 il.Emit(OpCodes.Ldloc, typed);
                 il.Emit(OpCodes.Ldfld, field);
-            }
-            else
-            {
-                continue;
             }
 
             MethodInfo add = AddMethod(memberType);

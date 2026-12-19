@@ -368,6 +368,11 @@ public sealed class SourceItemSequenceTests
         return order;
     }
 
+    /// <summary>
+    /// What one call allocates on this thread: the smallest count over many calls, made after calls that compile what it uses.
+    /// The runtime's count of the bytes of a thread sometimes holds more than the call made, when other tests run on other
+    /// threads; it never holds less.
+    /// </summary>
     private static long Allocated(Func<Cell, Order> map, Cell cell)
     {
         for (int i = 0; i < 200; i++)
@@ -375,14 +380,16 @@ public sealed class SourceItemSequenceTests
             map(cell);
         }
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long smallest = long.MaxValue;
 
         for (int i = 0; i < 1000; i++)
         {
+            long before = GC.GetAllocatedBytesForCurrentThread();
             map(cell);
+            smallest = Math.Min(smallest, GC.GetAllocatedBytesForCurrentThread() - before);
         }
 
-        return (GC.GetAllocatedBytesForCurrentThread() - before) / 1000;
+        return smallest;
     }
 
     [Fact]

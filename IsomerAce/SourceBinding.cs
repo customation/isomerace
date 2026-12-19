@@ -85,7 +85,7 @@ internal static class SourceBinding
     {
         List<MemberInfo> members = [];
 
-        foreach (PropertyInfo property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        foreach (PropertyInfo property in Properties(type))
         {
             if (property.GetMethod?.IsPublic == true
                 && property.GetIndexParameters().Length == 0
@@ -97,6 +97,77 @@ internal static class SourceBinding
 
         members.AddRange(type.GetFields(BindingFlags.Public | BindingFlags.Instance));
         return members;
+    }
+
+    /// <summary>
+    /// The public instance properties of <paramref name="type"/>. For a class
+    /// or a struct that is what <c>GetProperties</c> gives, inherited ones
+    /// included. For an interface <c>GetProperties</c> gives only the
+    /// properties the interface declares itself, so those of the interfaces it
+    /// inherits, directly or not, follow: the interface's own, then those of
+    /// the interfaces it lists, then theirs. Of one name only the nearest is
+    /// kept, and between interfaces at the same distance that are not
+    /// related to each other the one whose full name comes first in ordinal
+    /// order is nearer, so the result does not depend on the order reflection
+    /// returns interfaces in.
+    /// </summary>
+    public static IEnumerable<PropertyInfo> Properties(Type type)
+    {
+        const BindingFlags Flags = BindingFlags.Public | BindingFlags.Instance;
+
+        if (!type.IsInterface)
+        {
+            return type.GetProperties(Flags);
+        }
+
+        List<PropertyInfo> found = [];
+
+        foreach (Type level in NearestFirst(type))
+        {
+            foreach (PropertyInfo property in level.GetProperties(Flags))
+            {
+                if (!found.Exists(other => other.Name == property.Name))
+                {
+                    found.Add(property);
+                }
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>The interface and the interfaces it inherits, by distance from it, ordered by name within a distance.</summary>
+    private static List<Type> NearestFirst(Type type)
+    {
+        List<Type> order = [type];
+        List<Type> level = [type];
+
+        while (level.Count > 0)
+        {
+            List<Type> next = [];
+
+            foreach (Type current in level)
+            {
+                Type[] inherited = current.GetInterfaces();
+
+                // The interfaces it lists itself: those no other one it inherits already brings in.
+                foreach (Type candidate in inherited)
+                {
+                    if (!order.Contains(candidate)
+                        && !next.Contains(candidate)
+                        && !Array.Exists(inherited, other => other != candidate && other.GetInterfaces().Contains(candidate)))
+                    {
+                        next.Add(candidate);
+                    }
+                }
+            }
+
+            next.Sort((a, b) => string.CompareOrdinal(a.ToString(), b.ToString()));
+            order.AddRange(next);
+            level = next;
+        }
+
+        return order;
     }
 
     /// <summary>A name as it is compared when an exact match fails: without its underscores.</summary>

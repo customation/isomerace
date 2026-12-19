@@ -17,7 +17,8 @@ from `Customer.Name`, and the other way round a `Customer` is built from
 configuration. Collections map element by element into arrays, lists, sets and
 dictionaries; nested objects map through their own pair; numbers, enums and
 strings convert. A value of the same type is copied as it is, so a nested
-object of the same class is shared. Null gives the target type's default: a
+object of the same class is shared, and so is a list (see
+[a copy with collections of its own](#a-copy-with-collections-of-its-own)). Null gives the target type's default: a
 member of the source object that holds null passes null on, also to a
 constructor parameter that declares a default (only a member the source object
 does not have gets the declared default). A member pair with no conversion is an error when the mapper is compiled, not
@@ -37,6 +38,31 @@ IReadOnlyList<string> unfilled = Mapper<Order, OrderDto>.UnmappedMembers;
 Mapper<Order, OrderDto>.AssertMapped();
 ```
 
+## From an interface
+
+```csharp
+public interface IEntity { string Id { get; } }
+public interface INamed : IEntity { string Name { get; } }
+public interface IBlueprint : INamed { int Version { get; } }
+
+BlueprintModel model = Mapper<IBlueprint, BlueprintModel>.Map(blueprint);   // Id, Name and Version
+```
+
+A source declared as an interface has the public readable properties of that
+interface and of every interface it inherits, directly or not, so `Id` and
+`Name` are mapped above as well as `Version`. This holds wherever the members
+of a source are used: flattened names (`CustomerName` from a `Customer` typed as
+an interface), nested members, elements, `Map` onto an existing object,
+`MapAll`, `Projection`, the columns of a bulk insert, and writing an object
+through a [target](targets.md). The
+object behind the interface may be a class, a struct or an explicit
+implementation. A name declared more than once is the one nearest to the
+source type: the interface's own, then those of the interfaces it lists, then
+theirs. Where two unrelated interfaces at the same distance declare a name, the
+one whose full type name comes first in ordinal order is used, whatever order
+the interfaces are listed in. A class is read by its own and inherited
+members, as the runtime reports them.
+
 ## From a dictionary
 
 A dictionary with string keys is a source like an object is: each member takes
@@ -55,6 +81,105 @@ has no such member. A dictionary found as a value becomes the object the member 
 for. Whether keys match in any case is up to the dictionary's comparer. A
 member typed `object` is likewise converted by what it holds.
 
+## A value for the call
+
+A function set with `Set`, or a conversion added with `MapperConversions.Add`,
+gets the source object only. When it needs more, something that differs from
+call to call (lookups, a tenant, a clock), it asks for it as a second
+parameter, and the call is made with `With`:
+
+```csharp
+public sealed record Lookups(IReadOnlyDictionary<string, string> Titles, IReadOnlyDictionary<string, int> Ranks);
+
+Mapper<Step, StepModel>.Configure(map => map
+    .Set(model => model.Title, (Step step, Lookups lookups) => lookups.Titles[step.Id]));
+
+MapperConversions.Add<Activity, Lookups, ActivityModel>(
+    (activity, lookups) => new ActivityModel(activity.Id, lookups.Ranks[activity.Id]));
+
+BlueprintModel model = Mapper<Blueprint, BlueprintModel>.With(lookups).Map(blueprint);   // Steps and Activities get the same lookups
+```
+
+`With` gives a small value with `Map(source)`, `Map(source, target)` and
+`MapAll(sources)`, which do what the methods of the same name on the mapper do.
+The value is in force until the method returns, on the calling thread, for
+every pair, conversion and function it reaches: nested members, collection
+elements and dictionary values too. A mapping call made inside it without a
+value of its own keeps it; one made `With` its own replaces it until that call
+returns, also when it throws. Nothing is lazy: no method of `With` gives a
+result that is read after the call has returned, so a method that does (such as
+`Mapper<T>.For`) takes no value.
+
+A function that asks for a `TContext` gets the value of the call when it is one:
+the class itself, a class derived from it, or an interface it implements. A
+call with no value, or with one that is not a `TContext`, is an
+`InvalidOperationException` when the function is called (not when the pair is
+compiled), which names the pair and member or the conversion, the type it needs
+and, if there is one, the type it got. A null value is no value. A pair or
+conversion that asks for none costs nothing for this: nothing more is compiled
+into it and nothing more is done per call. A struct given as the value is boxed
+once per call. `Configure` replaces what a pair was set with, functions that take a
+value included. A registered conversion is one per pair of types: a conversion
+with a value replaces one without, and the other way round.
+
+`Mapper<T>.With(value)` offers the same for `Map` and `MapAll`, with an object
+or a source declared as a type.
+
+A value is given to mapping calls only. Reading and writing that is not made with
+`With` (a `Target` such as `Json.Text`, bulk insert, a query through
+`Projection`) has none to give: a conversion that asks for one is an
+`InvalidOperationException` there, as it is for any call made without `With`.
+
+## A copy with collections of its own
+
+A member whose source value has the member's type is passed on as it is, so
+`Mapper<Draft, Draft>.Map(draft)` gives a new `Draft` that shares every list
+with the original: a copy one level deep. Two switches on the pair change that
+for collections:
+
+```csharp
+Mapper<Draft, Draft>.Configure(map => map.CopyCollections().EmptyCollectionsForNull());
+
+Draft copy = Mapper<Draft, Draft>.Map(draft);
+// copy.Steps is a new List<Step> with the same Step objects; copy.Tags, null on the original, is an empty list
+```
+
+`CopyCollections()` gives a collection member whose value would be passed on as
+it is a collection of its own, with the same elements. The kind is the one the
+engine builds for the member's type: a list for `List<T>` and for `IList<T>`,
+`ICollection<T>`, `IEnumerable<T>`, `IReadOnlyList<T>` and
+`IReadOnlyCollection<T>`; an array; a `HashSet<T>` for `HashSet<T>`, `ISet<T>`
+and `IReadOnlySet<T>`; a `Dictionary<TKey, TValue>` for it and for
+`IDictionary<,>` and `IReadOnlyDictionary<,>`. A set and a dictionary keep the
+comparer of the original where that is a `HashSet<T>` or a `Dictionary<,>`.
+The elements are passed on as they are: an element that is an object is the
+same object, and an element that is a collection is not copied.
+
+A `string`, a `byte[]` and a `Memory<T>` (a view of memory, not a sequence of
+items) are single values, not collections, and are passed
+on. A member of a collection type that the engine cannot build (a class of your
+own that derives from `List<T>`, an immutable collection) is an
+`InvalidOperationException` when the pair is compiled, which names the member
+and says that it can be given a value with `Set` or left alone with `Ignore`.
+A member set with `Set` is the value you gave and is left as it is.
+
+`EmptyCollectionsForNull()` gives a collection member whose source value is
+null an empty collection of the member's kind. That holds where the member and
+the source differ in type too, which otherwise passes a null on as null, and
+for a member of a type the engine cannot build, which is an error as above. A
+collection that is there is mapped as it is without this: without `CopyCollections()` a
+list of the member's type is still shared. A value that is missing, not null (a
+path through a null object, a key a dictionary lacks), is not made empty.
+
+Both hold for the pair they are set on, for a created and for a filled target
+(`Map(source, target)`, where a null gives the member an empty collection in
+place of what it held, as it does for a created one) and for constructor
+parameters that are collections. They do not reach into other pairs: a nested
+object mapped through its own pair follows that pair's configuration, and a
+nested object of the same class is still passed on as it is. A pair that sets
+neither pays nothing for them. In a query (`Projection`) both
+are ignored: nothing is copied there.
+
 ## Inside a query
 
 ```csharp
@@ -70,7 +195,8 @@ A provider that translates queries (tested with Entity Framework Core on
 SQLite) turns it into SQL: joins for the flattened and nested members, and only
 the columns the target needs. `MapTo` uses it for such providers and the
 compiled mapper for queries over objects in memory. A member set with `Set`
-takes a function, which no provider can translate, so a projection with one is
+takes a function, which no provider can translate (one that takes a
+[value for the call](#a-value-for-the-call) too), so a projection with one is
 an error; `SetExpression` works in both. Derived pairs and preserved references
 do not apply inside a query, and a pair that [folds](folding.md) (the target
 collects `Lines` from `LinesId` on a flat source) cannot be projected.

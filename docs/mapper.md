@@ -35,7 +35,21 @@ Given an existing object as a second argument, `Map` sets its members and
 returns it. From a row or a reader, a member whose column is null or absent
 keeps its value, and a nested object the target already holds is filled in
 place. A class mapped to itself gives a copy one level deep, through `Map`
-and per element through `MapAll`.
+and per element through `MapAll`: its lists are shared with the original,
+unless the pair says `CopyCollections()` (new collections with the same
+elements) or `EmptyCollectionsForNull()` (an empty one for a null)
+([objects](objects.md#a-copy-with-collections-of-its-own)).
+
+A source declared as an interface has the members of the interfaces it
+inherits too: `Mapper<BlueprintModel>.Map<IBlueprint>(blueprint)` maps `Id` and
+`Name` of `IEntity` and `INamed`, as well as what `IBlueprint` declares itself
+([objects](objects.md#from-an-interface)).
+
+`Mapper<TTarget>.With(value)` makes the calls that follow with a value for the
+functions that need one besides the source (`Set` and `MapperConversions.Add`
+with a second parameter), for `Map` and `MapAll`, onto a new object or an
+existing one ([objects](objects.md#a-value-for-the-call)). `For` and
+`MapAllAsync` give a method or a task that runs later, and take no value.
 
 Any `IDataReader` works. A `DbDataReader` gets a mapper tuned to its class;
 a reader that is not one (some CSV and legacy readers) is read through the

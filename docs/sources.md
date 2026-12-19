@@ -906,6 +906,290 @@ An item of a source that is registered is written by the target itself:
 `json.Write(item, writer)`. [Writing to targets of your own](targets.md) has
 the rules.
 
+## Sources read through a reader
+
+A `Source<TItem>` is asked for the values of an item by name, in any order, as
+often as it likes. Some formats cannot give that: the members of a JSON object
+arrive in the order the text has them, can be read once, and the reader that
+reads them (`Utf8JsonReader`) is a ref struct, which cannot be the item of a
+`Source<TItem>` since a ref struct cannot be a type argument on every runtime
+the library runs on. For such a format derive from `ReaderSource`. It is the
+same engine: what an object is built from, the constructor, declared defaults,
+init-only members, `[SourceName]`, the failures and the way they are worded are
+all as for a `Source<TItem>`. What differs is how the values are met: the
+compiled method first reads the members that arrive, each into a local, and
+then builds the object.
+
+You say what the reader can do, in delegates of your own types. The first is
+the shape of a read, a generic delegate type with one type parameter, that you
+give to the constructor; the reader is taken from it, and it is always passed
+by reference, so it may be a ref struct, a struct or a class. Every registration
+takes a `Delegate`, for the same reason that the type is yours, and checks its
+shape when it is made: an `ArgumentException` says which shape was wanted and
+which was given.
+
+```csharp
+public abstract class ReaderSource
+{
+    protected ReaderSource(Type read);                        // typeof(WordsRead<>)
+
+    protected void Value(Delegate read);                      // a read of one type
+    protected void Value(Func<Type, Delegate?> open);         // a read of a type asked for (every enum)
+    protected void Null(Delegate isNull);                     // bool (ref TReader)
+    protected void Skip(Delegate skip);                       // void (ref TReader)
+    protected void Members(Delegate begin, Delegate next);    // string? (ref TReader); int (ref TReader, TNames, int)
+    protected void Items(Delegate begin, Delegate next);      // string? (ref TReader); bool (ref TReader)
+    protected void Entries(Delegate begin, Delegate next);    // string? (ref TReader); string? (ref TReader)
+
+    protected abstract object Lookup(IReadOnlyList<string> names);
+
+    public TRead For<TRead>() where TRead : Delegate;
+    public bool TryFor<TRead>(out TRead? read) where TRead : Delegate;
+}
+```
+
+A complete small example: a reader over words, `{ Id 5 Name Ann Tags [ x y ] }`.
+It is compiled and run by the tests.
+
+```csharp
+public sealed class Ticket
+{
+    public int Id { get; set; }
+
+    public string? Name { get; set; }
+
+    public string[]? Tags { get; set; }
+}
+
+// The reader: words separated by spaces, { } around an object, [ ] around a list. A ref struct, as
+// a reader over spans is; it is passed by reference and never boxed.
+public ref struct Words
+{
+    private readonly string[] _words;
+    private int _at;
+
+    public Words(string text) => _words = text.Split(' ');
+
+    public readonly string Current => _words[_at];
+
+    public void Skip()
+    {
+        int depth = 0;
+
+        do
+        {
+            depth += Current is "{" or "[" ? 1 : Current is "}" or "]" ? -1 : 0;
+
+            if (depth > 0)
+            {
+                _at++;
+            }
+        }
+        while (depth > 0);
+    }
+
+    public int NextMember(Names names)
+    {
+        while (true)
+        {
+            _at++;
+
+            if (Current == "}")
+            {
+                return -1;
+            }
+
+            string key = Current;
+            _at++;
+
+            if (names.Find(key) is >= 0 and int place)
+            {
+                return place;
+            }
+
+            Skip();
+        }
+    }
+
+    public bool NextItem() => _words[++_at] != "]";
+
+    public string? NextEntry() => _words[++_at] == "}" ? null : _words[_at++];
+}
+
+// What the lookup hands to NextMember: the names that are wanted, and where each is.
+public sealed class Names(IReadOnlyList<string> names)
+{
+    private readonly List<string> _names = [.. names];
+
+    public int Find(string name) => _names.IndexOf(name);
+}
+
+// The delegate types of the source: a read is generic, the others are not.
+public delegate T WordsRead<T>(ref Words reader);
+
+public delegate bool WordsIsNull(ref Words reader);
+
+public delegate void WordsSkip(ref Words reader);
+
+public delegate string? WordsBegin(ref Words reader);
+
+public delegate int WordsNextMember(ref Words reader, Names names, int previous);
+
+public delegate bool WordsNextItem(ref Words reader);
+
+public delegate string? WordsNextEntry(ref Words reader);
+
+public sealed class WordsSource : ReaderSource
+{
+    public WordsSource()
+        : base(typeof(WordsRead<>))
+    {
+        Value(new WordsRead<int>(static (ref Words reader) => int.Parse(reader.Current)));
+        Value(new WordsRead<string>(static (ref Words reader) => reader.Current));
+        Null(new WordsIsNull(static (ref Words reader) => reader.Current == "null"));
+        Skip(new WordsSkip(static (ref Words reader) => reader.Skip()));
+
+        Members(
+            new WordsBegin(static (ref Words reader) => reader.Current == "{" ? null : $"An object is wanted, and this is '{reader.Current}'."),
+            new WordsNextMember(static (ref Words reader, Names names, int previous) => reader.NextMember(names)));
+        Items(
+            new WordsBegin(static (ref Words reader) => reader.Current == "[" ? null : $"A list is wanted, and this is '{reader.Current}'."),
+            new WordsNextItem(static (ref Words reader) => reader.NextItem()));
+        Entries(
+            new WordsBegin(static (ref Words reader) => reader.Current == "{" ? null : $"An object is wanted, and this is '{reader.Current}'."),
+            new WordsNextEntry(static (ref Words reader) => reader.NextEntry()));
+    }
+
+    protected override object Lookup(IReadOnlyList<string> names) => new Names(names);
+}
+```
+
+Reading with it:
+
+```csharp
+WordsSource source = new();
+WordsRead<Ticket> read = source.For<WordsRead<Ticket>>();
+
+Words words = new("{ Id 5 Extra { a [ 1 2 ] } Name Ann Tags [ x y ] }");
+Ticket ticket = read(ref words);      // Id 5, Name "Ann", Tags x and y; Extra is passed over
+```
+
+### Where the reader stands
+
+This is the contract a reader source implements; the engine relies on it.
+
+- A read (`Value`), `Null`, `Skip` and every `begin` are called with the
+  reader on the first token of a value. A null is a value of one token: the
+  engine does not pass over it, and the reader is on the last token of it as
+  it stands.
+- A read and `Skip` return with the reader on the last token of that value; for
+  a value of one token, the same token.
+- A `begin` returns null when the value is what is wanted (an object for
+  `Members` and `Entries`, a list for `Items`) and leaves the reader where it is.
+  Otherwise it returns the text that says why not ("An object is wanted, and this
+  is a number."). The engine reports it as `NotAnObject` is reported for a
+  `Source<TItem>`: for a member as "Property 'customer' could not be read into
+  Order.Customer (Customer): An object is wanted, and this is a number.", for the
+  root as "Order could not be read: An object is wanted, and this is a number.".
+- The `next` of `Members` moves on from where the reader is (the first token of
+  the object, or the last token of the value of the member before) to the next
+  member that the lookup has a name for, passing over those it has not. It returns
+  the place of that name in the list `Lookup` was given, with the reader on the
+  first token of the member's value; or -1 with the reader on the last token of the
+  object. `previous` is what it returned last for this object, -1 at first: a
+  source can use it to guess the next name.
+- The `next` of `Items` moves on from where the reader is (the first token of the
+  list, where `begin` left it, or the last token of the element before) and returns
+  true with the reader on the first token of the next element, false with the reader
+  on the last token of the list. It is called again only after the element has been
+  read, so a list that is empty is a first call that gives false.
+- The `next` of `Entries` moves on from where the reader is (the first token of the
+  object, or the last token of the value of the entry before) and returns the key of
+  the next entry with the reader on the first token of its value, or null with the
+  reader on the last token of the object.
+
+`Lookup` is asked once for each object type when its method is compiled, with the
+names of the members the plan reads, each once, in an order of its own. What it
+returns is handed to `next` of `Members` for every object of that type, and must
+be of the class that parameter has. Only members the plan reads have a name in it:
+a member the source leaves out (`Includes`, `NamesOf`) or that nothing asks for is
+passed over by `next`.
+
+### What is built
+
+For each target type one method is compiled and bound to your delegate type:
+`For<WordsRead<Ticket>>()` is the method that reads a `Ticket`. It is kept in the
+instance, and safe to use from many threads.
+
+- **A single value.** A type the source has a `Value` read for (the exact type,
+  then an open read) is read as one value wherever it is met: as the target, as
+  a member, as an element or as the value of an entry. A `Nullable<T>` of such a
+  type is read with the read of `T`.
+- **An object.** The loop that reads the members that arrive, then the body that
+  constructs it and assigns its members. A null is a missing value for every member:
+  the member is left as the constructor made it, or gets the default a constructor
+  parameter declares. A member that arrives twice under the same name is read again
+  and the last one wins, except that a null never replaces a value. A member with
+  more than one name (the aliases of `[SourceName]`, or what `NamesOf` gives) takes
+  the best name, whichever arrives first: a worse name that arrives after a better
+  one is passed over with `Skip`, which a member with a single name never needs. A
+  name that two members ask for is read once and given to both, when they want the
+  same type read in the same way; otherwise the source cannot build the type.
+- **Lists.** `T[]`, `List<T>`, `HashSet<T>` and the interfaces the engine builds
+  from them are read from `Items`.
+- **Dictionaries.** `Dictionary<string, T>`, `IDictionary<string, T>` and
+  `IReadOnlyDictionary<string, T>` are read from `Entries`; of two equal keys the
+  last one wins. A dictionary with another kind of key is not built.
+- **Nested objects, elements and entry values** that are objects or collections are
+  methods of their own, so types that refer to each other, or to themselves, work.
+- **A null** at the start of a target is `default` where the target's type has a
+  null (a class, a `Nullable<T>`): it is the same for an element and the value of
+  an entry. Where the type has none, the value is read as any other and the read says
+  what is wrong with it: a list of `int` with a null in it fails at that element.
+  `Null` is needed for every target.
+
+### Failures
+
+A failure is reported as for a `Source<TItem>`: `Failed(error, what)` with `what`
+the value in words (`Describe(name)`, "Property 'id'" by default, where the name is
+the first name `NamesOf` gave the member), what it was read into, and the reason:
+"Property 'Id' could not be read into Order.Id (Int32)". An element of a list that
+cannot be read is named by its place and an entry by its key, with the same words
+as for a `Source<TItem>`: "The element at index 1 could not be read as Int32: ...",
+"The entry 'b' could not be read as Int32: ...". A failure of the reader inside
+an object, such as text that is not well formed, is reported for that object:
+"Order could not be read: ...". The root of a list or a dictionary is named the
+same way ("List<Int32> could not be read: The element at index 1 could not be read
+as Int32: ..."), and the root of a single value is "The value could not be read into
+Int32: ...", where "The value" is what `Describe` gives for an empty name. These
+wordings are part of what a source can rely on. A failure of the reader inside an
+element or an entry is reported with the place of it as the rest of the text of that
+failure. Override `Failed` to throw what your format throws; it is handed the failure
+as the engine words it, with the exception that was thrown inside it as the inner
+exception.
+
+### Targets that cannot be read
+
+`TryFor` is false, and `For` throws an `InvalidOperationException` that says
+what is missing, where the target, or something inside it, needs something the
+source did not register (`Items` and a list is wanted, `Skip` and a member has two
+names), a read it has not (a `Guid`, with no `Value` for it), or a shape this kind of
+source does not build: an abstract class, a dictionary whose keys are not text, a
+collection that is not a list, array, set or dictionary. A source that was written
+wrongly (a `Lookup` that returns the wrong class, an open read that gives a delegate
+of another type) throws an `InvalidOperationException` from both: it is not a target
+that cannot be read, and `TryFor` does not answer false for it.
+
+### Limits
+
+- A reader source reads and does not write, fill an existing object or fold items.
+- The reader is passed by reference to every call, and is never copied, boxed or kept.
+  A reader that has to live across an `await` is not a reader source's to hold.
+- `Includes`, `NamesOf`, `Describe` and `Failed` are asked as they are for a
+  `Source<TItem>`: when a method is compiled, and for a failure.
+- A read is called directly where its delegate is a `static` method or a method of an
+  object, as for a `Source<TItem>`; any other is called through `Invoke`.
+
 ## What it costs
 
 - **A value is read by a direct call** where the delegate is a `static`

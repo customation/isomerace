@@ -62,6 +62,26 @@ internal static partial class PlanEmitter
             emitter.Unmapped);
     }
 
+    /// <summary>
+    /// The method that creates a <paramref name="target"/> from a reader: <c>TTarget Map(object[] constants, ref TReader reader)</c>,
+    /// bound to its constants as the delegate type <paramref name="read"/> says. The reader may be a class or a struct,
+    /// and a ref struct too: it is only ever passed on by reference.
+    /// </summary>
+    /// <param name="source">The source the target is read from.</param>
+    /// <param name="reader">The type of the reader.</param>
+    /// <param name="read">The delegate type of the method, closed over <paramref name="target"/>.</param>
+    /// <param name="target">What is made.</param>
+    public static Delegate CreateReading(MapSource source, Type reader, Type read, Type target)
+    {
+        DynamicMethod method = new($"Read{target.Name}", target, [typeof(object?[]), reader.MakeByRefType()],
+            typeof(PlanEmitter).Module, skipVisibility: true);
+
+        Emitter emitter = new(method.GetILGenerator(), source, reader, target, MapOptions.None);
+        emitter.EmitCreate();
+
+        return method.CreateDelegate(read, emitter.Constants());
+    }
+
     /// <summary>The method that sets the members of an existing <typeparamref name="TTarget"/>.</summary>
     public static Action<TSource, TTarget> Fill<TSource, TTarget>(MapSource source, MapOptions options)
     {
@@ -243,6 +263,12 @@ internal static partial class PlanEmitter
             }
 
             BeginBody();
+
+            // A source that meets the values in its own order reads them first, into locals the body then loads.
+            if (plan is ObjectPlan && _source.ReadsAhead)
+            {
+                _source.EmitReads(_context, (ObjectPlan)plan, new StepNotes(EmitCurrent, EmitStep));
+            }
 
             switch (plan)
             {
@@ -1029,6 +1055,19 @@ internal static partial class PlanEmitter
 
             Type from = read.Value.Type, to = read.To;
 
+            if (read.EmptyForNull != null)
+            {
+                EmitOrEmpty(read);
+                return;
+            }
+
+            if (read.Conversion.Kind == ConversionKind.Copy)
+            {
+                // Takes a null and gives null.
+                _il.Emit(OpCodes.Call, read.Conversion.Method!);
+                return;
+            }
+
             if (ValueConversion.IsAssignable(from, to))
             {
                 EmitBoxIfNeeded(from, to);
@@ -1081,6 +1120,36 @@ internal static partial class PlanEmitter
             }
         }
 
+        /// <summary>
+        /// value == null ? empty : convert(value), for a collection with the value on the stack:
+        /// null is an empty collection, and no value to skip.
+        /// </summary>
+        private void EmitOrEmpty(ReadPlan read)
+        {
+            Label present = _il.DefineLabel();
+            Label end = _il.DefineLabel();
+
+            _il.Emit(OpCodes.Dup);
+            _il.Emit(OpCodes.Brtrue, present);
+            _il.Emit(OpCodes.Pop);
+            _il.Emit(OpCodes.Call, read.EmptyForNull!);
+            _il.Emit(OpCodes.Br, end);
+            _il.MarkLabel(present);
+
+            switch (read.Conversion.Kind)
+            {
+                case ConversionKind.Assignable:
+                    break;
+
+                default:
+                    // A copy takes the value as it is; a collection of another type is mapped.
+                    _il.Emit(OpCodes.Call, read.Conversion.Method!);
+                    break;
+            }
+
+            _il.MarkLabel(end);
+        }
+
         private void EmitBoxIfNeeded(Type from, Type to)
         {
             if (from.IsValueType && !to.IsValueType)
@@ -1097,6 +1166,19 @@ internal static partial class PlanEmitter
                 _descriptions.Add($"{read.Value.Description} could not be read into {read.Target}");
                 EmitCurrent(_descriptions.Count - 1);
             }
+        }
+
+        /// <summary>Reserves a description of a step, and gives what emits that the method is at it; nothing for a source that does not report.</summary>
+        private Action EmitStep(string description)
+        {
+            if (_current == null)
+            {
+                return static () => { };
+            }
+
+            _descriptions.Add(description);
+            int step = _descriptions.Count - 1;
+            return () => EmitCurrent(step);
         }
 
         private void EmitCurrent(int step)

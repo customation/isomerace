@@ -24,13 +24,16 @@ namespace IsomerAce;
 /// numbers and names), strings, collections element by element, and nested
 /// objects through their own <see cref="Mapper{TSource, TTarget}"/>.
 /// A value of the same type is copied as it is, so a nested object of the
-/// same class is shared, not cloned. A null value, or a null object on the
+/// same class is shared, not cloned, and so is a list unless the pair says
+/// <see cref="MapConfiguration{TSource, TTarget}.CopyCollections"/>. A null value, or a null object on the
 /// path to it, gives the target type's default. A pair with no conversion
 /// is an error when the mapper is compiled.
 /// </para>
 /// <para>
 /// A class mapped to itself gives a new object with the same values in its
-/// public members: a copy one level deep, and <see cref="MapAll"/> does the
+/// public members: a copy one level deep (with collections of its own where
+/// the pair says so, see <see cref="MapConfiguration{TSource, TTarget}.CopyCollections"/> and
+/// <see cref="MapConfiguration{TSource, TTarget}.EmptyCollectionsForNull"/>), and <see cref="MapAll"/> does the
 /// same per element. A class that keeps its state elsewhere is not copied
 /// faithfully. A struct is assigned, which copies it. An abstract class or an
 /// interface cannot be mapped to itself: there is nothing to build.
@@ -129,8 +132,8 @@ public static class Mapper<TSource, TTarget>
     /// It builds the target directly from members of the source, without
     /// guarding paths against null; a provider that translates does that
     /// itself. A member whose type is already being built further out is left
-    /// unset, derived pairs and preserved references do not apply, and members
-    /// configured with <see cref="MapConfiguration{TSource, TTarget}.Set"/>
+    /// unset, derived pairs, preserved references and collections of their own do not apply, and members
+    /// configured with <see cref="MapConfiguration{TSource, TTarget}.Set{TMember}(Expression{Func{TTarget, TMember}}, Func{TSource, TMember})"/>
     /// are an error: use <see cref="MapConfiguration{TSource, TTarget}.SetExpression"/>.
     /// </remarks>
     /// <exception cref="NotSupportedException">
@@ -214,6 +217,17 @@ public static class Mapper<TSource, TTarget>
         ArgumentNullException.ThrowIfNull(sources);
         return CollectionMaps.MapMany<TSource, TTarget>(sources);
     }
+
+    /// <summary>
+    /// Makes the calls that follow with a value for the functions that need
+    /// more than the source: those set with
+    /// <see cref="MapConfiguration{TSource, TTarget}.Set{TContext, TMember}"/> and the
+    /// conversions added with <see cref="MapperConversions.Add{TFrom, TContext, TTo}"/>.
+    /// The value is in force until the call returns, for this pair and every
+    /// pair and conversion it reaches. A null value is no value.
+    /// </summary>
+    /// <param name="context">What differs from call to call: lookups, a tenant, a clock.</param>
+    public static MapperCall<TSource, TTarget> With<TContext>(TContext context) => new(context);
 
     /// <summary>
     /// Sets how particular target members are filled. Replaces any earlier

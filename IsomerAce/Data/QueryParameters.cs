@@ -83,6 +83,38 @@ public sealed class QueryParameters
     }
 
     /// <summary>
+    /// The names of the parameters it holds, in the order a command gets them:
+    /// the members of each object given to <see cref="AddAll"/> or to the
+    /// constructor (the keys, for a dictionary), then the parameters added
+    /// with <see cref="Add"/>. Each name is as it was given, with its prefix
+    /// if it had one. Output and return-value parameters are among them.
+    /// </summary>
+    /// <remarks>
+    /// For code that writes the command text from the parameters, such as a
+    /// call of a function: <c>select * from totals(@customerId, @year)</c>.
+    /// The list is made when it is asked for; a parameter added later is not in it.
+    /// </remarks>
+    public IReadOnlyList<string> Names
+    {
+        get
+        {
+            List<string> names = [];
+
+            foreach (object values in _objects)
+            {
+                names.AddRange(ParameterBinder.Names(values));
+            }
+
+            foreach (Entry entry in _entries)
+            {
+                names.Add(entry.Name);
+            }
+
+            return names;
+        }
+    }
+
+    /// <summary>
     /// The value of a parameter added with <see cref="Add"/>, as the latest
     /// command left it: what the database wrote, for an output parameter.
     /// Null gives the default of <typeparamref name="T"/>. Output values are

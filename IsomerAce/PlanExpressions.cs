@@ -48,7 +48,7 @@ internal static class PlanExpressions
 
             try
             {
-                return Planner.Plan(target, MapSources.For(source.Type), options) switch
+                return Planner.Plan(target, MapSources.For(source.Type), options.ForQuery()) switch
                 {
                     SinglePlan single => Value(single.Value, source) ?? Expression.Default(target),
                     ObjectPlan obj => Object(obj, source),

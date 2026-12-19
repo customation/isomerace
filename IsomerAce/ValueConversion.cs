@@ -25,6 +25,9 @@ internal enum ConversionKind
 
     /// <summary>Decided per value at run time, from the class the value turns out to have.</summary>
     Runtime,
+
+    /// <summary>A collection that is one already, made into a new one with the same elements; a null stays null.</summary>
+    Copy,
 }
 
 /// <summary>
@@ -34,8 +37,8 @@ internal enum ConversionKind
 /// <param name="Kind">How it is done.</param>
 /// <param name="Method">
 /// The static method to call, for <see cref="ConversionKind.Method"/>,
-/// <see cref="ConversionKind.Collection"/>, <see cref="ConversionKind.ObjectPair"/>
-/// and <see cref="ConversionKind.Runtime"/>.
+/// <see cref="ConversionKind.Collection"/>, <see cref="ConversionKind.ObjectPair"/>,
+/// <see cref="ConversionKind.Runtime"/> and <see cref="ConversionKind.Copy"/>.
 /// </param>
 internal readonly record struct ValueConversion(ConversionKind Kind, MethodInfo? Method = null)
 {

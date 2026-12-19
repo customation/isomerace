@@ -10,7 +10,8 @@ and which member.
 
 There are three types in the namespace `IsomerAce.Json`:
 
-- **`JsonSource`** reads a `JsonElement` into objects.
+- **`JsonSource`** reads JSON text, bytes and streams, and a `JsonElement`, into
+  objects.
 - **`JsonTarget`** writes objects, dictionaries, rows, tables and readers to a
   `Utf8JsonWriter`.
 - **`Json`** is the short form of both, over `JsonSource.Default` and
@@ -79,6 +80,41 @@ Order? nothing = Json.Read<Order>("null");            // null
 A document that is JSON null gives `default`. A text or a stream that is null
 is an `ArgumentNullException`; text that is not JSON is the `JsonException`
 that System.Text.Json gives. No method closes a stream.
+
+### How reading works
+
+Text, bytes and streams are read forward, straight from a `Utf8JsonReader`,
+and no `JsonDocument` is made of them. `JsonSource` does it with a
+[reader source](sources.md#sources-read-through-a-reader) that it makes for
+itself, written on the same public API that is open to you: the compiled
+method for a type reads each member of an object as the reader meets it, into a
+local, passes over the members the type does not have, and builds the object
+when the object is over. So members may come in any order, and a type is read
+in one pass over the text.
+
+- **Bytes are read where they are.** A string is turned into UTF-8 in a buffer
+  of the array pool, and a stream that is read as one value is read to its end
+  into one. Neither is kept.
+- **A stream read one element at a time** (`ReadAll`, `ReadAllAsync`) keeps a
+  buffer of the pool, makes sure that a whole element is in it, reads exactly
+  that element and drops its bytes. No document is made for an element.
+- **A name is found by guessing the one that followed the last name.** What
+  came after a name the last time is compared first, and a text that keeps its
+  order (which is every text that is written by a program) finds each name
+  with one comparison. Any other name is found by its bytes, and a name that
+  is written with escapes (`"\u0069d"`) is the name it spells.
+- **What is read is the same for both.** The names a member is found under,
+  the values each type is read from, the types that are read, and the words of
+  a failure are those of the rest of this page, whichever way the JSON came.
+  One difference remains, and is [listed](#reading-text-and-reading-a-parsed-element).
+- **A parsed `JsonElement` is read from the document it is in:**
+  `Map`, `MapAll` and `Mapper<T>.Map(element)`.
+- **A type the reader cannot build is read from a parsed document:** a type in
+  which two members are read from one JSON name (`X` and a member with
+  `[JsonPropertyName("x")]`). A type that cannot be built either way is an
+  `InvalidOperationException`.
+- **The limits of the reader are the defaults of `Utf8JsonReader`:** depth 64, no
+  comments, no trailing commas.
 
 ### Names
 
@@ -253,8 +289,8 @@ A dictionary is also read as the root: `Json.Read<Dictionary<string, int>>("""{"
 ### `JsonElement` and `object` members
 
 A member of type `JsonElement` gets the property's element, and a member of
-type `object` the same element as an object. Both are cloned, so they stay
-usable after `Read` has disposed the document they came from. The same holds
+type `object` the same element as an object. Both are copies, so they stay
+usable after `Read` is done with the JSON they came from. The same holds
 for the elements of a `List<JsonElement>`, a `JsonElement[]` or a
 `List<object>`, and for the values of a dictionary.
 
@@ -292,7 +328,7 @@ exception:
 
 ```csharp
 Json.Read<Order>("""{"id":"seven"}""");
-// DataException: Property 'id' could not be read into Order.Id (Int32): <what System.Text.Json says>
+// DataException: Property 'id' could not be read into Order.Id (Int32): The requested operation requires an element of type 'Number', but the target element has type 'String'.
 ```
 
 The property is named as the naming policy gives the member's first name
@@ -326,12 +362,44 @@ The JSON could not be read into Int32: <the reason>
 Element 3 of the JSON array could not be read into Int32: <the reason>
 ```
 
+### Reading text and reading a parsed element
+
+Reading text, bytes and a stream, and reading a `JsonElement` that is parsed
+already, give the same objects and the same failures. Text is read forward first,
+which is the fast way; a read that fails for any reason other than the text not
+being JSON is done again from a document made of the same bytes, and what that gives,
+its result or its failure, is the answer. For a list of text or bytes the whole
+list is read again; for the elements of a stream, only the element that failed.
+Text that is not JSON is the `JsonException` of the reader.
+
+A read that fails runs the code of the target a second time: a setter or a constructor
+that throws is entered once by the forward read and once by the document. A read that
+succeeds enters each once.
+
+#### A stream sees one element at a time
+
+`ReadAll` and `ReadAllAsync` over a stream read the elements as they come, so they can
+say only what the element in hand says. When an element holds a value that cannot be
+read and the text after it is not JSON (`[{"id":"x"},` or `[{"id":"x"}}]`), a stream
+reports the element's `DataException`, where text and bytes, which are one document,
+report the `JsonException` of the reader. A root that is not an array is an
+`InvalidOperationException` from every entry; a stream words it "the document starts
+with", text and bytes "the document holds". An element that fails ends the enumeration:
+the elements already handed out keep their values and no more come.
+
+#### A member that is in the text more than once
+
+A member that is in one object more than once, with a JSON null among the repeats,
+is read differently. Read forward, a null never replaces a value read earlier
+(`{"id":1,"id":null}` gives 1); read from a parsed element, the last occurrence
+decides and a null there means the member is missing.
+
 ### Streaming a large array
 
 `ReadAll<T>(Stream)` and `ReadAllAsync<T>(Stream)` read the stream in blocks.
-An element is mapped and handed out as soon as it is whole in the buffer,
-and its document is disposed, so a file of any length is read in the memory of
-its largest element.
+An element is read and handed out as soon as it is whole in the buffer, and
+its bytes are dropped, so a file of any length is read in the memory of its
+largest element.
 
 ```csharp
 foreach (Order order in Json.ReadAll<Order>(stream))
@@ -350,7 +418,7 @@ await foreach (Order order in Json.ReadAllAsync<Order>(stream, cancellationToken
 - A block may end anywhere: in a multi-byte character, an escape, a number,
   between a comma and the next value. A byte order mark at the start is skipped.
 - An element that goes on over many blocks is scanned for its closing bracket
-  as the bytes come and parsed once, when it can be whole, so a huge element
+  as the bytes come and read once, when it can be whole, so a huge element
   costs no more than its size.
 - A malformed element is a `JsonException` when it is reached: the elements
   before it have been handed out. A stream that ends before the array is
@@ -657,23 +725,20 @@ where the one hook is.
 - **Writing is a `Utf8JsonWriter` driven by that method.** There is no
   converter lookup for each value and no reflection for each item; the names
   are encoded once. `JsonSerializer` does the same job with its own metadata
-  and converters. 1,000 orders with an address and lines each took 296 µs
-  here, 434 µs with `JsonSerializer` and 312 µs with its source generator, and
+  and converters. 1,000 orders with an address and lines each took 302 µs
+  here, 452 µs with `JsonSerializer` and 318 µs with its source generator, and
   nothing was allocated for the write.
-- **Reading goes through `JsonDocument`.** One object is parsed into the
-  document, and its members are read from the elements of it, where
-  `JsonSerializer` reads straight from the bytes with a `Utf8JsonReader` and
-  builds no document. That is more work than the serializer needs, and
-  reading text or bytes is slower than `JsonSerializer`: the same 1,000 orders
-  took 1,016 µs against 793 µs. It gets worse with the number of members,
-  because each one is looked up in the object (twice as long for 20 members),
-  and where the JSON is in camel case, because a member's own name is tried
-  first. From a `JsonElement` you already hold it is the other way round:
-  554 µs against 828 µs for `JsonSerializer.Deserialize(element)`. For an array
-  in a stream the document is for one element at a time, so memory does not
-  grow with the length of the array. A property is looked up by its UTF-8
-  name, which is made when the method is compiled, so a read does not allocate
-  for a name.
+- **Reading text, bytes and streams is a `Utf8JsonReader` driven by the
+  compiled method.** No document is built and no member is looked up in an
+  object: each name is met once, in the order of the text, and compared with the
+  name that followed the last one before it is found by its bytes. The
+  values are read into locals and the object is built when it is over. From a
+  `JsonElement` you already hold, the members are looked up in the element, which
+  is the other way round: 589 µs against 888 µs for
+  `JsonSerializer.Deserialize(element)`. For an array in a stream the bytes of
+  one element at a time are kept, so memory does not grow with the length of the
+  array. A property is looked up by its UTF-8 name, which is made when the
+  method is compiled, so a read does not allocate for a name.
 - **The buffers are reused.** `Text` and `Utf8` keep one for each thread, the
   streaming reader rents its buffer from the array pool and doubles it only
   when one element does not fit.
@@ -682,8 +747,10 @@ where the one hook is.
 
 ## Limits
 
-- Reading goes through `JsonDocument`, not straight from the bytes, and there
-  is no `JsonNode`. The depth of a document is `JsonDocument`'s own limit of 64.
+- There is no `JsonNode`. The depth of a document is 64, as the defaults of
+  `Utf8JsonReader` and `JsonDocument` have it. A parsed `JsonElement` is read from
+  the document, and text, bytes and streams straight from the reader, with the
+  [difference](#reading-text-and-reading-a-parsed-element) listed above.
 - No polymorphism: a member is read and written as the type it is declared
   with, apart from `object` on writing, which is written as the class it
   holds. There is no `$type`.

@@ -146,26 +146,27 @@ objects, or the same bytes.
 
 | Writing 1,000 orders | `JsonSerializer` | Source-generated | This library |
 |---|---:|---:|---:|
-| To a `Utf8JsonWriter` over a reused buffer | 434 µs, 312 B | 312 µs, 0 B | 296 µs, 0 B |
-| To a new `byte[]` | 465 µs, 197 KB | | 327 µs, 196 KB |
-| To a new `string` | 511 µs, 393 KB | | 348 µs, 392 KB |
+| To a `Utf8JsonWriter` over a reused buffer | 452 µs, 312 B | 318 µs, 0 B | 302 µs, 0 B |
+| To a new `byte[]` | 499 µs, 197 KB | | 338 µs, 196 KB |
+| To a new `string` | 530 µs, 393 KB | | 368 µs, 392 KB |
 
 | Reading 1,000 orders | `JsonSerializer` | This library |
 |---|---:|---:|
-| From UTF-8 bytes, names as the members | 793 µs, 448 KB | 1,016 µs, 427 KB |
-| From UTF-8 bytes, names in camel case | 844 µs, 448 KB | 1,286 µs, 427 KB |
-| From a `string` | 831 µs, 448 KB | 1,009 µs, 427 KB |
-| From a stream, one order at a time | 1,014 µs, 434 KB | 1,860 µs, 491 KB |
-| From the elements of a parsed `JsonDocument` | 828 µs, 902 KB | 554 µs, 418 KB |
-| 1,000 objects of 20 members, from bytes | 999 µs, 376 KB | 2,072 µs, 367 KB |
+| From UTF-8 bytes, names as the members | 821 µs, 448 KB | 628 µs, 447 KB |
+| From UTF-8 bytes, names in camel case | 873 µs, 448 KB | 623 µs, 447 KB |
+| From a `string` | 866 µs, 448 KB | 648 µs, 447 KB |
+| From a stream, one order at a time | 1,060 µs, 434 KB | 996 µs, 431 KB |
+| From the elements of a parsed `JsonDocument` | 888 µs, 902 KB | 589 µs, 418 KB |
+| 1,000 objects of 20 members, from bytes | 1,060 µs, 376 KB | 915 µs, 376 KB |
 
 Writing is ahead of the serializer and level with its source generator.
-Reading text or bytes is behind it, by a quarter for these orders and by half
-where the JSON is in camel case, and it takes twice as long for wide objects
-and for a stream: the library parses a `JsonDocument` first (390 µs of the
-1,016) and looks each member up in it, where the serializer reads straight from
-the bytes. Hand-written code over the same elements takes 422 µs where the
-library takes 554 µs. Where the elements are there already, the library is
-the faster of the two.
+Reading text or bytes is ahead of it as well, at about three quarters of its time for
+these orders and 0.86 for wide objects, and a stream is read in 0.94 of the
+time of `DeserializeAsyncEnumerable`: the library reads straight from a
+`Utf8JsonReader`, member by member into locals, and makes no `JsonDocument`.
+The elements of a parsed document are read from the document, with
+hand-written code over the same elements taking 445 µs where the library takes
+589 µs; where the elements are there already, the library is the faster of the
+two.
 
 [Back to the README](../README.md)

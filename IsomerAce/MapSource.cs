@@ -158,7 +158,29 @@ internal abstract class MapSource
     public virtual void EmitBegin(EmitContext context)
     {
     }
+
+    /// <summary>
+    /// Whether the source reads the values of an object ahead of the body that builds it
+    /// (<see cref="EmitReads"/>): a source whose values arrive in the order it meets them, and
+    /// can be read once, as they arrive.
+    /// </summary>
+    public virtual bool ReadsAhead => false;
+
+    /// <summary>
+    /// Emitted for an object, after the method's try block is opened and before the body that
+    /// constructs it and assigns its members. The values of the plan are read here, into
+    /// locals that the source's own values load and probe in the body.
+    /// </summary>
+    /// <param name="context">What is emitted into.</param>
+    /// <param name="plan">The object to be built.</param>
+    /// <param name="notes">How to say, for the failure reporter, what is being read.</param>
+    public virtual void EmitReads(EmitContext context, ObjectPlan plan, StepNotes notes) => throw new NotSupportedException();
 }
+
+/// <summary>What <see cref="MapSource.EmitReads"/> can say about the step the compiled method is at.</summary>
+/// <param name="Read">Emits that the value of the plan is being read, as the body does when it reads it.</param>
+/// <param name="Text">Reserves a description and gives what emits that it is the step the method is at.</param>
+internal readonly record struct StepNotes(Action<ReadPlan> Read, Func<string, Action> Text);
 
 /// <summary>One value of a <see cref="MapSource"/>: a column, a member, a key.</summary>
 internal abstract class SourceValue

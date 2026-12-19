@@ -61,6 +61,29 @@ whose type is being compiled further out is looked up when it is first used.
 Methods are kept in the `Source<TItem>` instance, one for each target type and
 kind, and made under a lock that a cache hit does not take.
 
+A `ReaderSource` is the other kind of source of one's own: its values arrive in the
+order the reader meets them, can be read once, and the reader is passed by
+reference to every call, so it may be a ref struct. `ReaderMapSource` is its
+`MapSource`. It answers `Find` for every name, with a `ReaderMember`: the value
+that stands for the local the member's value is read into. Its `As(wanted)` fixes
+the read (`ReaderRead`: the caller's own read, or a method of its own for an object,
+a list or a dictionary, held through a `ReaderMethod` where the type contains itself),
+`EmitProbe` tests the local, `EmitLoad` loads it. The planner decides as it does for any source. The emitter has one opening for it: after the try block is opened, and
+before the body that constructs and assigns, a source that `ReadsAhead` is handed
+the plan (`EmitReads`) and emits the member loop, which reads each member that
+arrives into its local, sets the failure step to that member, and treats a null as
+no value. The body that follows is the body of any source and loads the locals; a
+local that was never set is a missing value. A name that two members ask for is one
+entry, read once; a member with more than one name keeps in a second local the place
+of the name it was read under, so that a worse name arriving later is skipped.
+`PlanEmitter.CreateReading` takes the reader's type and the caller's delegate type
+where `Create` takes them from the generics; lists and dictionaries are loops
+emitted in IL by `ReaderLoops`, since a helper would be generic over a type that
+may be a ref struct. Nothing is emitted into a method of another source for this:
+`ReadsAhead` is false for them, and a call of a delegate that takes the reader by
+reference is a direct call where the delegate's method can be called directly, as
+for any other.
+
 A source says which of its items is null (`IsNull`) and which cannot be read
 value by value (`NotAnObject`). Whether a class overrides either is found once
 for each class. `UserSource<TItem>` then tells the emitter, which asks only
@@ -199,6 +222,23 @@ type such as `Uri` or `Half` is a single value because the source converts to it
 and a `JsonElement` that is kept is cloned by its conversion. What `JsonSource`
 answers by shape (enums and the number types without a conversion of their own)
 is one open conversion.
+
+**The reader side.** Text, bytes and streams are not read through that source but
+through a second one, `JsonReaderSource`, a [reader source](sources.md#sources-read-through-a-reader)
+over `Utf8JsonReader` (`JsonRead<T>` is its delegate type). It registers the same scalars, with the
+same reads written for the reader (`JsonReaderReads`), enums and the number types by one open read,
+`JsonElement` and `object` through `JsonDocument.ParseValue`, and the same names through
+`NamesOf` (the name `[JsonPropertyName]` gives, exactly, then each name as it is and as the naming policy
+gives it) and `Includes`. `JsonNames` is what its `Lookup` returns and its `next` of `Members`
+uses: the names as UTF-8, a guess of the name that follows the last one, a table of
+the names by their bytes, and a plain comparison for a name that is escaped. What a failure says about
+the whole of the JSON is told from the words the engine gives it and turned into the words `JsonSource`
+gives for a parsed document. `JsonSource` keeps the one reader source of its naming policy, and for each type the
+read that `TryFor` gave or that there is none; a type with none is read from a parsed document, and so is a
+read that failed with anything but a `JsonException`: the same bytes (the span, the pooled transcoding or stream buffer, the
+buffered element) are read again with `JsonDocument`, and what that gives is the answer. The
+stream reader (`JsonArrayReader`) finds the bounds of one element with `TrySkip` on a second reader,
+and gives a reader over exactly those bytes.
 
 Two more changes to the engine came with it. A source can register an open
 conversion (`Convert<TFrom>(Func<Type, Delegate?>)`): `UserSource<TItem>` asks

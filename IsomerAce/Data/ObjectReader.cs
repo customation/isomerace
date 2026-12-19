@@ -288,7 +288,7 @@ internal sealed class ObjectReader<T> : DbDataReader
             List<MemberInfo> found = [];
             List<int> depths = [];
 
-            foreach (PropertyInfo property in typeof(T).GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            foreach (PropertyInfo property in SourceBinding.Properties(typeof(T)))
             {
                 if (property.GetMethod?.IsPublic == true && property.GetIndexParameters().Length == 0)
                 {

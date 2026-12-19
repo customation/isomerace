@@ -52,6 +52,16 @@ internal static class Conversions
         Custom[(typeof(TFrom), typeof(TTo))] = typeof(CustomConversion<TFrom, TTo>).GetMethod(nameof(CustomConversion<TFrom, TTo>.Convert))!;
     }
 
+    /// <summary>
+    /// Registers a caller's conversion that also takes the value the mapping call was made with;
+    /// it takes precedence over the built-in ones.
+    /// </summary>
+    public static void Add<TFrom, TContext, TTo>(Func<TFrom, TContext, TTo> convert)
+    {
+        CustomConversion<TFrom, TContext, TTo>.Function = convert;
+        Custom[(typeof(TFrom), typeof(TTo))] = typeof(CustomConversion<TFrom, TContext, TTo>).GetMethod(nameof(CustomConversion<TFrom, TContext, TTo>.Convert))!;
+    }
+
     /// <summary>Whether a caller registered a conversion that produces <paramref name="type"/>.</summary>
     public static bool HasCustomTarget(Type type)
     {
@@ -327,4 +337,12 @@ internal static class CustomConversion<TFrom, TTo>
     public static Func<TFrom, TTo>? Function;
 
     public static TTo Convert(TFrom value) => Function!(value);
+}
+
+/// <summary>Holds one registered conversion that takes the value of the call where compiled code can call it as a static method.</summary>
+internal static class CustomConversion<TFrom, TContext, TTo>
+{
+    public static Func<TFrom, TContext, TTo>? Function;
+
+    public static TTo Convert(TFrom value) => Function!(value, CallValue.ForConversion<TContext>(typeof(TFrom), typeof(TTo)));
 }

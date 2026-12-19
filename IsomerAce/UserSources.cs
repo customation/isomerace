@@ -278,6 +278,20 @@ internal static class UserReports
         return reported;
     }
 
+    /// <summary>
+    /// What to throw for a failure that nothing has reported yet: the source's failure for
+    /// <paramref name="what"/>. It counts as reported, as what a method reports does.
+    /// </summary>
+    /// <param name="source">The source whose reading failed.</param>
+    /// <param name="error">What was thrown.</param>
+    /// <param name="what">What was being done.</param>
+    public static Exception Failed(IUserFailures source, Exception error, string what)
+    {
+        Exception reported = source.Failed(error, what);
+        Reported.GetValue(reported, static _ => Marker);
+        return reported;
+    }
+
     /// <summary>Whether the source has reported this failure already.</summary>
     public static bool IsReported(Exception exception) => Reported.TryGetValue(exception, out _);
 

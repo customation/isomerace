@@ -162,7 +162,7 @@ libraries differ there in memory, not speed.
   MySQL is untried, and a bulk insert there is one prepared insert per row.
 - **CSV:** reading only; the library has no CSV writer of its own. A
   [target](docs/targets.md) of your own can write one.
-- **JSON:** reading goes through `JsonDocument`, and there is no `JsonNode`, no
+- **JSON:** there is no `JsonNode`, no
   polymorphism, no `JsonSerializerOptions` and only `[JsonPropertyName]` and
   `[JsonIgnore]` of System.Text.Json's attributes. [The list](docs/json.md#limits) is complete.
 - **The .NET Standard build** (.NET Framework, Mono, Unity) gives the same
