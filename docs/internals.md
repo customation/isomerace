@@ -309,7 +309,8 @@ licence terms for it, which is for the owner of a repository or fork to do.
 
 `.github/workflows/release.yml` runs on a tag `v<major>.<minor>` (or by hand):
 the whole of CI first, then build, sign the assembly, pack, sign the package,
-verify both signatures on the package itself, and push to nuget.org. The
+verify both signatures on the package itself, and push to
+[nuget.org](https://www.nuget.org/packages/IsomerAce). The
 version is the major and minor from the project file with the run number as
 the patch. Signing is by SSL.com eSigner through `build/sign-with-esigner.ps1`;
 what the workflow needs set up is listed at its top.

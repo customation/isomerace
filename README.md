@@ -37,16 +37,15 @@ Runs on .NET 8 and later, and on .NET Framework 4.6.2 and later through the
 one for .NET 10 and one for .NET Standard 2.0, and a project gets the one for
 its runtime. The package and the assemblies in it are signed by Customation AS.
 
-Not on nuget.org yet. Until it is, the package is on the
-[releases page](https://github.com/customation/isomerace/releases/latest):
-download the `.nupkg` into a folder and name that folder as a package source.
+The package is [IsomerAce on nuget.org](https://www.nuget.org/packages/IsomerAce):
 
 ```
-dotnet nuget add source <folder> --name isomerace
 dotnet add package IsomerAce
 ```
 
-Once it is on nuget.org, the second line is all it takes.
+The same signed package is on the
+[releases page](https://github.com/customation/isomerace/releases/latest) for
+each version.
 
 ## A first look
 
