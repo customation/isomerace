@@ -53,14 +53,15 @@ namespace IsomerAce;
 public static class Mapper<TSource, TTarget>
 {
     private static MapOptions _options = new();
-    private static Func<TSource, TTarget>? _create;
-    private static Action<TSource, TTarget>? _fill;
-    private static Expression<Func<TSource, TTarget>>? _projection;
+    private static readonly Lock Gate = new();
+    private static volatile Func<TSource, TTarget>? _create;
+    private static volatile Action<TSource, TTarget>? _fill;
+    private static volatile Expression<Func<TSource, TTarget>>? _projection;
     private static string[]? _unmapped;
 
     /// <summary>Stands for "this pair does not fold", so that the answer is one field, read once.</summary>
     private static readonly object NoFold = new();
-    private static object? _fold;
+    private static volatile object? _fold;
 
     internal static MapOptions Options => _options;
 
@@ -69,7 +70,15 @@ public static class Mapper<TSource, TTarget>
     /// flat sources (a list of flat objects into orders that hold their
     /// lines); null for every other pair.
     /// </summary>
-    internal static CompiledFold<TSource, TTarget>? Folding => (_fold ??= FindFold() ?? NoFold) as CompiledFold<TSource, TTarget>;
+    internal static CompiledFold<TSource, TTarget>? Folding => (_fold ?? CompileFold()) as CompiledFold<TSource, TTarget>;
+
+    private static object CompileFold()
+    {
+        lock (Gate)
+        {
+            return _fold ??= FindFold() ?? NoFold;
+        }
+    }
 
     private static CompiledFold<TSource, TTarget>? FindFold()
         => typeof(TTarget).IsValueType
@@ -86,6 +95,16 @@ public static class Mapper<TSource, TTarget>
     public static Func<TSource, TTarget> Compiled => _create ?? Compile();
 
     private static Func<TSource, TTarget> Compile()
+    {
+        lock (Gate)
+        {
+            return _create ?? CompileCore();
+        }
+    }
+
+    // A nested object is emitted as a call of its pair, not compiled here. Cyclic
+    // pairs therefore do not acquire each other's compilation locks.
+    private static Func<TSource, TTarget> CompileCore()
     {
         // A source that is not read member by member (a row, a reader, an
         // object of a class not known until run time) brings its own method.
@@ -146,8 +165,11 @@ public static class Mapper<TSource, TTarget>
         {
             if (_projection == null)
             {
-                RequireOwnMethod();
-                _projection = PlanExpressions.Build<TSource, TTarget>(_options);
+                lock (Gate)
+                {
+                    RequireOwnMethod();
+                    _projection ??= PlanExpressions.Build<TSource, TTarget>(_options);
+                }
             }
 
             return _projection;
@@ -205,9 +227,17 @@ public static class Mapper<TSource, TTarget>
             throw new ArgumentNullException(nameof(target));
         }
 
-        (_fill ??= Routes.Fill<TSource, TTarget>()
-            ?? PlanEmitter.Fill<TSource, TTarget>(MapSources.For(typeof(TSource)), _options))(source, target);
+        (_fill ?? CompileFill())(source, target);
         return target;
+    }
+
+    private static Action<TSource, TTarget> CompileFill()
+    {
+        lock (Gate)
+        {
+            return _fill ??= Routes.Fill<TSource, TTarget>()
+                ?? PlanEmitter.Fill<TSource, TTarget>(MapSources.For(typeof(TSource)), _options);
+        }
     }
 
     /// <summary>Creates a <typeparamref name="TTarget"/> from each of <paramref name="sources"/>.</summary>

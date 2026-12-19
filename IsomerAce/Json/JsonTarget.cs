@@ -175,6 +175,7 @@ public class JsonTarget : Target<Utf8JsonWriter, JsonEncodedText>
     }
 
     /// <summary>Writes one item as JSON in UTF-8 to a stream. The stream is not closed.</summary>
+    /// <remarks>Completed buffers are sent as the item is written. Buffer space depends on the largest token, not the whole result.</remarks>
     /// <param name="item">The item to write.</param>
     /// <param name="utf8">Where the JSON goes.</param>
     /// <exception cref="ArgumentNullException"><paramref name="utf8"/> is null.</exception>
@@ -184,23 +185,21 @@ public class JsonTarget : Target<Utf8JsonWriter, JsonEncodedText>
     {
         ArgumentNullException.ThrowIfNull(utf8);
 
-        Utf8JsonWriter writer = new(utf8, _options);
-
+        using JsonStreamOutput output = new(utf8);
         try
         {
-            base.Write(item, writer);
-            writer.Flush();
+            WriteTo(item, output);
+            output.Flush();
         }
-        catch
+        catch (Exception error)
         {
-            Abandon(writer);
+            output.RethrowIfWrapped(error);
             throw;
         }
-
-        writer.Dispose();
     }
 
     /// <summary>Writes every item of a source that holds many as one JSON array in UTF-8 to a stream. The stream is not closed.</summary>
+    /// <remarks>Completed buffers are sent while the source is read. Buffer space depends on the largest token, not the whole result.</remarks>
     /// <param name="items">The items: a sequence, a table, a reader.</param>
     /// <param name="utf8">Where the JSON goes.</param>
     /// <exception cref="ArgumentNullException"><paramref name="items"/> or <paramref name="utf8"/> is null.</exception>
@@ -211,20 +210,17 @@ public class JsonTarget : Target<Utf8JsonWriter, JsonEncodedText>
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(utf8);
 
-        Utf8JsonWriter writer = new(utf8, _options);
-
+        using JsonStreamOutput output = new(utf8);
         try
         {
-            base.WriteAll(items, writer);
-            writer.Flush();
+            WriteAllTo(items, output);
+            output.Flush();
         }
-        catch
+        catch (Exception error)
         {
-            Abandon(writer);
+            output.RethrowIfWrapped(error);
             throw;
         }
-
-        writer.Dispose();
     }
 
     /// <summary>Writes one item as JSON in UTF-8 to a buffer writer.</summary>

@@ -135,6 +135,43 @@ nearly all of the time, so the three are equally fast and differ only in
 memory. The one-row times on SQL Server vary between about 68 and 79 µs from
 run to run for all three.
 
+## Performance regression workloads
+
+These cases cover compilation and workload changes as well as warmed mapping
+throughput. Run them from the repository root:
+
+```sh
+dotnet run -c Release --project IsomerAce.Benchmarks -- --filter "*JsonStreamingBenchmarks*" "*CompilationBenchmarks*" "*ShapeCacheBenchmarks*" "*ReferenceRetentionBenchmarks*" --job short
+```
+
+- **JSON streaming:** 100 or 10,000 objects, each with a 1 KB string, written
+  to a counting stream. The baseline uses a caller-owned `Utf8JsonWriter`
+  flushed only at the end; the streaming case uses the library's stream
+  overload. Both first verify identical output. The cleanup diagnostic in
+  the run log reports how many items had been read at the first write and
+  the largest write, in addition to the timing and allocation table.
+- **Compilation:** one or eight persistent worker threads request the same
+  mapper together. The cold case resets the pair outside each measured
+  iteration; type metadata is already warm. The cached case includes the
+  same worker coordination, to show its overhead. The diagnostic reports
+  distinct delegate instances; read it alongside the timing and allocation
+  results when evaluating concurrent compilation.
+- **Shape caches:** prime 1, 16 or 128 schemas outside each iteration, add
+  one new schema, then look up up to 32 recent residents. Mapping and writing
+  are measured separately. The 128-schema case crosses the capacity boundary
+  and exposes clearing the whole cache rather than evicting one entry.
+- **Reference tracking:** prime a preserving map with 1,000 or 100,000
+  objects, then measure 128 small maps. A separate case measures repeated
+  large maps, including the allocation cost of dropping an oversized table.
+  The cleanup diagnostic reports retained dictionary capacity; allocated
+  bytes alone do not measure retained memory.
+
+Iteration setup deliberately makes the compilation, shape-cache and
+small-after-large cases run once per iteration. Their short samples can be
+noisy; use more iterations for throughput conclusions. The unit regressions
+also check delivery before enumeration ends, shared compiled delegates,
+surviving cache entries, and reference-table cleanup on success and failure.
+
 ## JSON
 
 Against `JsonSerializer` of .NET 10, on the same machine: 1,000 orders that

@@ -15,6 +15,9 @@ namespace IsomerAce;
 /// </remarks>
 internal static class MapContext
 {
+    /// <summary>Keep small tables for reuse, but not the storage of an unusually large graph.</summary>
+    private const int Keep = 1024;
+
     /// <summary>A source object and the target type made from it; sources compare by identity.</summary>
     private readonly record struct Key(object Source, Type Target)
     {
@@ -35,7 +38,14 @@ internal static class MapContext
     {
         if (--_depth == 0)
         {
-            _made?.Clear();
+            if (_made is { Count: > Keep })
+            {
+                _made = null;
+            }
+            else
+            {
+                _made?.Clear();
+            }
         }
     }
 

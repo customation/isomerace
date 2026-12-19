@@ -13,9 +13,6 @@ namespace IsomerAce.Data;
 /// </summary>
 internal sealed class RowWriters<TWriter, TName>(WriteTable<TWriter, TName> table)
 {
-    /// <summary>Beyond this many shapes the cache starts over, so it cannot grow without bound.</summary>
-    private const int MaxShapes = 128;
-
     /// <summary>
     /// The method for one shape, and what it writes. SourceType is the reader
     /// class it was compiled against; null for rows and for records read
@@ -213,14 +210,21 @@ internal sealed class RowWriters<TWriter, TName>(WriteTable<TWriter, TName> tabl
     private Entry<DbDataReader> Add(DbDataReader reader, Type readerType, int length)
     {
         Column[] columns = ColumnShapes.Of(reader, 0, length);
-        Entry<DbDataReader> added = Compile<DbDataReader>(readerType, columns, () => new ReaderSource(readerType, columns, 0));
 
         lock (_gate)
         {
-            _readers = _readers.Length >= MaxShapes ? [added] : [added, .. _readers];
-        }
+            foreach (Entry<DbDataReader> entry in _readers)
+            {
+                if (entry.SourceType == readerType && entry.Columns.AsSpan().SequenceEqual(columns))
+                {
+                    return entry;
+                }
+            }
 
-        return added;
+            Entry<DbDataReader> added = Compile<DbDataReader>(readerType, columns, () => new ReaderSource(readerType, columns, 0));
+            _readers = ShapeCache.Add(_readers, added);
+            return added;
+        }
     }
 
     private Entry<IDataRecord> FindRecord(IDataRecord record)
@@ -241,14 +245,21 @@ internal sealed class RowWriters<TWriter, TName>(WriteTable<TWriter, TName> tabl
     private Entry<IDataRecord> AddRecord(IDataRecord record)
     {
         Column[] columns = ColumnShapes.Of(record);
-        Entry<IDataRecord> added = Compile<IDataRecord>(null, columns, () => new RecordSource(columns, 0));
 
         lock (_gate)
         {
-            _records = _records.Length >= MaxShapes ? [added] : [added, .. _records];
-        }
+            foreach (Entry<IDataRecord> entry in _records)
+            {
+                if (entry.Columns.AsSpan().SequenceEqual(columns))
+                {
+                    return entry;
+                }
+            }
 
-        return added;
+            Entry<IDataRecord> added = Compile<IDataRecord>(null, columns, () => new RecordSource(columns, 0));
+            _records = ShapeCache.Add(_records, added);
+            return added;
+        }
     }
 
     private Entry<DataRow> Find(DataTable source)
@@ -269,14 +280,21 @@ internal sealed class RowWriters<TWriter, TName>(WriteTable<TWriter, TName> tabl
     private Entry<DataRow> Add(DataTable source)
     {
         Column[] columns = ColumnShapes.Of(source.Columns);
-        Entry<DataRow> added = Compile<DataRow>(null, columns, () => new DataRowSource(columns));
 
         lock (_gate)
         {
-            _rows = _rows.Length >= MaxShapes ? [added] : [added, .. _rows];
-        }
+            foreach (Entry<DataRow> entry in _rows)
+            {
+                if (entry.Columns.AsSpan().SequenceEqual(columns))
+                {
+                    return entry;
+                }
+            }
 
-        return added;
+            Entry<DataRow> added = Compile<DataRow>(null, columns, () => new DataRowSource(columns));
+            _rows = ShapeCache.Add(_rows, added);
+            return added;
+        }
     }
 
     /// <summary>

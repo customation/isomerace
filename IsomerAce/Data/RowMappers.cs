@@ -14,9 +14,6 @@ namespace IsomerAce.Data;
 /// </summary>
 internal static class RowMappers<T>
 {
-    /// <summary>Beyond this many shapes the cache starts over, so it cannot grow without bound.</summary>
-    private const int MaxShapes = 128;
-
     /// <summary>
     /// A compiled mapper for the columns from Start on. SourceType is the
     /// reader class it was compiled against; null for rows and for records
@@ -29,9 +26,10 @@ internal static class RowMappers<T>
         /// <summary>Stands for "this shape does not fold", so that the answer is one field, read once.</summary>
         private static readonly object NoFold = new();
 
-        private Func<TSource, T>? _map;
-        private Action<TSource, T>? _fill;
-        private object? _fold;
+        private readonly Lock _gate = new();
+        private volatile Func<TSource, T>? _map;
+        private volatile Action<TSource, T>? _fill;
+        private volatile object? _fold;
 
         public Type? SourceType { get; } = sourceType;
 
@@ -43,17 +41,41 @@ internal static class RowMappers<T>
         /// Makes a <typeparamref name="T"/>. Compiled when first asked for, as
         /// filling is: a target that cannot be built can still be filled.
         /// </summary>
-        public Func<TSource, T> Map => _map ??= compileMap();
+        public Func<TSource, T> Map => _map ?? MakeMap();
 
         /// <summary>Sets the members of an existing object; compiled when first asked for.</summary>
-        public Action<TSource, T> Fill => _fill ??= compileFill();
+        public Action<TSource, T> Fill => _fill ?? MakeFill();
 
         /// <summary>
         /// Folds many rows of this shape into fewer objects; null when
         /// <typeparamref name="T"/> collects nothing from it, as for most shapes.
         /// </summary>
         public CompiledFold<TSource, T>? Fold
-            => CouldFold ? (_fold ??= compileFold() ?? NoFold) as CompiledFold<TSource, T> : null;
+            => CouldFold ? (_fold ?? MakeFold()) as CompiledFold<TSource, T> : null;
+
+        private Func<TSource, T> MakeMap()
+        {
+            lock (_gate)
+            {
+                return _map ??= compileMap();
+            }
+        }
+
+        private Action<TSource, T> MakeFill()
+        {
+            lock (_gate)
+            {
+                return _fill ??= compileFill();
+            }
+        }
+
+        private object MakeFold()
+        {
+            lock (_gate)
+            {
+                return _fold ??= compileFold() ?? NoFold;
+            }
+        }
     }
 
     /// <summary>
@@ -121,21 +143,28 @@ internal static class RowMappers<T>
     {
         Column[] columns = Of(reader, start, length);
 
-        Func<DbDataReader, T>? whole = DynamicRows.ForReader<T>(columns, start);
-        Entry<DbDataReader> added = new(readerType, start, columns,
-            () => whole ?? PlanEmitter.Create<DbDataReader, T>(new ReaderSource(readerType, columns, start), MapOptions.None).Map,
-            () => whole != null
-                ? throw NotFilledByMember()
-                : PlanEmitter.Fill<DbDataReader, T>(new ReaderSource(readerType, columns, start), MapOptions.None),
-            () => whole != null
-                ? null
-                : PlanEmitter.Fold<DbDataReader, T>(new ReaderSource(readerType, columns, start), MapOptions.None));
         lock (Gate)
         {
-            _readers = _readers.Length >= MaxShapes ? [added] : [added, .. _readers];
-        }
+            foreach (Entry<DbDataReader> entry in _readers)
+            {
+                if (entry.SourceType == readerType && entry.Start == start && entry.Columns.AsSpan().SequenceEqual(columns))
+                {
+                    return entry;
+                }
+            }
 
-        return added;
+            Func<DbDataReader, T>? whole = DynamicRows.ForReader<T>(columns, start);
+            Entry<DbDataReader> added = new(readerType, start, columns,
+                () => whole ?? PlanEmitter.Create<DbDataReader, T>(new ReaderSource(readerType, columns, start), MapOptions.None).Map,
+                () => whole != null
+                    ? throw NotFilledByMember()
+                    : PlanEmitter.Fill<DbDataReader, T>(new ReaderSource(readerType, columns, start), MapOptions.None),
+                () => whole != null
+                    ? null
+                    : PlanEmitter.Fold<DbDataReader, T>(new ReaderSource(readerType, columns, start), MapOptions.None));
+            _readers = ShapeCache.Add(_readers, added);
+            return added;
+        }
     }
 
     /// <summary>
@@ -162,21 +191,28 @@ internal static class RowMappers<T>
     {
         Column[] columns = Of(record);
 
-        Func<IDataRecord, T>? whole = DynamicRows.ForRecord<T>(columns);
-        Entry<IDataRecord> added = new(null, 0, columns,
-            () => whole ?? PlanEmitter.Create<IDataRecord, T>(new RecordSource(columns, 0), MapOptions.None).Map,
-            () => whole != null
-                ? throw NotFilledByMember()
-                : PlanEmitter.Fill<IDataRecord, T>(new RecordSource(columns, 0), MapOptions.None),
-            () => whole != null
-                ? null
-                : PlanEmitter.Fold<IDataRecord, T>(new RecordSource(columns, 0), MapOptions.None));
         lock (Gate)
         {
-            _records = _records.Length >= MaxShapes ? [added] : [added, .. _records];
-        }
+            foreach (Entry<IDataRecord> entry in _records)
+            {
+                if (entry.Columns.AsSpan().SequenceEqual(columns))
+                {
+                    return entry;
+                }
+            }
 
-        return added;
+            Func<IDataRecord, T>? whole = DynamicRows.ForRecord<T>(columns);
+            Entry<IDataRecord> added = new(null, 0, columns,
+                () => whole ?? PlanEmitter.Create<IDataRecord, T>(new RecordSource(columns, 0), MapOptions.None).Map,
+                () => whole != null
+                    ? throw NotFilledByMember()
+                    : PlanEmitter.Fill<IDataRecord, T>(new RecordSource(columns, 0), MapOptions.None),
+                () => whole != null
+                    ? null
+                    : PlanEmitter.Fold<IDataRecord, T>(new RecordSource(columns, 0), MapOptions.None));
+            _records = ShapeCache.Add(_records, added);
+            return added;
+        }
     }
 
     public static Func<DataRow, T> For(DataTable table) => Find(table).Map;
@@ -200,21 +236,28 @@ internal static class RowMappers<T>
     {
         Column[] columns = Of(tableColumns);
 
-        Func<DataRow, T>? whole = DynamicRows.ForRow<T>(columns);
-        Entry<DataRow> added = new(null, 0, columns,
-            () => whole ?? PlanEmitter.Create<DataRow, T>(new DataRowSource(columns), MapOptions.None).Map,
-            () => whole != null
-                ? throw NotFilledByMember()
-                : PlanEmitter.Fill<DataRow, T>(new DataRowSource(columns), MapOptions.None),
-            () => whole != null
-                ? null
-                : PlanEmitter.Fold<DataRow, T>(new DataRowSource(columns), MapOptions.None));
         lock (Gate)
         {
-            _rows = _rows.Length >= MaxShapes ? [added] : [added, .. _rows];
-        }
+            foreach (Entry<DataRow> entry in _rows)
+            {
+                if (entry.Columns.AsSpan().SequenceEqual(columns))
+                {
+                    return entry;
+                }
+            }
 
-        return added;
+            Func<DataRow, T>? whole = DynamicRows.ForRow<T>(columns);
+            Entry<DataRow> added = new(null, 0, columns,
+                () => whole ?? PlanEmitter.Create<DataRow, T>(new DataRowSource(columns), MapOptions.None).Map,
+                () => whole != null
+                    ? throw NotFilledByMember()
+                    : PlanEmitter.Fill<DataRow, T>(new DataRowSource(columns), MapOptions.None),
+                () => whole != null
+                    ? null
+                    : PlanEmitter.Fold<DataRow, T>(new DataRowSource(columns), MapOptions.None));
+            _rows = ShapeCache.Add(_rows, added);
+            return added;
+        }
     }
 
     /// <summary>

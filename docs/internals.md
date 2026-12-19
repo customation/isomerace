@@ -176,10 +176,24 @@ asks whether a type is a source kind is `WriteKinds`.
 A row, a table or a reader plugs in as a source kind for writing, as it does
 for mapping: the kind finds the method for the columns in front of it, kept in
 the target with the lookup of `RowMappers<T>` (a hit compares the columns and
-takes no lock; at most 128 shapes of each kind). Each shape is compiled by its
+takes no lock; at most 128 shapes of each kind). Adding a shape to a full cache
+evicts only the oldest insertion; hits do not change the order. A miss is
+checked again under the publication lock, so simultaneous misses share one
+entry. Each shape is compiled by its
 own table, built as for a source that is not registered. A source that is not
 registered is written by a table of its own, so that an item inside an item is
 read through the same source and nothing is shared with the registry.
+
+Object pairs and row entries publish their compiled methods once under a
+lock; a hit reads the published method without taking that lock. A nested
+object is emitted as a call of its pair, so compiling mutually recursive
+object pairs does not acquire the other pair's compilation lock. Configuration
+is still a start-up operation, before other threads use that pair.
+
+Reference-preserving maps keep a small table on the thread between calls.
+The outermost call clears it, or drops it if it held more than 1,024 entries,
+also when mapping fails. Nested calls keep sharing it until that outermost
+call ends, so references and cycles retain their meaning.
 
 ## The JSON source and the proof project
 

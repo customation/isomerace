@@ -592,8 +592,8 @@ Where it ends:
 - **A write that fails** (NaN, a value no put takes, a sequence that throws)
   sends nothing more: what the writer still held is dropped, and the failure
   that is thrown is the one that happened, also where the stream itself has
-  failed by then. What `WriteAllAsync` has already sent, in blocks of about
-  16 KB, stays in the stream.
+  failed by then. Bytes that a synchronous or asynchronous write has already
+  sent stay in the stream.
 
 ### Forms
 
@@ -614,6 +614,15 @@ JsonTarget.Default.Write(order, writer);        // your own writer; flush or dis
 
 `Text` and `Utf8` keep a buffer for each thread, so a call does not allocate
 a new one. A buffer that has grown past 1 MB is not kept.
+
+`Write` and `WriteAll` to a stream use a pooled buffer of about 16 KB and
+send completed buffers while the source is being read. They do not retain
+the whole result. A single large token, such as a string, can require a
+larger buffer; the memory needed depends on that token, not the total output.
+This applies to objects, sequences, rows and custom sources alike. The stream
+is flushed at the end and remains open. On failure pending bytes are discarded
+without another write or flush. A caller-supplied `Utf8JsonWriter` still has
+the caller's own buffering and flushing behavior.
 
 ### A query's reader straight to a response stream
 
