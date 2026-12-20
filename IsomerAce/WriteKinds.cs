@@ -49,8 +49,8 @@ internal sealed class KindWrites<TWriter, TName, TSource>(WriteTable<TWriter, TN
 {
     public override WriterMethod One()
     {
-        Action<TSource, TWriter> write = kind.WriteOne<TSource, TWriter, TName>(table) ?? throw WriteKinds.HoldsMany(kind.Name);
-        WriterMethod method = WriterMethod.Create(typeof(Action<TSource, TWriter>));
+        Action<TSource, TWriter, int> write = kind.WriteOne<TSource, TWriter, TName>(table) ?? throw WriteKinds.HoldsMany(kind.Name);
+        WriterMethod method = WriterMethod.Create(typeof(Action<TSource, TWriter, int>));
         method.Set(write);
         return method;
     }

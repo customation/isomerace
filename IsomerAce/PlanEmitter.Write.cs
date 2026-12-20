@@ -8,18 +8,25 @@ namespace IsomerAce;
 /// to a target's writer, for any source.
 /// </summary>
 /// <remarks>
-/// The method is <c>void Write(object[] constants, TItem item, TWriter writer)</c>,
-/// or with a name as its last argument where the item is written under one,
-/// bound to its constants so callers see an <c>Action&lt;TItem, TWriter&gt;</c>.
-/// For an object it reads, in C# terms:
+/// The method is <c>void Write(object[] constants, TItem item, TWriter writer, int depth)</c>,
+/// or with a name before the depth where the item is written under one,
+/// bound to its constants so callers see an <c>Action&lt;TItem, TWriter, int&gt;</c>.
+/// The depth is how many objects, collections and dictionaries the item is
+/// inside: 0 for the outermost. For an object it reads, in C# terms:
 /// <code>
 /// if (item == null) { putNullElement(writer); return; }
+/// if ((depth &amp; 15) == 0 || depth >= 1000) WriteGuard.Check(depth, 1000);
 /// itemBegin(writer);
 /// if (value 0 of the source is there) put0(writer, name0, (value 0, converted)); else putNull(writer, name0);
 /// customerBegin(writer, nameCustomer);                      // an object under a name, written by its own method
-/// customerMethod(customer, writer, nameCustomer);
+/// customerMethod(customer, writer, nameCustomer, depth + 1);
 /// itemEnd(writer);
 /// </code>
+/// An object, a collection and a dictionary are each a level: their methods
+/// make the check and hand on the depth plus one. The method for a single
+/// value is no level: it makes no check and hands on the depth it was given.
+/// The 1000 is the limit of the target the method is compiled for, a constant
+/// of the method.
 /// What "value n of the source" is, and how to tell that it is missing, is the
 /// source's business, as when a mapper is made; so is how a failing read is reported.
 /// </remarks>
@@ -30,21 +37,22 @@ internal static partial class PlanEmitter
     /// <param name="writerType">The target's writer.</param>
     /// <param name="nameType">What the target takes a name as.</param>
     /// <param name="table">The target's compiled methods, which the method calls for classes only known when they are met.</param>
-    public static Delegate Write(WritePlan plan, Type writerType, Type nameType, object table)
+    /// <param name="maxDepth">The target's limit: how many objects, collections and dictionaries may be inside one another.</param>
+    public static Delegate Write(WritePlan plan, Type writerType, Type nameType, object table, int maxDepth)
     {
         Type[] parameters = plan.Named
-            ? [typeof(object?[]), plan.Type, writerType, nameType]
-            : [typeof(object?[]), plan.Type, writerType];
+            ? [typeof(object?[]), plan.Type, writerType, nameType, typeof(int)]
+            : [typeof(object?[]), plan.Type, writerType, typeof(int)];
 
         // skipVisibility: neither the types nor the delegates the target gave need be visible from here.
         DynamicMethod method = new($"Write{plan.Type.Name}", typeof(void), parameters, typeof(PlanEmitter).Module, skipVisibility: true);
 
         Emitter emitter = new(method.GetILGenerator(), plan.Source, plan.Type, writerType, MapOptions.None);
-        emitter.EmitWrite(plan, writerType, nameType, table);
+        emitter.EmitWrite(plan, writerType, nameType, table, maxDepth);
 
         Type delegateType = plan.Named
-            ? typeof(Action<,,>).MakeGenericType(plan.Type, writerType, nameType)
-            : typeof(Action<,>).MakeGenericType(plan.Type, writerType);
+            ? typeof(Action<,,,>).MakeGenericType(plan.Type, writerType, nameType, typeof(int))
+            : typeof(Action<,,>).MakeGenericType(plan.Type, writerType, typeof(int));
 
         return method.CreateDelegate(delegateType, emitter.Constants());
     }
@@ -55,13 +63,15 @@ internal static partial class PlanEmitter
         private Type _writerType = null!;
         private Type _nameType = null!;
         private object _table = null!;
+        private int _maxDepth;
 
-        public void EmitWrite(WritePlan plan, Type writerType, Type nameType, object table)
+        public void EmitWrite(WritePlan plan, Type writerType, Type nameType, object table, int maxDepth)
         {
             _plan = plan;
             _writerType = writerType;
             _nameType = nameType;
             _table = table;
+            _maxDepth = maxDepth;
 
             // A single value finds out that it is null when it is read; the rest are null as a whole. An item of a
             // source that says which items are null (IsNull) is asked, also where the item is a struct.
@@ -72,7 +82,7 @@ internal static partial class PlanEmitter
 
             if (plan is not ValueWrite)
             {
-                _il.Emit(OpCodes.Call, typeof(WriteGuard).GetMethod(nameof(WriteGuard.EnsureStack))!);
+                EmitGuard(plan);
             }
 
             BeginBody();
@@ -104,6 +114,68 @@ internal static partial class PlanEmitter
             EmitAround(plan.End, withName: false);
             EndBody();
             _il.Emit(OpCodes.Ret);
+        }
+
+        /// <summary>
+        /// if ((depth &amp; 15) == 0 || depth >= limit) WriteGuard.Check(depth, limit): what a method that is a level
+        /// begins with. The limit is the target's, written into the method as a constant. It is tested at every level
+        /// and the stack at the outermost and at every 16th, so that at any other level the method calls nothing for
+        /// it. An object of many values, whose method has a frame to match, has the stack looked at on every level.
+        /// </summary>
+        private void EmitGuard(WritePlan plan)
+        {
+            MethodInfo check = typeof(WriteGuard).GetMethod(nameof(WriteGuard.Check))!;
+
+            if (plan is ObjectWrite wide && Count(wide.Values) > WriteGuard.WideObject)
+            {
+                EmitDepth();
+                _il.Emit(OpCodes.Ldc_I4, _maxDepth);
+                _il.Emit(OpCodes.Call, check);
+                return;
+            }
+
+            Label look = _il.DefineLabel();
+            Label enter = _il.DefineLabel();
+
+            EmitDepth();
+            _il.Emit(OpCodes.Ldc_I4, WriteGuard.StackMask);
+            _il.Emit(OpCodes.And);
+            _il.Emit(OpCodes.Brfalse, look);
+            EmitDepth();
+            _il.Emit(OpCodes.Ldc_I4, _maxDepth);
+            _il.Emit(OpCodes.Blt, enter);
+            _il.MarkLabel(look);
+            EmitDepth();
+            _il.Emit(OpCodes.Ldc_I4, _maxDepth);
+            _il.Emit(OpCodes.Call, check);
+            _il.MarkLabel(enter);
+        }
+
+        /// <summary>How many values are read into a local of the method: those of an object written in the place of a member are its own.</summary>
+        private static int Count(WriteValue[] values)
+            => values.Sum(value => value.How switch
+            {
+                FlatHow flat => Count(flat.Values),
+                LeftOutHow => 0,
+                _ => 1,
+            });
+
+        /// <summary>Pushes the depth the method was given: its last argument, after the name where it has one.</summary>
+        private void EmitDepth() => _il.Emit(OpCodes.Ldarg_S, (byte)(_plan.Named ? 4 : 3));
+
+        /// <summary>
+        /// Pushes the depth of what the method calls: one more than its own where the method is a level,
+        /// its own where it writes a single value.
+        /// </summary>
+        private void EmitDepthInside()
+        {
+            EmitDepth();
+
+            if (_plan is not ValueWrite)
+            {
+                _il.Emit(OpCodes.Ldc_I4_1);
+                _il.Emit(OpCodes.Add);
+            }
         }
 
         /// <summary>
@@ -248,6 +320,7 @@ internal static partial class PlanEmitter
                         EmitName(value);
                     }
 
+                    EmitDepthInside();
                     _il.Emit(OpCodes.Callvirt, _table.GetType().GetMethod(!named ? "WriteElement" : _plan is ObjectWrite ? "WriteMember" : "WriteNamed")!);
                     break;
                 }
@@ -266,6 +339,7 @@ internal static partial class PlanEmitter
                         EmitName(value);
                     }
 
+                    EmitDepthInside();
                     _il.Emit(OpCodes.Callvirt, call.Method.Invoke);
                     break;
                 }
@@ -319,7 +393,7 @@ internal static partial class PlanEmitter
             return local;
         }
 
-        /// <summary>beginElements(writer); every element through the method for its type; endElements(writer).</summary>
+        /// <summary>beginElements(writer); every element through the method for its type, one level further in; endElements(writer).</summary>
         private void EmitElements(CollectionWrite collection)
         {
             Type element = collection.Element;
@@ -337,6 +411,7 @@ internal static partial class PlanEmitter
 
             _il.Emit(OpCodes.Ldarg_2);
             EmitMethodOf(collection.ElementMethod);
+            EmitDepthInside();
 
             // A sequence that does not say what it holds has its elements as objects.
             _il.Emit(
@@ -346,7 +421,7 @@ internal static partial class PlanEmitter
                     : Helper(helper, element));
         }
 
-        /// <summary>Every entry of a dictionary: the key is the name, the value is written by the method for its type.</summary>
+        /// <summary>Every entry of a dictionary: the key is the name, the value is written by the method for its type, one level further in.</summary>
         private void EmitEntries(DictionaryWrite dictionary)
         {
             string helper = dictionary.Type == typeof(Dictionary<,>).MakeGenericType(typeof(string), dictionary.Value)
@@ -363,6 +438,7 @@ internal static partial class PlanEmitter
             _il.Emit(OpCodes.Ldarg_2);
             EmitMethodOf(dictionary.ValueMethod);
             _context.EmitConstant(_table, _table.GetType());
+            EmitDepthInside();
             _il.Emit(OpCodes.Call, Helper(helper, dictionary.Value));
         }
 

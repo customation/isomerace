@@ -88,7 +88,12 @@ internal abstract class SourceKind
     /// shape is looked up on each call, in what the target keeps for its
     /// shapes. Null for a source that only holds many items.
     /// </summary>
-    public abstract Action<TSource, TWriter>? WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table);
+    /// <remarks>
+    /// The last argument of this and of the other methods that write one item is how many objects,
+    /// collections and dictionaries the item is inside, as for a compiled method: an item can be an
+    /// element of a collection that is written. What starts a write gives 0.
+    /// </remarks>
+    public abstract Action<TSource, TWriter, int>? WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table);
 
     /// <summary>
     /// Writes every item the source holds, as a collection without a name,
@@ -96,15 +101,18 @@ internal abstract class SourceKind
     /// </summary>
     public virtual Func<TSource, TWriter, long>? WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table) => null;
 
-    /// <summary>The method that writes sources of the shape <paramref name="sample"/> has, to look up once.</summary>
-    public abstract Action<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample);
+    /// <summary>
+    /// The method that writes sources of the shape <paramref name="sample"/> has, to look up once, with
+    /// the form of it that starts a write.
+    /// </summary>
+    public abstract WriteStart<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample);
 
     /// <summary>
     /// As <see cref="WriteOne"/>, for the length of one call that writes a
     /// sequence of such sources: a kind whose sources mostly share a shape
     /// overrides it to remember the last shape.
     /// </summary>
-    public virtual Action<TSource, TWriter>? WriteSession<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
+    public virtual Action<TSource, TWriter, int>? WriteSession<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
         => WriteOne<TSource, TWriter, TName>(table);
 
     /// <summary>What is written for the shape <paramref name="sample"/> has: for a source that holds many, for each of its items.</summary>

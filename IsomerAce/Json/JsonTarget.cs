@@ -49,7 +49,7 @@ public class JsonTarget : Target<Utf8JsonWriter, JsonEncodedText>
     private JsonTextOutput? _text;
     private JsonUtf8Output? _utf8;
 
-    /// <summary>Names as they are, numbers for enums, nulls written, the default encoder.</summary>
+    /// <summary>Names as they are, numbers for enums, nulls written, the default encoder, 1,000 levels.</summary>
     public JsonTarget()
         : this(null)
     {
@@ -60,10 +60,22 @@ public class JsonTarget : Target<Utf8JsonWriter, JsonEncodedText>
     /// <param name="enumNames">True to write an enum as its name; false for its number.</param>
     /// <param name="omitNulls">True to leave out a member that is null; the null elements of an array and the null entries of a dictionary are still written.</param>
     /// <param name="encoder">What escapes names and values; null for <see cref="JavaScriptEncoder.Default"/>.</param>
-    public JsonTarget(JsonNamingPolicy? naming, bool enumNames = false, bool omitNulls = false, JavaScriptEncoder? encoder = null)
-        : base(Namer(naming, encoder), name => Encoded(name, encoder))
+    /// <param name="maxDepth">
+    /// How many objects, arrays and dictionaries may be inside one another in an item that is written, the
+    /// item included: 1,000 unless another number is given. The array that
+    /// <see cref="Mapper.WriteAll{TSource, TResult}"/> writes around its items is no level. An item that goes
+    /// deeper, which a graph with a cycle always does, fails with an <see cref="InvalidOperationException"/>
+    /// before anything of the level beyond the limit is written. The writers the outputs of
+    /// <see cref="Json"/> make allow what the target allows; a writer a caller makes keeps the
+    /// <see cref="JsonWriterOptions.MaxDepth"/> of its own options.
+    /// </param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxDepth"/> is less than 1.</exception>
+    public JsonTarget(JsonNamingPolicy? naming, bool enumNames = false, bool omitNulls = false, JavaScriptEncoder? encoder = null, int maxDepth = 1_000)
+        : base(Namer(naming, encoder), name => Encoded(name, encoder), maxDepth)
     {
-        _options = new JsonWriterOptions { Encoder = encoder };
+        // The writer counts the array around the items of WriteAll as a level and the target does not: one more
+        // for the writer, so that the limit a caller meets is the target's, with the target's message.
+        _options = new JsonWriterOptions { Encoder = encoder, MaxDepth = maxDepth == int.MaxValue ? maxDepth : maxDepth + 1 };
         _encoder = encoder;
 
         Numbers();
@@ -91,7 +103,10 @@ public class JsonTarget : Target<Utf8JsonWriter, JsonEncodedText>
     /// <summary>The target with camel case names, as <see cref="JsonSerializerDefaults.Web"/> writes them.</summary>
     public static JsonTarget Web { get; } = new(JsonNamingPolicy.CamelCase);
 
-    /// <summary>The options of the writers the target's outputs make.</summary>
+    /// <summary>
+    /// The options of the writers the target's outputs make: the target's encoder, and a limit on depth
+    /// that is one level more than the target's own.
+    /// </summary>
     internal JsonWriterOptions WriterOptions => _options;
 
     /// <summary>The output of <see cref="Json.ToText"/> for this target.</summary>

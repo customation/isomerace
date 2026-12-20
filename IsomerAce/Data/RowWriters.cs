@@ -18,13 +18,17 @@ internal sealed class RowWriters<TWriter, TName>(WriteTable<TWriter, TName> tabl
     /// class it was compiled against; null for rows and for records read
     /// through the interface.
     /// </summary>
-    private sealed class Entry<TBase>(Type? sourceType, Column[] columns, Action<TBase, TWriter> write, WritePlan plan)
+    private sealed class Entry<TBase>(Type? sourceType, Column[] columns, Action<TBase, TWriter, int> write, WritePlan plan)
     {
         public Type? SourceType { get; } = sourceType;
 
         public Column[] Columns { get; } = columns;
 
-        public Action<TBase, TWriter> Write { get; } = write;
+        /// <summary>Writes a row that is inside as many objects, collections and dictionaries as the last argument says.</summary>
+        public Action<TBase, TWriter, int> Write { get; } = write;
+
+        /// <summary>The method with the form of it that starts a write: what a caller is given for a loop of its own.</summary>
+        public WriteStart<TBase, TWriter> Start { get; } = new(write);
 
         public WritePlan Plan { get; } = plan;
     }
@@ -38,8 +42,8 @@ internal sealed class RowWriters<TWriter, TName>(WriteTable<TWriter, TName> tabl
     public static RowWriters<TWriter, TName> Of(WriteTable<TWriter, TName> table)
         => table.State(made => new RowWriters<TWriter, TName>(made));
 
-    /// <summary>Writes the row <paramref name="reader"/> is on.</summary>
-    public void Write(DbDataReader? reader, TWriter writer)
+    /// <summary>Writes the row <paramref name="reader"/> is on, at <paramref name="depth"/>.</summary>
+    public void Write(DbDataReader? reader, TWriter writer, int depth)
     {
         if (reader is null)
         {
@@ -47,15 +51,15 @@ internal sealed class RowWriters<TWriter, TName>(WriteTable<TWriter, TName> tabl
             return;
         }
 
-        Find(reader).Write(reader, writer);
+        Find(reader).Write(reader, writer, depth);
     }
 
-    /// <summary>Writes a record: the row a reader is on, or a record that is not a reader.</summary>
-    public void Write(IDataRecord? record, TWriter writer)
+    /// <summary>Writes a record at <paramref name="depth"/>: the row a reader is on, or a record that is not a reader.</summary>
+    public void Write(IDataRecord? record, TWriter writer, int depth)
     {
         if (record is DbDataReader reader)
         {
-            Find(reader).Write(reader, writer);
+            Find(reader).Write(reader, writer, depth);
         }
         else if (record is null)
         {
@@ -63,12 +67,12 @@ internal sealed class RowWriters<TWriter, TName>(WriteTable<TWriter, TName> tabl
         }
         else
         {
-            FindRecord(record).Write(record, writer);
+            FindRecord(record).Write(record, writer, depth);
         }
     }
 
-    /// <summary>Writes a row.</summary>
-    public void Write(DataRow? row, TWriter writer)
+    /// <summary>Writes a row at <paramref name="depth"/>.</summary>
+    public void Write(DataRow? row, TWriter writer, int depth)
     {
         if (row is null)
         {
@@ -76,10 +80,10 @@ internal sealed class RowWriters<TWriter, TName>(WriteTable<TWriter, TName> tabl
             return;
         }
 
-        Find(row.Table).Write(row, writer);
+        Find(row.Table).Write(row, writer, depth);
     }
 
-    /// <summary>Writes every remaining row of <paramref name="reader"/>; how many there were.</summary>
+    /// <summary>Writes every remaining row of <paramref name="reader"/>, each at depth 0; how many there were.</summary>
     public long WriteAll(DbDataReader reader, TWriter writer)
     {
         Entry<DbDataReader> entry = Find(reader);
@@ -88,7 +92,7 @@ internal sealed class RowWriters<TWriter, TName>(WriteTable<TWriter, TName> tabl
 
         while (reader.Read())
         {
-            entry.Write(reader, writer);
+            entry.Write(reader, writer, 0);
             count++;
         }
 
@@ -114,7 +118,7 @@ internal sealed class RowWriters<TWriter, TName>(WriteTable<TWriter, TName> tabl
 
         while (reader.Read())
         {
-            entry.Write(reader, writer);
+            entry.Write(reader, writer, 0);
             count++;
         }
 
@@ -122,7 +126,7 @@ internal sealed class RowWriters<TWriter, TName>(WriteTable<TWriter, TName> tabl
         return count;
     }
 
-    /// <summary>Writes every row of <paramref name="source"/>; how many there were.</summary>
+    /// <summary>Writes every row of <paramref name="source"/>, each at depth 0; how many there were.</summary>
     public long WriteAll(DataTable source, TWriter writer)
     {
         Entry<DataRow> entry = Find(source);
@@ -130,7 +134,7 @@ internal sealed class RowWriters<TWriter, TName>(WriteTable<TWriter, TName> tabl
 
         foreach (DataRow row in source.Rows)
         {
-            entry.Write(row, writer);
+            entry.Write(row, writer, 0);
         }
 
         table.EndItems(writer);
@@ -154,12 +158,12 @@ internal sealed class RowWriters<TWriter, TName>(WriteTable<TWriter, TName> tabl
     /// The method that writes rows, remembering the table of the last one: rows
     /// in a sequence mostly come from one table.
     /// </summary>
-    public Action<DataRow, TWriter> RowSession()
+    public Action<DataRow, TWriter, int> RowSession()
     {
         DataTable? last = null;
-        Action<DataRow, TWriter>? write = null;
+        Action<DataRow, TWriter, int>? write = null;
 
-        return (row, writer) =>
+        return (row, writer, depth) =>
         {
             if (row is null)
             {
@@ -173,18 +177,18 @@ internal sealed class RowWriters<TWriter, TName>(WriteTable<TWriter, TName> tabl
                 write = Find(last).Write;
             }
 
-            write!(row, writer);
+            write!(row, writer, depth);
         };
     }
 
     /// <summary>The method for the result the reader is on, looked up once.</summary>
-    public Action<DbDataReader, TWriter> ReaderFor(DbDataReader reader) => Find(reader).Write;
+    public WriteStart<DbDataReader, TWriter> ReaderFor(DbDataReader reader) => Find(reader).Start;
 
     /// <summary>The method for a record that is not a reader, looked up once.</summary>
-    public Action<IDataRecord, TWriter> RecordFor(IDataRecord record) => FindRecord(record).Write;
+    public WriteStart<IDataRecord, TWriter> RecordFor(IDataRecord record) => FindRecord(record).Start;
 
     /// <summary>The method for the rows of <paramref name="source"/>, looked up once.</summary>
-    public Action<DataRow, TWriter> RowFor(DataTable source) => Find(source).Write;
+    public WriteStart<DataRow, TWriter> RowFor(DataTable source) => Find(source).Start;
 
     /// <summary>What is written for the result the reader is on.</summary>
     public WritePlan PlanOf(DbDataReader reader) => Find(reader).Plan;
@@ -310,7 +314,7 @@ internal sealed class RowWriters<TWriter, TName>(WriteTable<TWriter, TName> tabl
     private Entry<TBase> Compile<TBase>(Type? sourceType, Column[] columns, Func<MapSource> source)
     {
         WriteTable<TWriter, TName> shape = new(table.Target, (typeof(TBase), source));
-        WriterMethod<Action<TBase, TWriter>> method = (WriterMethod<Action<TBase, TWriter>>)shape.Method(typeof(TBase), named: false);
+        WriterMethod<Action<TBase, TWriter, int>> method = (WriterMethod<Action<TBase, TWriter, int>>)shape.Method(typeof(TBase), named: false);
         return new Entry<TBase>(sourceType, columns, method.Method!, method.Plan!);
     }
 }

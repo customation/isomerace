@@ -184,6 +184,59 @@ object, a collection, a dictionary and an object met at run time are written
 through methods held in the target, never through a mapper. The one place that
 asks whether a type is a source kind is `WriteKinds`.
 
+A compiled write method takes the depth as its last argument: how many
+objects, collections and dictionaries the item is inside. The method of an
+object, a collection or a dictionary is a level. It begins with
+`if ((depth & 15) == 0 || depth >= 1000) WriteGuard.Check(depth, 1000)`, which
+fails at depth 1,000 and looks at the stack
+(`RuntimeHelpers.EnsureSufficientExecutionStack`) at depth 0 and at every 16th
+level, and it hands depth + 1 to what it calls: a nested method, the helper
+that walks a collection or a dictionary, the lookup for a value declared as
+`object`, a source kind's method for a row. The method of a single value is no
+level: it checks nothing and hands on the depth it was given. Nothing is kept
+for the thread and no method has a try block for the depth, so a level costs
+two comparisons.
+
+The 1,000 is the target's limit, the `maxDepth` its constructor took
+(`WriteGuard.DefaultMaxDepth` where it was given none), and the emitter writes
+it into the method as a constant: no field is read for it. That is sound
+because a compiled write method belongs to one target. Every table of methods
+(`WriteTable`) is made for a target and asks that target for the number when it
+compiles: the target's own table, the table for each shape of rows, records and
+readers (kept in the table that met the shape, and made for that table's
+target), and the table for a source that is not registered, which the source
+keeps by the target it is for. So two targets with different limits share no
+method, and nothing looks a method up by anything but its target. The JSON
+target gives the writers it makes a `JsonWriterOptions.MaxDepth` of the limit
+plus one (the writer counts the array around the items of `WriteAll`, which is
+no level here), so that the check a caller meets is this one; it can know its
+limit only from its own constructor argument, as it uses nothing of the library
+that a caller cannot.
+
+What starts a write from outside the compiled methods gives 0: `Mapper.Write`,
+each item of `WriteAll` and `WriteAllAsync`, each row of a reader or a table,
+the delegates that `For` gives. Where the collection of `WriteAll` is written
+by a compiled method, that method is given -1, so that its elements are at 0 as
+well. A write that a put starts is at 0 again.
+
+The limit is a number, and not the size of the stack, for two reasons. It is
+the same on every runtime and operating system. And an exception that passes N
+frames of dynamic methods takes time in proportion to N squared on .NET 8 and
+on .NET Framework, so a graph that contains itself, which fails after 1,000
+levels in milliseconds, would take seconds to fail from the end of a stack of
+8 MB. The look at the stack is for a thread with a small stack, for a write that
+begins deep in one, and for a target whose limit is more than the stack holds:
+such a write ends where the stack is nearly full, with the same message. It is
+made at every 16th level because the frames of 16 levels are small beside what
+a runtime holds back when it calls the stack sufficient: about 128 KB on .NET 8
+and .NET 10, half of the stack on .NET Framework. A level takes less than a
+kilobyte of stack where its object has 16 values or fewer. The method of an
+object with more values (`WriteGuard.WideObject`) is the exception: a runtime
+keeps every value such a method reads on the stack once there are enough of
+them (some dozens on .NET Framework and .NET 8), up to about 70 bytes for each,
+which is kilobytes for each level, so that method looks at the stack on every
+level.
+
 A row, a table or a reader plugs in as a source kind for writing, as it does
 for mapping: the kind finds the method for the columns in front of it, kept in
 the target with the lookup of `RowMappers<T>` (a hit compares the columns and

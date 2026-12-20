@@ -57,11 +57,11 @@ internal sealed class SourceItemKind : SourceKind
 
     public override Func<TSource, TTarget> For<TSource, TTarget>(TSource sample) => Ways<TSource, TTarget>().One;
 
-    public override Action<TSource, TWriter> WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
+    public override Action<TSource, TWriter, int> WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
         => Writes<TSource, TWriter, TName>(table).One;
 
-    public override Action<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
-        => Writes<TSource, TWriter, TName>(table).One;
+    public override WriteStart<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
+        => new(Writes<TSource, TWriter, TName>(table).One);
 
     public override WritePlan WritePlanFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
         => Writes<TSource, TWriter, TName>(table).Plan(sample);
@@ -94,12 +94,12 @@ internal sealed class SourceItemsKind : SourceKind
     public override Func<TSource, TTarget> For<TSource, TTarget>(TSource sample)
         => throw new InvalidOperationException("A source's items hold many items. Ask for the method with one of them: source.Item(item).");
 
-    public override Action<TSource, TWriter>? WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table) => null;
+    public override Action<TSource, TWriter, int>? WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table) => null;
 
     public override Func<TSource, TWriter, long> WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
         => Writes<TSource, TWriter, TName>(table).Many;
 
-    public override Action<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
+    public override WriteStart<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
         => throw new InvalidOperationException("A source's items hold many items. Ask for the method with one of them: source.Item(item).");
 
     public override WritePlan WritePlanFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
@@ -131,10 +131,10 @@ internal abstract class ItemsWays<TSource, TTarget>
     public abstract Func<TSource, IEnumerable<TTarget>> Stream { get; }
 }
 
-/// <summary>How the item of a <typeparamref name="TSource"/> is written, made where the item type is known.</summary>
+/// <summary>How the item of a <typeparamref name="TSource"/> is written at a depth, made where the item type is known.</summary>
 internal abstract class ItemWrites<TSource, TWriter>
 {
-    public abstract Action<TSource, TWriter> One { get; }
+    public abstract Action<TSource, TWriter, int> One { get; }
 
     public abstract WritePlan Plan(TSource sample);
 }
@@ -167,8 +167,9 @@ internal sealed class ItemsWays<TItem, TSource, TTarget> : ItemsWays<TSource, TT
 
 internal sealed class ItemWrites<TItem, TSource, TWriter, TName>(Target<TWriter, TName> target) : ItemWrites<TSource, TWriter>
 {
-    public override Action<TSource, TWriter> One
-        => (Action<TSource, TWriter>)(object)(Action<SourceItem<TItem>, TWriter>)((item, writer) => item.Source.For(target)(item.Item, writer));
+    public override Action<TSource, TWriter, int> One
+        => (Action<TSource, TWriter, int>)(object)(Action<SourceItem<TItem>, TWriter, int>)((item, writer, depth)
+            => item.Source.StartFor(target).Method(item.Item, writer, depth));
 
     public override WritePlan Plan(TSource sample) => target.PlanFor(((SourceItem<TItem>)(object)sample!).Source);
 }
@@ -177,7 +178,7 @@ internal sealed class ItemsWrites<TItem, TSource, TWriter, TName>(Target<TWriter
 {
     public override Func<TSource, TWriter, long> Many
         => (Func<TSource, TWriter, long>)(object)(Func<SourceItems<TItem>, TWriter, long>)((items, writer)
-            => target.WriteItems(items.Items, writer, items.Source.For(target)));
+            => target.WriteItems(items.Items, writer, items.Source.StartFor(target).Method));
 
     public override WritePlan Plan(TSource sample) => target.PlanFor(((SourceItems<TItem>)(object)sample!).Source);
 }

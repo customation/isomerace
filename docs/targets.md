@@ -10,14 +10,14 @@ calls.
 A target is a class derived from `Target<TWriter, TName>`. `TWriter` is what is
 written to, and should be a class, since a struct would be passed by value to
 every call. `TName` is what a name is to the target: the name itself, an
-encoded name, a tag. The constructor takes the function that makes it, and
-optionally a second one for the keys of dictionaries (see
-[Names and keys](#names-and-keys)).
+encoded name, a tag. The constructor takes the function that makes it,
+optionally a second one for the keys of dictionaries, and optionally how deep
+the target writes (see [Names, keys and depth](#names-keys-and-depth)).
 
 ```csharp
 public abstract class Target<TWriter, TName>
 {
-    protected Target(Func<string, TName> name, Func<string, TName>? key = null);
+    protected Target(Func<string, TName> name, Func<string, TName>? key = null, int maxDepth = 1_000);
 
     protected void Put<T>(Action<TWriter, TName, T> put);
     protected void Put(Func<Type, Delegate?> put);
@@ -457,15 +457,15 @@ public sealed class IgnoringTarget : Target<StringBuilder, string>
   keys of a dictionary, the names a [source of your own](sources.md) lists.
   Those are named by the name function (and the key function).
 
-## Names and keys
+## Names, keys and depth
 
-The constructor takes two functions. **`name`** names what the engine derives
-from code and schema: the members of an object, a member written in the place
-of its object (its flattened name), the columns of rows and readers, the names
-of a source of your own. **`key`** names the keys of a dictionary written as an
-object, which are data. Without `key`, keys are named by `name`. A format that
-has a naming policy for members (camel case) gives `key` too, or the policy
-renames data:
+The constructor takes two functions and a number. **`name`** names what the
+engine derives from code and schema: the members of an object, a member
+written in the place of its object (its flattened name), the columns of rows
+and readers, the names of a source of your own. **`key`** names the keys of a
+dictionary written as an object, which are data. Without `key`, keys are named
+by `name`. A format that has a naming policy for members (camel case) gives
+`key` too, or the policy renames data:
 
 ```csharp
 public sealed class CamelCaseTarget : Target<Utf8JsonWriter, JsonEncodedText>
@@ -480,6 +480,32 @@ public sealed class CamelCaseTarget : Target<Utf8JsonWriter, JsonEncodedText>
 ```
 
 `Counts["Mon"]` is `"Mon"` there, and the member `Counts` is `counts`.
+
+**`maxDepth`** is how many objects, collections and dictionaries may be inside
+one another in an item that is written, the item included. It is 1,000 unless
+the target gives another number, and a number below 1 is refused with an
+`ArgumentOutOfRangeException`. An item that goes deeper fails, as a graph that
+contains itself does (see [Limits](#limits)). A target whose trees are deeper
+takes a higher number, and passes the choice on to its callers where they
+should have it:
+
+```csharp
+public sealed class XmlTarget : Target<XmlWriter, string>
+{
+    public XmlTarget(int maxDepth = 1_000)
+        : base(name => name, maxDepth: maxDepth)
+    {
+        // ...
+    }
+}
+```
+
+The number belongs to the target: it is a constant of every method the target
+compiles, also those for rows and for a source of your own written through it,
+so it costs nothing when an item is written, and two targets with different
+numbers share no method. A level needs stack, and a high number does not give
+a thread more of it: where the stack would run out first, the write fails with
+the same message.
 
 ## A CSV target
 
@@ -951,8 +977,12 @@ source without `Names`, a table, which is many items).
   its own enumerator.
 - **Compiling takes a lock** in the target, once for each type, and is safe
   from many threads. A hit does not take one.
-- **A graph is checked for depth** at the entry of each object's method, not for
-  each value.
+- **A graph is checked for depth** at the entry of the method of each object,
+  collection and dictionary, not for each value: the method is handed how deep
+  it is and compares that with the target's limit, which is a constant of the
+  method whatever number the target was given. The stack is looked at as well:
+  for the outermost item and at every 16th level, and on every level of an
+  object of more than 16 values, whose method takes more of the stack.
 
 ## Limits
 
@@ -963,10 +993,30 @@ source without `Names`, a table, which is many items).
   first (see [Folding](folding.md)) and writing those.
 - **Static types**, except for `object`. A member declared as a base class is
   written as that class.
-- **No cycles.** A graph that contains itself fails with an
-  `InvalidOperationException`: "The objects are nested too deep to write. A
-  graph with a cycle cannot be written." The same happens to a graph that is
-  only very deep.
+- **No cycles, and 1,000 levels unless the target says otherwise.** A graph
+  that contains itself fails with an `InvalidOperationException`: "The objects
+  are nested too deep to write. A graph with a cycle cannot be written." The
+  same happens to a graph that is only very deep: more than 1,000 objects,
+  collections and dictionaries inside one another, or more than the `maxDepth`
+  the target gave its constructor (see
+  [Names, keys and depth](#names-keys-and-depth)). The levels are counted from
+  each item that `Write` or `WriteAll` writes, the item included; a single
+  value is no level, and neither is the collection that `WriteAll` writes
+  around its items. The limit is the same on every runtime and for every size
+  of stack: as many levels as it says are written, the next one fails, and
+  nothing of it is given to the writer. Where the stack would run out before
+  that (a thread with a small stack, a write that begins deep in one, a limit
+  higher than the stack holds) the write fails with the same message. That is
+  a safeguard and not a promise: a method asks the runtime whether what is
+  left of the stack is sufficient
+  (`RuntimeHelpers.EnsureSufficientExecutionStack`), and it asks once it has
+  been entered, so a stack that cannot hold the method of one very large
+  object (tens of kilobytes for an object of 1,000 values) runs out all the
+  same. A failure that passes a row on its way out is reported by the row,
+  as any failure in a row is: the exception names the column, and this one is
+  the innermost. An item of a source of your own reports it in the same way,
+  through the source's `Failed`, naming the value. A write that a put starts
+  with `Mapper.Write` counts from its own item.
 - **Names and what is skipped are the target's say.** A target renames or skips
   the members of an object by overriding `NameOf` and `Includes`; the engine
   knows no attribute for it. The columns of a row, the keys of a dictionary and
@@ -985,10 +1035,10 @@ source without `Names`, a table, which is many items).
   `CultureInfo`, `Uri`, and anything else with readable properties that is not
   a number, text, date, `Guid` or the like. They are written as objects of
   their properties, so a `Type` or `CultureInfo` member fails: its properties
-  lead back to it (the message about a cycle, or the writer's own limit on
-  depth) or raise an error of their own. A relative `Uri` fails because it has
-  no `AbsolutePath`. Register a conversion to text for the type
-  (`Mapper.AddConversion`, rule 3) where such a member is wanted.
+  lead back to it (the message about a cycle, or that of a writer whose own
+  limit on depth is reached first) or raise an error of their own. A relative
+  `Uri` fails because it has no `AbsolutePath`. Register a conversion to text
+  for the type (`Mapper.AddConversion`, rule 3) where such a member is wanted.
 - **No async form** in `Target` itself: `Mapper.WriteAllAsync` is asynchronous
   for a reader or an async sequence where the output is (`Json.To(stream)` is),
   and no writer of CSV of the library's own: a target of your own writes it.

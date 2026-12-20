@@ -132,7 +132,9 @@ internal sealed record DictionaryWrite(Type Type, bool Named, MapSource Source, 
 /// <summary>
 /// The compiled method for one type in one context, held by the code that
 /// calls it: the holder is made before the method, so that a type that
-/// contains itself can refer to its own method.
+/// contains itself can refer to its own method. The method takes the item,
+/// the writer, the name where the item is written under one, and last how
+/// many objects, collections and dictionaries the item is inside.
 /// </summary>
 internal abstract class WriterMethod
 {
@@ -144,6 +146,12 @@ internal abstract class WriterMethod
 
     /// <summary>The <c>Invoke</c> of the method's delegate type.</summary>
     public abstract MethodInfo Invoke { get; }
+
+    /// <summary>
+    /// The method with the form of it that starts a write, a <see cref="WriteStart{TItem, TWriter}"/> in a box:
+    /// made the first time it is asked for, and the same one from then on.
+    /// </summary>
+    public object? Start;
 
     /// <summary>
     /// What the method for an element or a value leaves out. Only what that
@@ -175,4 +183,36 @@ internal sealed class WriterMethod<TDelegate> : WriterMethod where TDelegate : D
     public override MethodInfo Invoke => InvokeMethod;
 
     public override void Set(Delegate method) => Method = (TDelegate)method;
+}
+
+/// <summary>
+/// A method that writes an item at a depth, and the form of it that a caller outside the compiled methods is
+/// given, which starts a write: the item is the outermost, at depth 0.
+/// </summary>
+internal readonly struct WriteStart<TItem, TWriter>
+{
+    /// <summary>The method, and a form that starts a write made for it.</summary>
+    /// <param name="method">Writes an item that is inside as many objects, collections and dictionaries as its last argument says.</param>
+    public WriteStart(Action<TItem, TWriter, int> method)
+        : this(method, new Outermost(method).Write)
+    {
+    }
+
+    /// <summary>The two forms of a method that are held already, as those of an item type that both take.</summary>
+    public WriteStart(Action<TItem, TWriter, int> method, Action<TItem, TWriter> top)
+    {
+        Method = method;
+        Top = top;
+    }
+
+    /// <summary>The method, for what passes the depth on or starts a write of its own.</summary>
+    public Action<TItem, TWriter, int> Method { get; }
+
+    /// <summary>The method as one that writes an outermost item.</summary>
+    public Action<TItem, TWriter> Top { get; }
+
+    private sealed class Outermost(Action<TItem, TWriter, int> method)
+    {
+        public void Write(TItem item, TWriter writer) => method(item, writer, 0);
+    }
 }

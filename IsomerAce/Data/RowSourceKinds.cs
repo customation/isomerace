@@ -42,6 +42,19 @@ internal static class RowSourceKinds
     private static Action<TSource, TTarget> FillWithCast<TBase, TSource, TTarget>(Action<TBase, TTarget> fill)
         => (source, target) => fill((TBase)(object)source!, target);
 
+    /// <summary>As <see cref="Adapt"/>, for the function that writes one item at a depth.</summary>
+    private static Action<TSource, TWriter, int> AdaptWrite<TBase, TSource, TWriter>(Action<TBase, TWriter, int> write)
+        => (object)write as Action<TSource, TWriter, int> ?? WriteWithCast<TBase, TSource, TWriter>(write);
+
+    private static Action<TSource, TWriter, int> WriteWithCast<TBase, TSource, TWriter>(Action<TBase, TWriter, int> write)
+        => (source, writer, depth) => write((TBase)(object)source!, writer, depth);
+
+    /// <summary>As <see cref="AdaptWrite"/>, for a method that is held with the form of it that starts a write.</summary>
+    private static WriteStart<TSource, TWriter> AdaptStart<TBase, TSource, TWriter>(WriteStart<TBase, TWriter> start)
+        => (object)start.Method is Action<TSource, TWriter, int> method
+            ? new(method, (Action<TSource, TWriter>)(object)start.Top)
+            : new(WriteWithCast<TBase, TSource, TWriter>(start.Method));
+
     /// <summary>As <see cref="Adapt"/>, for the function that writes every item and counts them.</summary>
     private static Func<TSource, TWriter, long> AdaptCount<TBase, TSource, TWriter>(Func<TBase, TWriter, long> write)
         => (object)write as Func<TSource, TWriter, long> ?? ((source, writer) => write((TBase)(object)source!, writer));
@@ -87,17 +100,17 @@ internal static class RowSourceKinds
         public override Func<TSource, TTarget> For<TSource, TTarget>(TSource sample)
             => Adapt<DataRow, TSource, TTarget>(RowMappers<TTarget>.For(((DataRow)(object)sample!).Table));
 
-        public override Action<TSource, TWriter>? WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
-            => AdaptFill<DataRow, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).Write);
+        public override Action<TSource, TWriter, int>? WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
+            => AdaptWrite<DataRow, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).Write);
 
         /// <summary>Rows in a sequence mostly come from one table: its method is kept while the table stays the same.</summary>
-        public override Action<TSource, TWriter>? WriteSession<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
-            => AdaptFill<DataRow, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).RowSession());
+        public override Action<TSource, TWriter, int>? WriteSession<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
+            => AdaptWrite<DataRow, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).RowSession());
 
-        public override Action<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
+        public override WriteStart<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
         {
-            Action<DataRow, TWriter> write = RowWriters<TWriter, TName>.Of(table).RowFor(((DataRow)(object)sample!).Table);
-            return AdaptFill<DataRow, TSource, TWriter>(write);
+            WriteStart<DataRow, TWriter> write = RowWriters<TWriter, TName>.Of(table).RowFor(((DataRow)(object)sample!).Table);
+            return AdaptStart<DataRow, TSource, TWriter>(write);
         }
 
         public override WritePlan WritePlanFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
@@ -151,12 +164,12 @@ internal static class RowSourceKinds
 
         public override Func<TSource, TTarget> For<TSource, TTarget>(TSource sample) => throw NoMethodForMany("A DataTable");
 
-        public override Action<TSource, TWriter>? WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table) => null;
+        public override Action<TSource, TWriter, int>? WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table) => null;
 
         public override Func<TSource, TWriter, long> WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
             => AdaptCount<DataTable, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).WriteAll);
 
-        public override Action<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
+        public override WriteStart<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
             => throw NoMethodForMany("A DataTable");
 
         public override WritePlan WritePlanFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
@@ -200,12 +213,12 @@ internal static class RowSourceKinds
 
         public override Func<TSource, TTarget> For<TSource, TTarget>(TSource sample) => throw NoMethodForMany("A DataRowCollection");
 
-        public override Action<TSource, TWriter>? WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table) => null;
+        public override Action<TSource, TWriter, int>? WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table) => null;
 
         public override Func<TSource, TWriter, long> WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
             => AdaptCount<DataRowCollection, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).WriteAll);
 
-        public override Action<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
+        public override WriteStart<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
             => throw NoMethodForMany("A DataRowCollection");
 
         public override WritePlan WritePlanFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
@@ -314,13 +327,13 @@ internal static class RowSourceKinds
                 ? Adapt<DbDataReader, TSource, TTarget>(RowMappers<TTarget>.For(reader))
                 : Adapt<IDataRecord, TSource, TTarget>(RowMappers<TTarget>.ForRecord((IDataRecord)sample!));
 
-        public override Action<TSource, TWriter> WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
+        public override Action<TSource, TWriter, int> WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
         {
             RowWriters<TWriter, TName> writers = RowWriters<TWriter, TName>.Of(table);
 
             return typeof(DbDataReader).IsAssignableFrom(typeof(TSource))
-                ? AdaptFill<DbDataReader, TSource, TWriter>(writers.Write)
-                : AdaptFill<IDataRecord, TSource, TWriter>(writers.Write);
+                ? AdaptWrite<DbDataReader, TSource, TWriter>(writers.Write)
+                : AdaptWrite<IDataRecord, TSource, TWriter>(writers.Write);
         }
 
         public override Func<TSource, TWriter, long>? WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
@@ -349,10 +362,10 @@ internal static class RowSourceKinds
                 : throw WriteKinds.OneItem("A data record that is not a reader"));
         }
 
-        public override Action<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
+        public override WriteStart<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
             => sample is DbDataReader reader
-                ? AdaptFill<DbDataReader, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).ReaderFor(reader))
-                : AdaptFill<IDataRecord, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).RecordFor((IDataRecord)sample!));
+                ? AdaptStart<DbDataReader, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).ReaderFor(reader))
+                : AdaptStart<IDataRecord, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).RecordFor((IDataRecord)sample!));
 
         public override WritePlan WritePlanFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
             => RowWriters<TWriter, TName>.Of(table).PlanOf((IDataRecord)sample!);

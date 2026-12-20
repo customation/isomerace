@@ -237,7 +237,7 @@ internal sealed class OneWritable<TSource, TWriter, TName> : KeptWritable<OneWri
 
     // The method of the target this last wrote through: a target gives the same one each time.
     private Target<TWriter, TName>? _known;
-    private Action<TSource, TWriter>? _write;
+    private Action<TSource, TWriter, int>? _write;
 
     /// <summary>The one kept for this thread, or a new one while that is in use, holding the item.</summary>
     public static OneWritable<TSource, TWriter, TName> Rent(Target<TWriter, TName> target, TSource item)
@@ -252,11 +252,11 @@ internal sealed class OneWritable<TSource, TWriter, TName> : KeptWritable<OneWri
     {
         if (!ReferenceEquals(_known, _target))
         {
-            _write = _target!.For<TSource>();
+            _write = _target!.Method<TSource>();
             _known = _target;
         }
 
-        _write!(_item, writer);
+        _write!(_item, writer, 0);
         return 1;
     }
 

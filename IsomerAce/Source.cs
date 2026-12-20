@@ -52,7 +52,7 @@ public abstract class Source<TItem> : IUserFailures
     private volatile (Type From, Type To, Delegate Function)[] _converts = [];
     private volatile (Type From, Func<Type, Delegate?> Conversion)[] _opens = [];
     private readonly Lock _writesGate = new();
-    private readonly ConditionalWeakTable<object, Delegate> _writes = new();
+    private readonly ConditionalWeakTable<object, object> _writes = new();
     private readonly ConcurrentDictionary<Type, Delegate> _roots = new();
     private readonly ConcurrentDictionary<Type, Delegate> _elements = new();
     private readonly bool _includes;
@@ -420,20 +420,28 @@ public abstract class Source<TItem> : IUserFailures
     public Action<TItem, TWriter> For<TWriter, TName>(Target<TWriter, TName> target)
     {
         ArgumentNullException.ThrowIfNull(target);
+        return StartFor(target).Top;
+    }
 
-        if (_writes.TryGetValue(target, out Delegate? made))
+    /// <summary>
+    /// The compiled method that writes an item through <paramref name="target"/> at a depth, with the
+    /// form of it that starts a write, which is what <see cref="For{TWriter, TName}"/> gives.
+    /// </summary>
+    internal WriteStart<TItem, TWriter> StartFor<TWriter, TName>(Target<TWriter, TName> target)
+    {
+        if (_writes.TryGetValue(target, out object? made))
         {
-            return (Action<TItem, TWriter>)made;
+            return (WriteStart<TItem, TWriter>)made;
         }
 
         // Compiled outside the lock: it may take other locks, and two threads that compile it once each make equal methods.
-        Action<TItem, TWriter> write = target.ForSource(this);
+        WriteStart<TItem, TWriter> write = new(target.ForSource(this));
 
         lock (_writesGate)
         {
             if (_writes.TryGetValue(target, out made))
             {
-                return (Action<TItem, TWriter>)made;
+                return (WriteStart<TItem, TWriter>)made;
             }
 
             _writes.Add(target, write);

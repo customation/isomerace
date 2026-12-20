@@ -74,11 +74,11 @@ internal sealed class InputKind : SourceKind
 
     public override Func<TSource, TTarget> For<TSource, TTarget>(TSource sample) => One<TSource, TTarget>();
 
-    public override Action<TSource, TWriter> WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table) => throw NotWritten();
+    public override Action<TSource, TWriter, int> WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table) => throw NotWritten();
 
     public override Func<TSource, TWriter, long> WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table) => throw NotWritten();
 
-    public override Action<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
+    public override WriteStart<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
         => throw NotWritten();
 
     public override WritePlan WritePlanFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample) => throw NotWritten();

@@ -60,9 +60,12 @@ namespace IsomerAce;
 /// </para>
 /// <para>
 /// Types are the static types the source declares, except for
-/// <see cref="object"/>. A graph with a cycle cannot be written: it fails with
-/// an <see cref="InvalidOperationException"/>. <typeparamref name="TWriter"/>
-/// should be a class: a struct is passed by value to every put.
+/// <see cref="object"/>. A graph with a cycle cannot be written, and neither
+/// can one with more objects, collections and dictionaries inside one another
+/// than the limit the constructor takes, which is 1,000 unless another is
+/// given: it fails with an <see cref="InvalidOperationException"/>.
+/// <typeparamref name="TWriter"/> should be a class: a struct is passed by
+/// value to every put.
 /// </para>
 /// </remarks>
 /// <typeparam name="TWriter">What is written to: a <c>Utf8JsonWriter</c>, a line of a file, a cursor over a dictionary.</typeparam>
@@ -87,18 +90,40 @@ public abstract class Target<TWriter, TName>
     /// or reader): a key beyond those is named again each time it is written. Null: keys are named by
     /// <paramref name="name"/>.
     /// </param>
+    /// <param name="maxDepth">
+    /// How many objects, collections and dictionaries may be inside one another in an item that is
+    /// written, the item included: 1,000 unless another number is given. A single value is no level,
+    /// and neither is the collection that <see cref="Mapper.WriteAll{TSource, TResult}"/> writes around
+    /// its items. An item that goes deeper, which a graph with a cycle always does, fails with an
+    /// <see cref="InvalidOperationException"/> when the first level beyond the limit is reached, before
+    /// anything of that level is written. The number is a constant of the methods the target compiles.
+    /// </param>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
-    protected Target(Func<string, TName> name, Func<string, TName>? key = null)
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxDepth"/> is less than 1.</exception>
+    protected Target(Func<string, TName> name, Func<string, TName>? key = null, int maxDepth = WriteGuard.DefaultMaxDepth)
     {
         ArgumentNullException.ThrowIfNull(name);
+
+        if (maxDepth < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxDepth), maxDepth, $"{nameof(maxDepth)} ('{maxDepth}') must be at least 1.");
+        }
+
         _name = name;
         _key = key ?? name;
+        MaxDepth = maxDepth;
         Writes = new TargetWrites<TWriter, TName>(GetType());
         _table = new WriteTable<TWriter, TName>(this, null);
     }
 
     /// <summary>What the target can write.</summary>
     internal TargetWrites<TWriter, TName> Writes { get; }
+
+    /// <summary>
+    /// How many objects, collections and dictionaries may be inside one another in an item the target
+    /// writes: what every method compiled for the target compares its depth with.
+    /// </summary>
+    internal int MaxDepth { get; }
 
     /// <summary>A name as the puts take it, for what the engine derives from code and schema.</summary>
     internal TName DerivedName(string text) => _name(text);
@@ -347,8 +372,14 @@ public abstract class Target<TWriter, TName>
     /// each call; <see cref="For{TSource}(TSource)"/> looks it up once.
     /// </summary>
     /// <exception cref="InvalidOperationException">A value has no put that takes it, a source does not know its values before an item is read, or the source holds many items.</exception>
-    public Action<TSource, TWriter> For<TSource>()
-        => ((WriterMethod<Action<TSource, TWriter>>)_table.Method(typeof(TSource), named: false)).Method!;
+    public Action<TSource, TWriter> For<TSource>() => _table.Start<TSource>().Top;
+
+    /// <summary>
+    /// The compiled method <see cref="For{TSource}()"/> gives, as the engine calls it: with how many
+    /// objects, collections and dictionaries the item is inside, which is 0 for what starts a write.
+    /// </summary>
+    internal Action<TSource, TWriter, int> Method<TSource>()
+        => ((WriterMethod<Action<TSource, TWriter, int>>)_table.Method(typeof(TSource), named: false)).Method!;
 
     /// <summary>
     /// The compiled method that writes a <typeparamref name="TSource"/>, where
@@ -382,7 +413,7 @@ public abstract class Target<TWriter, TName>
     /// <param name="sample">An item of the shape that is written: the reader on its result, a row of its table.</param>
     /// <exception cref="ArgumentNullException">The type does not say what it holds and <paramref name="sample"/> is null.</exception>
     /// <exception cref="InvalidOperationException">A value has no put that takes it, a source does not know its values before an item is read, or the source holds many items.</exception>
-    public Action<TSource, TWriter> For<TSource>(TSource sample) => _table.ForSample(sample);
+    public Action<TSource, TWriter> For<TSource>(TSource sample) => _table.ForSample(sample).Top;
 
     /// <summary>
     /// The names a written <typeparamref name="TSource"/> gives, in order, as
@@ -416,8 +447,8 @@ public abstract class Target<TWriter, TName>
 
     /// <summary>The method for items of a source that is not registered, compiled if it is not yet.</summary>
     /// <param name="source">The source the items are read through, here and in the objects of its own item type.</param>
-    internal Action<TItem, TWriter> ForSource<TItem>(Source<TItem> source)
-        => ((WriterMethod<Action<TItem, TWriter>>)TableOf(source).Method(typeof(TItem), named: false)).Method!;
+    internal Action<TItem, TWriter, int> ForSource<TItem>(Source<TItem> source)
+        => ((WriterMethod<Action<TItem, TWriter, int>>)TableOf(source).Method(typeof(TItem), named: false)).Method!;
 
     /// <summary>What is written of the items of a source that is not registered.</summary>
     internal WritePlan PlanFor<TItem>(Source<TItem> source) => TableOf(source).Method(typeof(TItem), named: false).Plan!;
@@ -425,15 +456,15 @@ public abstract class Target<TWriter, TName>
     /// <summary>A table of its own for a source that is not registered, so that an item inside an item is read through the same source.</summary>
     private WriteTable<TWriter, TName> TableOf<TItem>(Source<TItem> source) => new(this, (typeof(TItem), () => source.Begin(new CompileScope())));
 
-    /// <summary>Every item through <paramref name="write"/>, as a collection without a name; how many there were.</summary>
-    internal long WriteItems<TItem>(IEnumerable<TItem> items, TWriter writer, Action<TItem, TWriter> write)
+    /// <summary>Every item through <paramref name="write"/>, each at depth 0, as a collection without a name; how many there were.</summary>
+    internal long WriteItems<TItem>(IEnumerable<TItem> items, TWriter writer, Action<TItem, TWriter, int> write)
     {
         _table.BeginItems(writer);
         long count = 0;
 
         foreach (TItem item in items)
         {
-            write(item, writer);
+            write(item, writer, 0);
             count++;
         }
 
@@ -481,14 +512,14 @@ public abstract class Target<TWriter, TName>
     private async Task<long> WriteRowsAsync(DbDataReader reader, TWriter writer, Func<TWriter, CancellationToken, ValueTask> written,
         CancellationToken cancellationToken)
     {
-        Action<DbDataReader, TWriter> write = For(reader);
+        Action<DbDataReader, TWriter, int> write = _table.ForSample(reader).Method;
         _table.BeginItems(writer);
         long count = 0;
 
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            write(reader, writer);
+            write(reader, writer, 0);
             count++;
             await written(writer, cancellationToken).ConfigureAwait(false);
         }
@@ -506,7 +537,8 @@ public abstract class Target<TWriter, TName>
         CancellationToken cancellationToken)
     {
         // A type that says what it holds is compiled now, so that one that cannot be written fails before anything is; any other waits for the first item.
-        Action<T, TWriter>? write = TryFor(out Action<T, TWriter>? known) ? known : _table.Session<T>();
+        Action<T, TWriter, int> known = Method<T>();
+        Action<T, TWriter, int>? write = _table.NeedsSample(typeof(T)) ? _table.Session<T>() : known;
         _table.BeginItems(writer);
         long count = 0;
 
@@ -515,8 +547,8 @@ public abstract class Target<TWriter, TName>
             cancellationToken.ThrowIfCancellationRequested();
 
             // An object is written as the class it is, so a sequence of them can hold items of any class.
-            write ??= typeof(T) == typeof(object) ? For<T>() : For(item);
-            write(item, writer);
+            write ??= typeof(T) == typeof(object) ? known : _table.ForSample(item).Method;
+            write(item, writer, 0);
             count++;
             await written(writer, cancellationToken).ConfigureAwait(false);
         }

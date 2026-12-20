@@ -516,7 +516,7 @@ Mapper.Write(order, Json.ToText(JsonTarget.Web));
 
 ### Options
 
-`new JsonTarget(naming, enumNames, omitNulls, encoder)`:
+`new JsonTarget(naming, enumNames, omitNulls, encoder, maxDepth)`:
 
 - **`naming`** is a `JsonNamingPolicy` that changes every name; `null` leaves
   them as they are.
@@ -528,6 +528,11 @@ Mapper.Write(order, Json.ToText(JsonTarget.Web));
 - **`encoder`** escapes names and values. The default is
   `JavaScriptEncoder.Default`, which escapes `<`, `>` and every character
   outside basic Latin.
+- **`maxDepth`** is how many objects, arrays and dictionaries may be inside
+  one another in an item that is written, the item included. The default is
+  1,000, which `JsonTarget.Default` and `JsonTarget.Web` have; a number below
+  1 throws an `ArgumentOutOfRangeException`. What happens beyond it is under
+  **Depth** [below](#the-same-text-as-jsonserializer).
 
 ```csharp
 Ticket ticket = new() { Id = 1, Status = Status.Paid, Rights = Rights.Read | Rights.Write };
@@ -537,6 +542,9 @@ Mapper.Write(ticket, Json.ToText(new JsonTarget(null, enumNames: true)));  // {"
 Mapper.Write(order, Json.ToText(new JsonTarget(JsonNamingPolicy.CamelCase, omitNulls: true)));   // no "placed"
 Mapper.Write("a<b>ø", Json.ToText(new JsonTarget(null, encoder: JavaScriptEncoder.UnsafeRelaxedJsonEscaping)));   // "a<b>ø"
 Mapper.Write("a<b>ø", Json.ToText());                                      // "a\u003Cb\u003E\u00F8"
+
+JsonTarget deep = new(JsonNamingPolicy.CamelCase, maxDepth: 5_000);
+string text = Mapper.Write(tree, Json.ToText(deep));                        // a tree of up to 5,000 levels
 ```
 
 Make one target and keep it. It holds the methods it compiled, one for each
@@ -612,8 +620,34 @@ Where it ends:
 - **No indentation, and no `JsonSerializerOptions`.** For indented output make
   a `Utf8JsonWriter` with `new JsonWriterOptions { Indented = true }` and call
   `Mapper.Write(item, JsonTarget.Default.To(writer))`.
-- **Depth.** The writer allows 1,000 levels of nesting, `JsonSerializer` 64
-  unless told otherwise.
+- **Depth.** 1,000 objects, arrays and dictionaries inside one another are
+  written, where `JsonSerializer` writes 64 unless told otherwise; a target
+  made with `maxDepth` writes that many. The next level fails as it does for
+  [every target](targets.md#limits), and so does a graph that contains itself:
+  an `InvalidOperationException`, "The objects are nested too deep to write. A
+  graph with a cycle cannot be written." That holds for every form that makes
+  its own writer (`Json.ToText`, `Json.ToUtf8`, `Json.To(stream)`,
+  `Json.To(bufferWriter)`), with `Write`, `WriteAll` and `WriteAllAsync`
+  alike: an item of `WriteAll` may be as deep as an item of `Write`, since
+  the array around the items is no level. `Utf8JsonWriter` has a limit of its
+  own (`JsonWriterOptions.MaxDepth`, 1,000 unless it is set) and counts that
+  array, so the writers the forms make are given one level more than the
+  target's `maxDepth`, and the limit a caller meets is the target's. A
+  `JsonElement` is the exception: it is a single value to the target, so the
+  levels inside it are counted by the writer alone, which refuses the one
+  beyond `maxDepth` + 1 with a message of its own. A writer
+  you make and hand to `target.To(writer)` keeps the limit of its own options,
+  whatever the target was given: it refuses the level beyond its `MaxDepth`
+  with a message of its own, about its maximum depth. With the default options
+  that is level 1,001, and the array of `WriteAll` is one of its levels, so an
+  item of `WriteAll` that is 1,000 levels deep is refused. Give such a writer
+  a `MaxDepth` above the target's `maxDepth` where the target's limit is the
+  one that should hold. A level needs stack, and a higher limit does
+  not give a thread more of it: where the stack is nearly full the write fails
+  with the library's message, whatever the limit. Measured on Windows with a
+  stack of 1 MB, objects inside one another 5,000 deep are written on .NET 8
+  and .NET 10, and 2,000 deep on .NET Framework, which holds back half of the
+  stack; a deeper tree wants a thread made with a larger stack.
 - **A write that fails** (NaN, a value no put takes, a sequence that throws)
   sends nothing more: what the writer still held is dropped, and the failure
   that is thrown is the one that happened, also where the stream itself has

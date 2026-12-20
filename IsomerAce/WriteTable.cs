@@ -16,6 +16,8 @@ internal sealed class WriteScope
 /// The compiled methods of a target, one per type and context. A target has
 /// one for everything it writes; an unregistered source has one of its own,
 /// so that its item type is read through that source and not the registry.
+/// A table is of one target, and every method it compiles has that target's
+/// limit on depth as a constant: targets with different limits share no method.
 /// </summary>
 /// <remarks>
 /// A hit takes no lock. A method is compiled under the lock, together with the
@@ -124,8 +126,9 @@ internal sealed class WriteTable<TWriter, TName>
 
     /// <summary>
     /// The method that writes a <paramref name="type"/> in a context: compiled
-    /// if it is not yet, and kept. Its type is <c>Action&lt;T, TWriter&gt;</c>
-    /// without a name and <c>Action&lt;T, TWriter, TName&gt;</c> with one.
+    /// if it is not yet, and kept. Its type is <c>Action&lt;T, TWriter, int&gt;</c>
+    /// without a name and <c>Action&lt;T, TWriter, TName, int&gt;</c> with one: the
+    /// last argument is how many objects, collections and dictionaries the item is inside.
     /// </summary>
     public WriterMethod Method(Type type, bool named)
     {
@@ -174,8 +177,8 @@ internal sealed class WriteTable<TWriter, TName>
         }
 
         Type delegateType = named
-            ? typeof(Action<,,>).MakeGenericType(type, typeof(TWriter), typeof(TName))
-            : typeof(Action<,>).MakeGenericType(type, typeof(TWriter));
+            ? typeof(Action<,,,>).MakeGenericType(type, typeof(TWriter), typeof(TName), typeof(int))
+            : typeof(Action<,,>).MakeGenericType(type, typeof(TWriter), typeof(int));
 
         if (!named && !IsSource(type) && type != typeof(object) && WriteKinds.IsKind(type))
         {
@@ -189,9 +192,12 @@ internal sealed class WriteTable<TWriter, TName>
         scope.Made[(type, named)] = method;
         WritePlan plan = new WritePlanner<TWriter, TName>(this, scope).Plan(type, named);
         method.Plan = plan;
-        method.Set(PlanEmitter.Write(plan, typeof(TWriter), typeof(TName), this));
+        method.Set(PlanEmitter.Write(plan, typeof(TWriter), typeof(TName), this, _target.MaxDepth));
         return method;
     }
+
+    /// <summary>The depth of a collection whose elements are the outermost items: one before theirs, which is 0.</summary>
+    private const int Around = -1;
 
     /// <summary>The class of an item declared as an object, which is what it is written as.</summary>
     private static Type ClassOf(object item)
@@ -200,14 +206,33 @@ internal sealed class WriteTable<TWriter, TName>
     /// <summary>The method for an item declared as an object: it writes the item as the class it turns out to have.</summary>
     private WriterMethod ByClass()
     {
-        WriterMethod method = WriterMethod.Create(typeof(Action<object, TWriter>));
-        method.Set((Action<object, TWriter>)WriteElement);
+        WriterMethod method = WriterMethod.Create(typeof(Action<object, TWriter, int>));
+        method.Set((Action<object, TWriter, int>)WriteElement);
         return method;
+    }
+
+    /// <summary>
+    /// The method that writes a <typeparamref name="TSource"/> without a name, with the form of it that
+    /// starts a write: made once for the method, so the same each time.
+    /// </summary>
+    public WriteStart<TSource, TWriter> Start<TSource>()
+    {
+        WriterMethod<Action<TSource, TWriter, int>> method = (WriterMethod<Action<TSource, TWriter, int>>)Method(typeof(TSource), named: false);
+
+        if (method.Start is not { } start)
+        {
+            // Two threads may each make one: the first that is kept is the one both give.
+            object made = new WriteStart<TSource, TWriter>(method.Method!);
+            start = Interlocked.CompareExchange(ref method.Start, made, null) ?? made;
+        }
+
+        return (WriteStart<TSource, TWriter>)start;
     }
 
     /// <summary>
     /// The method that writes every item a <typeparamref name="TSource"/>
     /// holds, as a collection without a name, and gives how many there were: made once, and kept.
+    /// It starts a write: what it calls is at depth 0.
     /// </summary>
     /// <exception cref="InvalidOperationException">The source is one item.</exception>
     public Func<TSource, TWriter, long> Many<TSource>()
@@ -261,7 +286,7 @@ internal sealed class WriteTable<TWriter, TName>
 
                 foreach (object? item in items)
                 {
-                    WriteElement(item, writer);
+                    WriteElement(item, writer, 0);
                     count++;
                 }
 
@@ -291,23 +316,25 @@ internal sealed class WriteTable<TWriter, TName>
     /// <summary>
     /// A sequence through the method compiled for its type, and how many elements it held: counted
     /// without a second enumeration where the sequence knows its count, else as its elements pass.
+    /// The sequence is what is around the items and no level of theirs: its method is given the depth
+    /// before the outermost, so that each item is at depth 0, as an item written one at a time is.
     /// </summary>
     private Func<TSource, TWriter, long> Counted<TSource, TElement>() where TSource : IEnumerable<TElement>
     {
-        Action<TSource, TWriter> write = ((WriterMethod<Action<TSource, TWriter>>)Method(typeof(TSource), named: false)).Method!;
-        Action<IEnumerable<TElement>, TWriter>? passing = null;
+        Action<TSource, TWriter, int> write = ((WriterMethod<Action<TSource, TWriter, int>>)Method(typeof(TSource), named: false)).Method!;
+        Action<IEnumerable<TElement>, TWriter, int>? passing = null;
 
         return (items, writer) =>
         {
             if (items.TryGetNonEnumeratedCount(out int count))
             {
-                write(items, writer);
+                write(items, writer, Around);
                 return count;
             }
 
-            passing ??= ((WriterMethod<Action<IEnumerable<TElement>, TWriter>>)Method(typeof(IEnumerable<TElement>), named: false)).Method!;
+            passing ??= ((WriterMethod<Action<IEnumerable<TElement>, TWriter, int>>)Method(typeof(IEnumerable<TElement>), named: false)).Method!;
             CountingSequence<TElement> counted = new(items);
-            passing(counted, writer);
+            passing(counted, writer, Around);
             return counted.Count;
         };
     }
@@ -319,7 +346,7 @@ internal sealed class WriteTable<TWriter, TName>
 
         return (items, writer) =>
         {
-            Action<TElement, TWriter> write = kind.WriteSession<TElement, TWriter, TName>(this) ?? throw WriteKinds.HoldsMany(kind.Name);
+            Action<TElement, TWriter, int> write = kind.WriteSession<TElement, TWriter, TName>(this) ?? throw WriteKinds.HoldsMany(kind.Name);
             BeginItems(writer);
             long count = 0;
 
@@ -328,7 +355,7 @@ internal sealed class WriteTable<TWriter, TName>
                 case List<TElement> list:
                     foreach (TElement item in CollectionsMarshal.AsSpan(list))
                     {
-                        write(item, writer);
+                        write(item, writer, 0);
                     }
 
                     count = list.Count;
@@ -337,7 +364,7 @@ internal sealed class WriteTable<TWriter, TName>
                 case TElement[] array:
                     foreach (TElement item in array)
                     {
-                        write(item, writer);
+                        write(item, writer, 0);
                     }
 
                     count = array.Length;
@@ -346,7 +373,7 @@ internal sealed class WriteTable<TWriter, TName>
                 default:
                     foreach (TElement item in items)
                     {
-                        write(item, writer);
+                        write(item, writer, 0);
                         count++;
                     }
 
@@ -362,23 +389,23 @@ internal sealed class WriteTable<TWriter, TName>
     /// For items of a kind (rows, records), the kind's method for the length of one call, which remembers
     /// the last shape; null for any other type.
     /// </summary>
-    public Action<T, TWriter>? Session<T>()
+    public Action<T, TWriter, int>? Session<T>()
         => typeof(T) != typeof(object) && !IsSource(typeof(T)) && SourceKinds.Find(typeof(T)) is { } kind
             ? kind.WriteSession<T, TWriter, TName>(this)
             : null;
 
     /// <summary>
-    /// The method for the shape <paramref name="sample"/> has, looked up once.
-    /// For a type that says what it holds the sample is not looked at.
+    /// The method for the shape <paramref name="sample"/> has, looked up once, with the form of it that
+    /// starts a write. For a type that says what it holds the sample is not looked at.
     /// </summary>
-    public Action<TSource, TWriter> ForSample<TSource>(TSource sample)
+    public WriteStart<TSource, TWriter> ForSample<TSource>(TSource sample)
     {
         Type type = typeof(TSource);
 
         if (type == typeof(object))
         {
             ArgumentNullException.ThrowIfNull(sample);
-            return (Action<TSource, TWriter>)(object)Runtime(ClassOf(sample)).For(sample);
+            return (WriteStart<TSource, TWriter>)(object)new WriteStart<object, TWriter>(Runtime(ClassOf(sample)).For(sample));
         }
 
         if (!IsSource(type) && SourceKinds.Find(type) is { } kind)
@@ -388,7 +415,7 @@ internal sealed class WriteTable<TWriter, TName>
             return kind.WriteFor<TSource, TWriter, TName>(this, sample);
         }
 
-        return ((WriterMethod<Action<TSource, TWriter>>)Method(type, named: false)).Method!;
+        return Start<TSource>();
     }
 
     /// <summary>What is written for the shape <paramref name="sample"/> has.</summary>
@@ -419,8 +446,8 @@ internal sealed class WriteTable<TWriter, TName>
             : _runtime.GetOrAdd(type, made => (RuntimeWriter<TWriter, TName>)Activator.CreateInstance(
                 typeof(RuntimeWriter<,,>).MakeGenericType(typeof(TWriter), typeof(TName), made), this)!);
 
-    /// <summary>Writes a value that is declared as an object, under a name, as the class it is.</summary>
-    public void WriteNamed(object? value, TWriter writer, TName name)
+    /// <summary>Writes a value that is declared as an object, under a name, as the class it is, at <paramref name="depth"/>.</summary>
+    public void WriteNamed(object? value, TWriter writer, TName name, int depth)
     {
         if (value is null or DBNull || value.GetType() == typeof(object))
         {
@@ -428,14 +455,14 @@ internal sealed class WriteTable<TWriter, TName>
             return;
         }
 
-        Runtime(value.GetType()).Named(value, writer, name);
+        Runtime(value.GetType()).Named(value, writer, name, depth);
     }
 
     /// <summary>
     /// As <see cref="WriteNamed"/>, for the value of a member of an object: a
     /// null is left out where the target does not write nulls under member names.
     /// </summary>
-    public void WriteMember(object? value, TWriter writer, TName name)
+    public void WriteMember(object? value, TWriter writer, TName name, int depth)
     {
         if (value is null or DBNull || value.GetType() == typeof(object))
         {
@@ -447,11 +474,11 @@ internal sealed class WriteTable<TWriter, TName>
             return;
         }
 
-        Runtime(value.GetType()).Named(value, writer, name);
+        Runtime(value.GetType()).Named(value, writer, name, depth);
     }
 
-    /// <summary>Writes a value that is declared as an object, without a name, as the class it is.</summary>
-    public void WriteElement(object? value, TWriter writer)
+    /// <summary>Writes a value that is declared as an object, without a name, as the class it is, at <paramref name="depth"/>.</summary>
+    public void WriteElement(object? value, TWriter writer, int depth)
     {
         if (value is null or DBNull || value.GetType() == typeof(object))
         {
@@ -459,6 +486,6 @@ internal sealed class WriteTable<TWriter, TName>
             return;
         }
 
-        Runtime(value.GetType()).Element(value, writer);
+        Runtime(value.GetType()).Element(value, writer, depth);
     }
 }
