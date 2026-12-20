@@ -481,41 +481,58 @@ public sealed class DeepCopyDocumentationTests
     {
     }
 
+    /// <remarks>
+    /// Many keys, and most of them lost: a copied key is found where its hash code in the copy leads to the
+    /// place the stored one led to, which a collection that compares no hash codes inside a bucket lets
+    /// happen once in as many keys as it has buckets.
+    /// </remarks>
     [Fact]
-    public void CollectionsPlacedByHashFindNoKeyHashedByIdentityInTheCopy()
+    public void CollectionsPlacedByHashLoseTheKeysHashedByIdentityInTheCopy()
     {
-        Identity key = new();
-        Hashtable table = new() { [key] = "a" };
-        ConcurrentDictionary<Identity, string> concurrent = new() { [key] = "a" };
-        DerivedNames derived = new() { [key] = "a" };
-        ImmutableDictionary<Identity, string> immutable = ImmutableDictionary<Identity, string>.Empty.Add(key, "a");
+        const int Keys = 200;
+        Identity[] keys = [.. Enumerable.Range(0, Keys).Select(_ => new Identity())];
+        Hashtable table = [];
+        ConcurrentDictionary<Identity, string> concurrent = new();
+        DerivedNames derived = [];
+        ImmutableDictionary<Identity, string> immutable = ImmutableDictionary<Identity, string>.Empty;
+
+        foreach (Identity key in keys)
+        {
+            table[key] = "a";
+            concurrent[key] = "a";
+            derived[key] = "a";
+            immutable = immutable.Add(key, "a");
+        }
+
         object[] all = [table, concurrent, derived, immutable];
 
         object[] copy = Mapper<object[]>.DeepCopy(all);
 
-        Assert.Equal("a", table[key]);
-        Assert.Equal("a", concurrent[key]);
-        Assert.Equal("a", derived[key]);
-        Assert.Equal("a", immutable[key]);
+        foreach (Identity key in keys)
+        {
+            Assert.Equal("a", table[key]);
+            Assert.Equal("a", concurrent[key]);
+            Assert.Equal("a", derived[key]);
+            Assert.Equal("a", immutable[key]);
+        }
 
         foreach (object collection in copy)
         {
             int count = ((ICollection)collection).Count;
-            Assert.Equal(1, count);
+            Assert.Equal(Keys, count);
         }
 
         Hashtable tableCopy = (Hashtable)copy[0];
-        object copiedKey = tableCopy.Keys.Cast<object>().Single();
-        Assert.Null(tableCopy[copiedKey]);
+        Assert.InRange(tableCopy.Keys.Cast<object>().Count(key => tableCopy[key] != null), 0, Keys / 2);
 
         ConcurrentDictionary<Identity, string> concurrentCopy = (ConcurrentDictionary<Identity, string>)copy[1];
-        Assert.False(concurrentCopy.ContainsKey(concurrentCopy.Keys.Single()));
+        Assert.InRange(concurrentCopy.Keys.Count(concurrentCopy.ContainsKey), 0, Keys / 2);
 
         DerivedNames derivedCopy = (DerivedNames)copy[2];
-        Assert.False(derivedCopy.ContainsKey(derivedCopy.Keys.Single()));
+        Assert.InRange(derivedCopy.Keys.Count(derivedCopy.ContainsKey), 0, Keys / 2);
 
         ImmutableDictionary<Identity, string> immutableCopy = (ImmutableDictionary<Identity, string>)copy[3];
-        Assert.False(immutableCopy.ContainsKey(immutableCopy.Keys.Single()));
+        Assert.InRange(immutableCopy.Keys.Count(immutableCopy.ContainsKey), 0, Keys / 2);
     }
 
     public sealed class Handles

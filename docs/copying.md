@@ -252,8 +252,10 @@ where it is to be the same. See [a copy with collections of its own](objects.md#
   keep the hash codes they stored. A key whose hash code depends on its own
   identity has another hash code in the copy, so the copy of a `Hashtable`, a
   `ConcurrentDictionary`, a class derived from `Dictionary<,>` or an immutable
-  hash collection with such keys does not find them. Register the collection
-  with `Mapper.CopyWith` and build it from the copies of its keys.
+  hash collection with such keys does not find them, other than by chance
+  where the new hash code leads to the place the stored one led to. Register
+  the collection with `Mapper.CopyWith` and build it from the copies of its
+  keys.
 - **Handles are numbers.** An `IntPtr`, a `GCHandle` or a pointer is copied as
   the number it is. A class that holds a handle object (a `SafeHandle`, a
   `ManualResetEvent`) shares it with the original.
