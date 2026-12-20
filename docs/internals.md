@@ -476,16 +476,16 @@ the other; where only one is there, `ISOMERACE_ONE_SERVER=1` skips them.
 - SQL Server: `ISOMERACE_SQLSERVER`, default the local default instance with Windows authentication.
 - PostgreSQL: `ISOMERACE_POSTGRES`, default a local database, user and password all named `isomerace`.
 
-On GitHub, `.github/workflows/ci.yml` runs all of it on every push and pull
-request, with PostgreSQL and SQL Server started as containers beside the jobs.
+On GitHub, `.github/workflows/ci.yml` runs all of it on every pull request
+and before every release, with PostgreSQL and SQL Server started as containers beside the jobs.
 The SQL Server job runs only where the repository variable
 `ACCEPT_MSSQL_EULA` is `Y`: starting that container accepts Microsoft's
 licence terms for it, which is for the owner of a repository or fork to do.
 
 ## Releasing
 
-`.github/workflows/release.yml` runs on a tag `v<major>.<minor>` (or by hand):
-the whole of CI first, then build, sign the assembly, pack, sign the package,
+`.github/workflows/release.yml` runs on every push to `main` (and on a tag
+`v<major>.<minor>`, or by hand): the whole of CI first, then build, sign the assembly, pack, sign the package,
 verify both signatures on the package itself, and push to
 [nuget.org](https://www.nuget.org/packages/IsomerAce). The
 version is the major and minor from the project file with the run number as

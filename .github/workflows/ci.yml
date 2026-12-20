@@ -2,7 +2,8 @@
 # and SQL Server running as containers beside the jobs.
 #
 # The release workflow calls this one first (workflow_call), so nothing is
-# packed or published unless all of it passes.
+# packed or published unless all of it passes. A push to main starts the
+# release workflow, which is how the tests run on main.
 #
 # The SQL Server job runs only where the repository variable ACCEPT_MSSQL_EULA
 # is Y. Starting Microsoft's SQL Server container accepts its licence terms
@@ -17,8 +18,6 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_call:
 

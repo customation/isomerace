@@ -41,11 +41,14 @@ name: Release
 #         no API key kept anywhere: nuget.org trades the run's own identity for
 #         a key that lives an hour.
 
+# Every push to main is a release. A tag v<major>.<minor> and a run started by
+# hand release the commit they name, which has to be on main.
 on:
-  workflow_dispatch:
   push:
+    branches: [main]
     tags:
       - 'v*'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -84,6 +87,8 @@ jobs:
 
   publish:
     needs: test
+    # In a fork a push to main runs the tests above and stops there.
+    if: github.repository == 'customation/isomerace'
     # Windows, because CodeSignTool for Windows is what is pinned above and
     # because Windows is what can be asked whether an assembly's signature holds.
     runs-on: windows-latest
