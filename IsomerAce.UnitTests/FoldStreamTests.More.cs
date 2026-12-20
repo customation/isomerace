@@ -123,8 +123,8 @@ public sealed partial class FoldStreamTests
         [
             Drain("query", _connection.QueryUnbuffered<T>(sql), shape),
             await DrainAsync("async query", _connection.QueryUnbufferedAsync<T>(sql), shape),
-            Drain("csv", Csv.Read<T>(Text(csv)), shape),
-            await DrainAsync("async csv", Csv.ReadAsync<T>(Text(csv)), shape),
+            Drain("csv", Mapper<T>.Stream(Csv.From(Text(csv))), shape),
+            await DrainAsync("async csv", Mapper<T>.StreamAsync(Csv.From(Text(csv))), shape),
         ];
     }
 
@@ -449,7 +449,7 @@ public sealed partial class FoldStreamTests
         int count = 0;
         bool gone = false;
 
-        foreach (Till till in Csv.Read<Till>(Text(text.ToString())))
+        foreach (Till till in Mapper<Till>.Stream(Csv.From(Text(text.ToString()))))
         {
             if (count < 100)
             {
@@ -492,7 +492,7 @@ public sealed partial class FoldStreamTests
         int count = 0;
         bool gone = false;
 
-        foreach (Tower tower in Csv.Read<Tower>(Text(text.ToString())))
+        foreach (Tower tower in Mapper<Tower>.Stream(Csv.From(Text(text.ToString()))))
         {
             if (count < 100)
             {
@@ -648,23 +648,23 @@ public sealed partial class FoldStreamTests
 
         var mapped = Failure(() =>
         {
-            using CsvReader reader = Csv.Read(Text(folded));
+            using CsvReader reader = Csv.From(Text(folded)).Open();
             Mapper<Order>.MapAll(reader);
         });
 
         Assert.NotNull(mapped.Type);
-        Assert.Equal(mapped, Failure(() => Csv.Read<Order>(Text(folded)).ToList()));
-        Assert.Equal(mapped, await FailureAsync(() => Collect(Csv.ReadAsync<Order>(Text(folded)))));
+        Assert.Equal(mapped, Failure(() => Mapper<Order>.Stream(Csv.From(Text(folded))).ToList()));
+        Assert.Equal(mapped, await FailureAsync(() => Collect(Mapper<Order>.StreamAsync(Csv.From(Text(folded))))));
 
         var mappedFlat = Failure(() =>
         {
-            using CsvReader reader = Csv.Read(Text(flat));
+            using CsvReader reader = Csv.From(Text(flat)).Open();
             Mapper<Line>.MapAll(reader);
         });
 
         Assert.NotNull(mappedFlat.Type);
-        Assert.Equal(mappedFlat, Failure(() => Csv.Read<Line>(Text(flat)).ToList()));
-        Assert.Equal(mappedFlat, await FailureAsync(() => Collect(Csv.ReadAsync<Line>(Text(flat)))));
+        Assert.Equal(mappedFlat, Failure(() => Mapper<Line>.Stream(Csv.From(Text(flat))).ToList()));
+        Assert.Equal(mappedFlat, await FailureAsync(() => Collect(Mapper<Line>.StreamAsync(Csv.From(Text(flat))))));
     }
 
     [Fact]
@@ -903,7 +903,7 @@ public sealed partial class FoldStreamTests
     {
         DisposeProbe stream = Probe(ComesApartFile);
 
-        Assert.Throws<InvalidOperationException>(() => Csv.Read<Order>(stream, leaveOpen: leaveOpen).ToList());
+        Assert.Throws<InvalidOperationException>(() => Mapper<Order>.Stream(Csv.From(stream, leaveOpen: leaveOpen)).ToList());
 
         Assert.Equal(!leaveOpen, stream.Disposed);
     }
@@ -915,7 +915,7 @@ public sealed partial class FoldStreamTests
     {
         DisposeProbe stream = Probe(ComesApartFile);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Collect(Csv.ReadAsync<Order>(stream, leaveOpen: leaveOpen)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Collect(Mapper<Order>.StreamAsync(Csv.From(stream, leaveOpen: leaveOpen))));
 
         Assert.Equal(!leaveOpen, stream.Disposed);
     }
@@ -927,7 +927,7 @@ public sealed partial class FoldStreamTests
     {
         DisposeProbe stream = Probe("Id,Customer,LinesId,LinesProduct\n1,a,10,p\n2,b,BAD,q\n");
 
-        Assert.ThrowsAny<Exception>(() => Csv.Read<Order>(stream, leaveOpen: leaveOpen).ToList());
+        Assert.ThrowsAny<Exception>(() => Mapper<Order>.Stream(Csv.From(stream, leaveOpen: leaveOpen)).ToList());
 
         Assert.Equal(!leaveOpen, stream.Disposed);
     }
@@ -939,7 +939,7 @@ public sealed partial class FoldStreamTests
     {
         DisposeProbe stream = Probe(ComesApartFile);
 
-        using (IEnumerator<Order> orders = Csv.Read<Order>(stream, leaveOpen: leaveOpen).GetEnumerator())
+        using (IEnumerator<Order> orders = Mapper<Order>.Stream(Csv.From(stream, leaveOpen: leaveOpen)).GetEnumerator())
         {
             Assert.True(orders.MoveNext());
             Assert.False(stream.Disposed);
@@ -955,7 +955,7 @@ public sealed partial class FoldStreamTests
     {
         DisposeProbe stream = Probe(ComesApartFile);
 
-        await using (IAsyncEnumerator<Order> orders = Csv.ReadAsync<Order>(stream, leaveOpen: leaveOpen).GetAsyncEnumerator())
+        await using (IAsyncEnumerator<Order> orders = Mapper<Order>.StreamAsync(Csv.From(stream, leaveOpen: leaveOpen)).GetAsyncEnumerator())
         {
             Assert.True(await orders.MoveNextAsync());
             Assert.False(stream.Disposed);
@@ -974,7 +974,7 @@ public sealed partial class FoldStreamTests
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
         {
-            await foreach (Order order in Csv.ReadAsync<Order>(stream, leaveOpen: leaveOpen, cancellationToken: cancel.Token))
+            await foreach (Order order in Mapper<Order>.StreamAsync(Csv.From(stream, leaveOpen: leaveOpen), cancel.Token))
             {
                 await cancel.CancelAsync();
             }

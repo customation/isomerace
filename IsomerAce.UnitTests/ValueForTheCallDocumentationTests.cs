@@ -42,7 +42,7 @@ public sealed class ValueForTheCallDocumentationTests
         Mapper<Step, StepModel>.Configure(map => map
             .Set(model => model.Title, (Step step, Lookups lookups) => lookups.Titles[step.Id]));
 
-        MapperConversions.Add<Activity, Lookups, ActivityModel>(
+        Mapper.AddConversion<Activity, Lookups, ActivityModel>(
             (activity, lookups) => new ActivityModel(activity.Id, lookups.Ranks[activity.Id]));
 
         Lookups lookups = new(
@@ -50,13 +50,13 @@ public sealed class ValueForTheCallDocumentationTests
             new Dictionary<string, int> { ["a1"] = 3 });
         Blueprint blueprint = new() { Steps = [new Step { Id = "s1" }], Activities = [new Activity { Id = "a1" }] };
 
-        BlueprintModel model = Mapper<Blueprint, BlueprintModel>.With(lookups).Map(blueprint);   // Steps and Activities get the same lookups
+        BlueprintModel model = Mapper<BlueprintModel>.With(lookups).Map(blueprint);   // Steps and Activities get the same lookups
 
         Assert.Equal("Draft", model.Steps[0].Title);
         Assert.Equal(new ActivityModel("a1", 3), model.Activities[0]);
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(
-            () => Mapper<Step, StepModel>.Map(new Step { Id = "s1" }));
+            () => Mapper<StepModel>.Map(new Step { Id = "s1" }));
         Assert.Equal(
             "Mapper<Step, StepModel> sets StepModel.Title with a function that needs a Lookups, and this call has no value. Make the call with With(...).",
             error.Message);

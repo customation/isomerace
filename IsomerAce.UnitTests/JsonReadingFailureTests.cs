@@ -92,7 +92,7 @@ public sealed class JsonReadingFailureTests
     /// <summary>The message a failed member has up to the reason the value could not be read.</summary>
     private static string Failure(string json)
     {
-        DataException failure = Assert.Throws<DataException>(() => Source.Read<Scalars>(json));
+        DataException failure = Assert.Throws<DataException>(() => Mapper<Scalars>.Map(Json.From(json, Source)));
         return failure.Message;
     }
 
@@ -198,7 +198,7 @@ public sealed class JsonReadingFailureTests
     [Fact]
     public void TheJsonExceptionIsTheInnerExceptionOfTheFailure()
     {
-        DataException failure = Assert.Throws<DataException>(() => Source.Read<Scalars>("""{"int":"5"}"""));
+        DataException failure = Assert.Throws<DataException>(() => Mapper<Scalars>.Map(Json.From("""{"int":"5"}""", Source)));
 
         Assert.IsType<InvalidOperationException>(failure.InnerException);
     }
@@ -214,7 +214,7 @@ public sealed class JsonReadingFailureTests
     [Fact]
     public void AnElementOfAnArrayThatCannotBeReadNamesTheElementsOwnValue()
     {
-        DataException failure = Assert.Throws<DataException>(() => Source.Read<Outer>("""{"inners":[{"number":1},{"number":"x"}]}"""));
+        DataException failure = Assert.Throws<DataException>(() => Mapper<Outer>.Map(Json.From("""{"inners":[{"number":1},{"number":"x"}]}""", Source)));
 
         Assert.StartsWith("Property 'number' could not be read into Inner.Number (Int32): ", failure.Message);
     }
@@ -222,7 +222,7 @@ public sealed class JsonReadingFailureTests
     [Fact]
     public void AFailureInANestedObjectNamesTheInnermostPropertyOnce()
     {
-        DataException failure = Assert.Throws<DataException>(() => Source.Read<Outer>("""{"inner":{"number":"x"}}"""));
+        DataException failure = Assert.Throws<DataException>(() => Mapper<Outer>.Map(Json.From("""{"inner":{"number":"x"}}""", Source)));
 
         Assert.StartsWith("Property 'number' could not be read into Inner.Number (Int32): ", failure.Message);
         Assert.IsType<InvalidOperationException>(failure.InnerException);
@@ -231,7 +231,7 @@ public sealed class JsonReadingFailureTests
     [Fact]
     public void AValueThatIsNotAnObjectWhereAnObjectIsWantedIsRefused()
     {
-        DataException failure = Assert.Throws<DataException>(() => Source.Read<Scalars>("""{"inner":5}"""));
+        DataException failure = Assert.Throws<DataException>(() => Mapper<Scalars>.Map(Json.From("""{"inner":5}""", Source)));
 
         Assert.Contains("A JSON object is wanted, and this is a JSON number.", failure.Message);
     }
@@ -239,21 +239,21 @@ public sealed class JsonReadingFailureTests
     [Fact]
     public void ARootOfTheWrongKindFails()
     {
-        Assert.Throws<DataException>(() => Source.Read<int>("\"x\""));
-        Assert.Throws<DataException>(() => Source.Read<bool>("1"));
-        Assert.Throws<DataException>(() => Source.Read<List<int>>("5"));
+        Assert.Throws<DataException>(() => Mapper<int>.Map(Json.From("\"x\"", Source)));
+        Assert.Throws<DataException>(() => Mapper<bool>.Map(Json.From("1", Source)));
+        Assert.Throws<DataException>(() => Mapper<List<int>>.Map(Json.From("5", Source)));
     }
 
     [Fact]
     public void MalformedJsonIsAJsonExceptionAsSystemTextJsonGivesIt()
     {
-        Assert.ThrowsAny<JsonException>(() => Source.Read<Scalars>("{"));
-        Assert.ThrowsAny<JsonException>(() => Source.Read<Scalars>("""{"int":}"""));
-        Assert.ThrowsAny<JsonException>(() => Source.Read<Scalars>(""));
-        Assert.ThrowsAny<JsonException>(() => Source.Read<Scalars>("{} x"));
-        Assert.ThrowsAny<JsonException>(() => Source.Read<Scalars>("{} {}"));
-        Assert.ThrowsAny<JsonException>(() => Source.Read<Scalars>("""{"a":1,}"""));
-        Assert.ThrowsAny<JsonException>(() => Source.Read<Scalars>("{\"a\":1} // c"));
+        Assert.ThrowsAny<JsonException>(() => Mapper<Scalars>.Map(Json.From("{", Source)));
+        Assert.ThrowsAny<JsonException>(() => Mapper<Scalars>.Map(Json.From("""{"int":}""", Source)));
+        Assert.ThrowsAny<JsonException>(() => Mapper<Scalars>.Map(Json.From("", Source)));
+        Assert.ThrowsAny<JsonException>(() => Mapper<Scalars>.Map(Json.From("{} x", Source)));
+        Assert.ThrowsAny<JsonException>(() => Mapper<Scalars>.Map(Json.From("{} {}", Source)));
+        Assert.ThrowsAny<JsonException>(() => Mapper<Scalars>.Map(Json.From("""{"a":1,}""", Source)));
+        Assert.ThrowsAny<JsonException>(() => Mapper<Scalars>.Map(Json.From("{\"a\":1} // c", Source)));
     }
 
     [Fact]
@@ -263,41 +263,41 @@ public sealed class JsonReadingFailureTests
         Assert.ThrowsAny<JsonException>(() => Source.Read<Scalars>("{} {}"u8));
         Assert.ThrowsAny<JsonException>(() => Source.Read<Scalars>(""u8));
         Assert.ThrowsAny<JsonException>(() => Source.Read<Scalars>(new byte[] { 0xEF, 0xBB, 0xBF }));
-        Assert.ThrowsAny<JsonException>(() => Source.Read<Scalars>(new MemoryStream("{"u8.ToArray())));
-        Assert.ThrowsAny<JsonException>(() => Source.Read<Scalars>(new MemoryStream()));
+        Assert.ThrowsAny<JsonException>(() => Mapper<Scalars>.Map(Json.From(new MemoryStream("{"u8.ToArray()), Source)));
+        Assert.ThrowsAny<JsonException>(() => Mapper<Scalars>.Map(Json.From(new MemoryStream(), Source)));
     }
 
     [Fact]
     public void ANullRootGivesDefault()
     {
-        Assert.Null(Source.Read<Scalars>("null"));
+        Assert.Null(Mapper<Scalars>.Map(Json.From("null", Source)));
         Assert.Null(Source.Read<Scalars>("null"u8));
-        Assert.Null(Source.Read<Scalars>(new MemoryStream("null"u8.ToArray())));
-        Assert.Equal(0, Source.Read<int>("null"));
-        Assert.Null(Source.Read<int?>("null"));
-        Assert.Null(Source.Read<List<int>>("null"));
-        Assert.Null(Source.Read<string>("null"));
-        Assert.Equal(default, Source.Read<JsonElement>("null"));
+        Assert.Null(Mapper<Scalars>.Map(Json.From(new MemoryStream("null"u8.ToArray()), Source)));
+        Assert.Equal(0, Mapper<int>.Map(Json.From("null", Source)));
+        Assert.Null(Mapper<int?>.Map(Json.From("null", Source)));
+        Assert.Null(Mapper<List<int>>.Map(Json.From("null", Source)));
+        Assert.Null(Mapper<string>.Map(Json.From("null", Source)));
+        Assert.Equal(default, Mapper<JsonElement>.Map(Json.From("null", Source)));
     }
 
     [Fact]
     public void ANullArgumentIsAnArgumentNullException()
     {
-        Assert.Equal("json", Assert.Throws<ArgumentNullException>(() => Source.Read<int>((string)null!)).ParamName);
-        Assert.Equal("utf8", Assert.Throws<ArgumentNullException>(() => Source.Read<int>((Stream)null!)).ParamName);
-        Assert.Equal("json", Assert.Throws<ArgumentNullException>(() => Source.ReadAll<int>((string)null!)).ParamName);
-        Assert.Equal("utf8", Assert.Throws<ArgumentNullException>(() => Source.ReadAll<int>((Stream)null!)).ParamName);
-        Assert.Equal("utf8", Assert.Throws<ArgumentNullException>(() => Source.ReadAllAsync<int>(null!)).ParamName);
-        Assert.Equal("json", Assert.Throws<ArgumentNullException>(() => Json.ReadAll<int>((string)null!)).ParamName);
+        Assert.Equal("json", Assert.Throws<ArgumentNullException>(() => Mapper<int>.Map(Json.From((string)null!, Source))).ParamName);
+        Assert.Equal("utf8", Assert.Throws<ArgumentNullException>(() => Mapper<int>.Map(Json.From((Stream)null!, Source))).ParamName);
+        Assert.Equal("json", Assert.Throws<ArgumentNullException>(() => Mapper<int>.MapAll(Json.From((string)null!, Source))).ParamName);
+        Assert.Equal("utf8", Assert.Throws<ArgumentNullException>(() => Mapper<int>.Stream(Json.From((Stream)null!, Source))).ParamName);
+        Assert.Equal("utf8", Assert.Throws<ArgumentNullException>(() => Mapper<int>.StreamAsync(Json.From((Stream)null!, Source))).ParamName);
+        Assert.Equal("json", Assert.Throws<ArgumentNullException>(() => Mapper<int>.MapAll(Json.From((string)null!))).ParamName);
     }
 
     [Fact]
     public void ATypeThatCannotBeBuiltFromTheSourceIsFoundWhenTheMethodIsMade()
     {
-        Assert.Throws<InvalidOperationException>(() => Source.Read<NoWayIn>("{}"));
-        Assert.Throws<InvalidOperationException>(() => Source.ReadAll<NoWayIn>("[]"));
-        Assert.Throws<InvalidOperationException>(() => Source.ReadAll<NoWayIn>(new MemoryStream("[]"u8.ToArray())));
-        Assert.Throws<InvalidOperationException>(() => Source.ReadAllAsync<NoWayIn>(new MemoryStream("[]"u8.ToArray())));
+        Assert.Throws<InvalidOperationException>(() => Mapper<NoWayIn>.Map(Json.From("{}", Source)));
+        Assert.Throws<InvalidOperationException>(() => Mapper<NoWayIn>.MapAll(Json.From("[]", Source)));
+        Assert.Throws<InvalidOperationException>(() => Mapper<NoWayIn>.Stream(Json.From(new MemoryStream("[]"u8.ToArray()), Source)));
+        Assert.Throws<InvalidOperationException>(() => Mapper<NoWayIn>.StreamAsync(Json.From(new MemoryStream("[]"u8.ToArray()), Source)));
     }
 
     public abstract class NoWayIn

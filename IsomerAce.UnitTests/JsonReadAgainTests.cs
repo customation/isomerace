@@ -5,6 +5,9 @@ using IsomerAce.Json;
 
 namespace IsomerAce.UnitTests;
 
+// Declared here, inside the namespace: the namespace IsomerAce.Json would otherwise be what the name means.
+using Json = IsomerAce.Json.Json;
+
 /// <summary>
 /// A read from the reader that fails is read again from a document, whichever way the JSON came: from text, bytes, a
 /// stream read as one value, or the elements of a stream. What the document gives is the answer, its result or its failure;
@@ -35,13 +38,13 @@ public sealed class JsonReadAgainTests
     {
         byte[] utf8 = Bytes(text);
 
-        yield return ("text", JsonOutcome.Of(() => JsonSource.Default.Read<JsonReaderParityTests.Leaf>(text)));
+        yield return ("text", JsonOutcome.Of(() => Mapper<JsonReaderParityTests.Leaf>.Map(Json.From(text))));
         yield return ("bytes", JsonOutcome.Of(() => JsonSource.Default.Read<JsonReaderParityTests.Leaf>(utf8)));
-        yield return ("stream", JsonOutcome.Of(() => JsonSource.Default.Read<JsonReaderParityTests.Leaf>(new MemoryStream(utf8))));
+        yield return ("stream", JsonOutcome.Of(() => Mapper<JsonReaderParityTests.Leaf>.Map(Json.From(new MemoryStream(utf8)))));
 
         foreach (int block in Blocks)
         {
-            yield return ("stream of " + block, JsonOutcome.Of(() => JsonSource.Default.Read<JsonReaderParityTests.Leaf>(new Blocks(utf8, block))));
+            yield return ("stream of " + block, JsonOutcome.Of(() => Mapper<JsonReaderParityTests.Leaf>.Map(Json.From(new Blocks(utf8, block)))));
         }
     }
 
@@ -50,13 +53,13 @@ public sealed class JsonReadAgainTests
     {
         byte[] utf8 = Bytes(text);
 
-        yield return ("text", JsonOutcome.Of(() => JsonSource.Default.ReadAll<JsonReaderParityTests.Leaf>(text)));
+        yield return ("text", JsonOutcome.Of(() => Mapper<JsonReaderParityTests.Leaf>.MapAll(Json.From(text))));
         yield return ("bytes", JsonOutcome.Of(() => JsonSource.Default.ReadAll<JsonReaderParityTests.Leaf>(utf8)));
 
         foreach (int block in Blocks)
         {
-            yield return ("elements of " + block, JsonOutcome.Of(() => JsonSource.Default.ReadAll<JsonReaderParityTests.Leaf>(new Blocks(utf8, block)).ToList()));
-            yield return ("async elements of " + block, JsonOutcome.Of(() => Collect(JsonSource.Default.ReadAllAsync<JsonReaderParityTests.Leaf>(new Blocks(utf8, block)))));
+            yield return ("elements of " + block, JsonOutcome.Of(() => Mapper<JsonReaderParityTests.Leaf>.Stream(Json.From(new Blocks(utf8, block))).ToList()));
+            yield return ("async elements of " + block, JsonOutcome.Of(() => Collect(Mapper<JsonReaderParityTests.Leaf>.StreamAsync(Json.From(new Blocks(utf8, block))))));
         }
     }
 
@@ -85,9 +88,9 @@ public sealed class JsonReadAgainTests
     [Fact]
     public void TheMessageIsTheOneThePageOfTheDocumentGives()
     {
-        DataException failure = Assert.Throws<DataException>(() => JsonSource.Default.Read<JsonReaderParityTests.Leaf>("""{"id":"x"}"""));
+        DataException failure = Assert.Throws<DataException>(() => Mapper<JsonReaderParityTests.Leaf>.Map(Json.From("""{"id":"x"}""")));
         DataException fromBytes = Assert.Throws<DataException>(() => JsonSource.Default.Read<JsonReaderParityTests.Leaf>("""{"id":"x"}"""u8));
-        DataException fromStream = Assert.Throws<DataException>(() => JsonSource.Default.Read<JsonReaderParityTests.Leaf>(new MemoryStream(Bytes("""{"id":"x"}"""))));
+        DataException fromStream = Assert.Throws<DataException>(() => Mapper<JsonReaderParityTests.Leaf>.Map(Json.From(new MemoryStream(Bytes("""{"id":"x"}""")))));
 
         foreach (DataException error in new[] { failure, fromBytes, fromStream })
         {
@@ -130,14 +133,14 @@ public sealed class JsonReadAgainTests
             Assert.True(value.Contains("Id=1;", StringComparison.Ordinal) && value.Contains("Id=5;", StringComparison.Ordinal) && value.Contains("Id=3;", StringComparison.Ordinal), $"{way}: {outcome}");
         }
 
-        Assert.Equal(5, JsonSource.Default.Read<JsonReaderParityTests.Leaf>("""{"id":"oops","Id":5}""")!.Id);
+        Assert.Equal(5, Mapper<JsonReaderParityTests.Leaf>.Map(Json.From("""{"id":"oops","Id":5}"""))!.Id);
     }
 
     [Fact]
     public void AListIsReadAgainWhole()
     {
         // The second read gives the whole list, with the element that was read again among the others in their places.
-        List<JsonReaderParityTests.Leaf> fromText = JsonSource.Default.ReadAll<JsonReaderParityTests.Leaf>("""[{"id":1},{"id":"x","Id":2},{"id":3,"name":"c"}]""");
+        List<JsonReaderParityTests.Leaf> fromText = Mapper<JsonReaderParityTests.Leaf>.MapAll(Json.From("""[{"id":1},{"id":"x","Id":2},{"id":3,"name":"c"}]"""));
         List<JsonReaderParityTests.Leaf> fromBytes = JsonSource.Default.ReadAll<JsonReaderParityTests.Leaf>("""[{"id":1},{"id":"x","Id":2},{"id":3,"name":"c"}]"""u8);
 
         foreach (List<JsonReaderParityTests.Leaf> list in new[] { fromText, fromBytes })
@@ -165,9 +168,9 @@ public sealed class JsonReadAgainTests
         byte[] markedList = [0xEF, 0xBB, 0xBF, .. Bytes("""[{"id":"oops","Id":5}]""")];
 
         Assert.Equal(5, JsonSource.Default.Read<JsonReaderParityTests.Leaf>(marked)!.Id);
-        Assert.Equal(5, JsonSource.Default.Read<JsonReaderParityTests.Leaf>(new MemoryStream(marked))!.Id);
+        Assert.Equal(5, Mapper<JsonReaderParityTests.Leaf>.Map(Json.From(new MemoryStream(marked)))!.Id);
         Assert.Equal(5, JsonSource.Default.ReadAll<JsonReaderParityTests.Leaf>(markedList)[0].Id);
-        Assert.Equal(5, JsonSource.Default.ReadAll<JsonReaderParityTests.Leaf>(new Blocks(markedList, 3)).Single().Id);
+        Assert.Equal(5, Mapper<JsonReaderParityTests.Leaf>.Stream(Json.From(new Blocks(markedList, 3))).Single().Id);
     }
 
     [Fact]
@@ -177,8 +180,8 @@ public sealed class JsonReadAgainTests
 
         foreach (int block in Blocks)
         {
-            List<JsonReaderParityTests.Leaf> items = JsonSource.Default.ReadAll<JsonReaderParityTests.Leaf>(new Blocks(Bytes(text), block)).ToList();
-            List<JsonReaderParityTests.Leaf> asynchronous = Collect(JsonSource.Default.ReadAllAsync<JsonReaderParityTests.Leaf>(new Blocks(Bytes(text), block)));
+            List<JsonReaderParityTests.Leaf> items = Mapper<JsonReaderParityTests.Leaf>.Stream(Json.From(new Blocks(Bytes(text), block))).ToList();
+            List<JsonReaderParityTests.Leaf> asynchronous = Collect(Mapper<JsonReaderParityTests.Leaf>.StreamAsync(Json.From(new Blocks(Bytes(text), block))));
 
             foreach (List<JsonReaderParityTests.Leaf> list in new[] { items, asynchronous })
             {
@@ -193,8 +196,7 @@ public sealed class JsonReadAgainTests
     {
         foreach (int block in Blocks)
         {
-            using IEnumerator<JsonReaderParityTests.Leaf> items = JsonSource.Default.ReadAll<JsonReaderParityTests.Leaf>(
-                new Blocks(Bytes("""[{"id":1,"name":"a"},{"id":"x"},{"id":3,"name":"c"}]"""), block)).GetEnumerator();
+            using IEnumerator<JsonReaderParityTests.Leaf> items = Mapper<JsonReaderParityTests.Leaf>.Stream(Json.From(new Blocks(Bytes("""[{"id":1,"name":"a"},{"id":"x"},{"id":3,"name":"c"}]"""), block))).GetEnumerator();
 
             Assert.True(items.MoveNext());
             JsonReaderParityTests.Leaf first = items.Current;
@@ -216,8 +218,7 @@ public sealed class JsonReadAgainTests
     {
         foreach (int block in Blocks)
         {
-            await using IAsyncEnumerator<JsonReaderParityTests.Leaf> items = JsonSource.Default.ReadAllAsync<JsonReaderParityTests.Leaf>(
-                new Blocks(Bytes("""[{"id":1,"name":"a"},{"id":"x"},{"id":3,"name":"c"}]"""), block)).GetAsyncEnumerator();
+            await using IAsyncEnumerator<JsonReaderParityTests.Leaf> items = Mapper<JsonReaderParityTests.Leaf>.StreamAsync(Json.From(new Blocks(Bytes("""[{"id":1,"name":"a"},{"id":"x"},{"id":3,"name":"c"}]"""), block))).GetAsyncEnumerator();
 
             Assert.True(await items.MoveNextAsync());
             JsonReaderParityTests.Leaf first = items.Current;
@@ -253,9 +254,9 @@ public sealed class JsonReadAgainTests
 
         byte[] utf8 = Bytes(text);
 
-        Assert.ThrowsAny<JsonException>(() => JsonSource.Default.Read<JsonReaderParityTests.Leaf>(text));
+        Assert.ThrowsAny<JsonException>(() => Mapper<JsonReaderParityTests.Leaf>.Map(Json.From(text)));
         Assert.ThrowsAny<JsonException>(() => JsonSource.Default.Read<JsonReaderParityTests.Leaf>(utf8));
-        Assert.ThrowsAny<JsonException>(() => JsonSource.Default.Read<JsonReaderParityTests.Leaf>(new MemoryStream(utf8)));
+        Assert.ThrowsAny<JsonException>(() => Mapper<JsonReaderParityTests.Leaf>.Map(Json.From(new MemoryStream(utf8))));
     }
 
     [Theory]
@@ -276,7 +277,7 @@ public sealed class JsonReadAgainTests
 
         byte[] utf8 = Bytes(text);
 
-        Assert.ThrowsAny<JsonException>(() => JsonSource.Default.ReadAll<JsonReaderParityTests.Leaf>(text));
+        Assert.ThrowsAny<JsonException>(() => Mapper<JsonReaderParityTests.Leaf>.MapAll(Json.From(text)));
         Assert.ThrowsAny<JsonException>(() => JsonSource.Default.ReadAll<JsonReaderParityTests.Leaf>(utf8));
     }
 
@@ -286,12 +287,12 @@ public sealed class JsonReadAgainTests
         const string Text = """[{"id":"x"},""";
 
         // Text and bytes are one document, and its JSON is refused first; a stream is read to the element, which is reported when it is reached.
-        Assert.ThrowsAny<JsonException>(() => JsonSource.Default.ReadAll<JsonReaderParityTests.Leaf>(Text));
+        Assert.ThrowsAny<JsonException>(() => Mapper<JsonReaderParityTests.Leaf>.MapAll(Json.From(Text)));
         Assert.ThrowsAny<JsonException>(() => JsonSource.Default.ReadAll<JsonReaderParityTests.Leaf>(Bytes(Text)));
 
         foreach (int block in Blocks)
         {
-            DataException failure = Assert.Throws<DataException>(() => JsonSource.Default.ReadAll<JsonReaderParityTests.Leaf>(new Blocks(Bytes(Text), block)).ToList());
+            DataException failure = Assert.Throws<DataException>(() => Mapper<JsonReaderParityTests.Leaf>.Stream(Json.From(new Blocks(Bytes(Text), block))).ToList());
 
             Assert.EndsWith("The requested operation requires an element of type 'Number', but the target element has type 'String'.", failure.Message);
         }
@@ -304,9 +305,9 @@ public sealed class JsonReadAgainTests
         {
             JsonException expected = Assert.ThrowsAny<JsonException>(() => JsonDocument.Parse(text));
 
-            Assert.Equal(expected.Message, Assert.ThrowsAny<JsonException>(() => JsonSource.Default.Read<JsonReaderParityTests.Leaf>(text)).Message);
+            Assert.Equal(expected.Message, Assert.ThrowsAny<JsonException>(() => Mapper<JsonReaderParityTests.Leaf>.Map(Json.From(text))).Message);
             Assert.Equal(expected.Message, Assert.ThrowsAny<JsonException>(() => JsonSource.Default.Read<JsonReaderParityTests.Leaf>(Bytes(text))).Message);
-            Assert.Equal(expected.Message, Assert.ThrowsAny<JsonException>(() => JsonSource.Default.Read<JsonReaderParityTests.Leaf>(new MemoryStream(Bytes(text)))).Message);
+            Assert.Equal(expected.Message, Assert.ThrowsAny<JsonException>(() => Mapper<JsonReaderParityTests.Leaf>.Map(Json.From(new MemoryStream(Bytes(text))))).Message);
         }
     }
 
@@ -345,18 +346,18 @@ public sealed class JsonReadAgainTests
     public void ASetterThatThrowsIsEnteredOnceByTheForwardReadAndOnceByTheDocument()
     {
         Counting.Sets = 0;
-        Assert.ThrowsAny<Exception>(() => JsonSource.Default.Read<Counting>("""{"a":13}"""));
+        Assert.ThrowsAny<Exception>(() => Mapper<Counting>.Map(Json.From("""{"a":13}""")));
         Assert.Equal(2, Counting.Sets);
 
         Counting.Sets = 0;
-        JsonSource.Default.Read<Counting>("""{"a":1}""");
+        Mapper<Counting>.Map(Json.From("""{"a":1}"""));
         Assert.Equal(1, Counting.Sets);
     }
 
     [Fact]
     public void ARootThatIsNotAnArrayIsWordedByAStreamAsWhatTheDocumentStartsWith()
     {
-        InvalidOperationException fromStream = Assert.Throws<InvalidOperationException>(() => JsonSource.Default.ReadAll<int>(new MemoryStream(Bytes("5"))).ToList());
+        InvalidOperationException fromStream = Assert.Throws<InvalidOperationException>(() => Mapper<int>.Stream(Json.From(new MemoryStream(Bytes("5")))).ToList());
         InvalidOperationException fromBytes = Assert.Throws<InvalidOperationException>(() => JsonSource.Default.ReadAll<int>(Bytes("5")));
 
         Assert.Contains("the document starts with a JSON number", fromStream.Message, StringComparison.Ordinal);

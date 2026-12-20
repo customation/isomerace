@@ -114,7 +114,7 @@ public sealed class BulkInsertTests : IDisposable
     {
         MemoryStream stream = new(Encoding.UTF8.GetBytes(
             "Id,Name,Quantity,Weight,Shelf\n1,Anvil,4,22.5,7\n2,Saw,10,0.75,\n3,Drill,1,1.5,2\n"));
-        using CsvReader csv = Csv.Read(stream);
+        using CsvReader csv = Csv.From(stream).Open();
 
         Assert.Equal(3, _connection.BulkInsert("Purchase", csv));
         AssertObjects(Stored_());
@@ -124,7 +124,7 @@ public sealed class BulkInsertTests : IDisposable
     public void ColumnsAreMatchedIgnoringCaseAndUnderscores()
     {
         MemoryStream stream = new(Encoding.UTF8.GetBytes("ID,NAME,quantity,wei_ght\n1,Anvil,4,22.5\n"));
-        using CsvReader csv = Csv.Read(stream);
+        using CsvReader csv = Csv.From(stream).Open();
 
         Assert.Equal(1, _connection.BulkInsert("Purchase", csv));
         Assert.Equal(22.5, Stored_()[0].Weight);
@@ -227,7 +227,7 @@ public sealed class BulkInsertTests : IDisposable
         Execute("delete from Purchase");
 
         MemoryStream stream = new(Encoding.UTF8.GetBytes("Id,Name,Quantity,Weight\n1,A,1,1\n2,B,2,2\n"));
-        await using CsvReader csv = Csv.Read(stream);
+        await using CsvReader csv = Csv.From(stream).Open();
         Assert.Equal(2, await _connection.BulkInsertAsync("Purchase", csv));
         Assert.Equal(["A", "B"], Stored_().Select(row => row.Name));
     }
@@ -258,7 +258,7 @@ public sealed class BulkInsertTests : IDisposable
         }
 
         stream.Position = 0;
-        using CsvReader csv = Csv.Read(stream);
+        using CsvReader csv = Csv.From(stream).Open();
 
         Assert.Equal(Count, _connection.BulkInsert("Purchase", csv));
         List<Stored> rows = Stored_();
@@ -386,8 +386,8 @@ public sealed class BulkInsertTests : IDisposable
     public void CsvTextOfEveryColumnKindIsWrittenAndReadBack()
     {
         Execute(KindsTable);
-        using CsvReader csv = Csv.Read(Utf8(
-            "I,R,T,N,Bo,Dt,D\n5,2.5,hello,12.34,true,2026-01-02T03:04:05.1234567,2026-01-02\n,,,,,,\n7,0.5,\"a,b\",-1,false,2026-12-31 23:59:59,2026-12-31\n"));
+        using CsvReader csv = Csv.From(Utf8(
+            "I,R,T,N,Bo,Dt,D\n5,2.5,hello,12.34,true,2026-01-02T03:04:05.1234567,2026-01-02\n,,,,,,\n7,0.5,\"a,b\",-1,false,2026-12-31 23:59:59,2026-12-31\n")).Open();
 
         Assert.Equal(3, _connection.BulkInsert("Kinds", csv));
 
@@ -564,7 +564,7 @@ public sealed class BulkInsertTests : IDisposable
         Execute("create table \"Odd \"\"Table\"\"\" (\"first name\" text, \"say \"\"hi\"\"\" integer, Plain text)");
 
         Assert.Equal(1, _connection.BulkInsert("\"Odd \"\"Table\"\"\"", new List<WithOddNames> { new() { First = "Ann", Say = 3 } }));
-        using CsvReader csv = Csv.Read(Utf8("first name,\"say \"\"hi\"\"\"\nBob,4\n"));
+        using CsvReader csv = Csv.From(Utf8("first name,\"say \"\"hi\"\"\"\nBob,4\n")).Open();
         Assert.Equal(1, _connection.BulkInsert("\"Odd \"\"Table\"\"\"", csv));
 
         AssertRows(Raw("select \"first name\", \"say \"\"hi\"\"\" from \"Odd \"\"Table\"\"\" order by rowid"), ["Ann", 3L], ["Bob", 4L]);
@@ -575,7 +575,7 @@ public sealed class BulkInsertTests : IDisposable
     {
         Execute("create table Target (Id integer, V text)");
         Execute("insert into Target values (1, 'kept')");
-        using CsvReader csv = Csv.Read(Utf8("Id,\"x\"\"); drop table Target; --\"\n2,3\n"));
+        using CsvReader csv = Csv.From(Utf8("Id,\"x\"\"); drop table Target; --\"\n2,3\n")).Open();
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => _connection.BulkInsert("Target", csv));
 
@@ -583,7 +583,7 @@ public sealed class BulkInsertTests : IDisposable
         Assert.Equal(1, Count("Target"));
         Assert.Equal("kept", Raw("select V from Target")[0][0]);
 
-        using CsvReader second = Csv.Read(Utf8("Id,V\"); drop table Target; --\n2,3\n"));
+        using CsvReader second = Csv.From(Utf8("Id,V\"); drop table Target; --\n2,3\n")).Open();
         Assert.Throws<InvalidOperationException>(() => _connection.BulkInsert("Target", second));
         Assert.Equal(1, Count("Target"));
     }
@@ -612,11 +612,11 @@ public sealed class BulkInsertTests : IDisposable
     public void AutoincrementCsvColumnsAreSkippedAndAnIdentityOnlySourceHasNothingToInsert()
     {
         Execute("create table Auto (Id integer primary key autoincrement, Name text)");
-        using CsvReader csv = Csv.Read(Utf8("Id,Name\n100,a\n200,b\n"));
+        using CsvReader csv = Csv.From(Utf8("Id,Name\n100,a\n200,b\n")).Open();
         Assert.Equal(2, _connection.BulkInsert("Auto", csv));
         AssertRows(Raw("select Id from Auto order by Id"), [1L], [2L]);
 
-        using CsvReader only = Csv.Read(Utf8("Id\n100\n"));
+        using CsvReader only = Csv.From(Utf8("Id\n100\n")).Open();
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => _connection.BulkInsert("Auto", only));
         Assert.Contains("Nothing to insert", error.Message);
         Assert.Equal(2, Count("Auto"));
@@ -628,7 +628,7 @@ public sealed class BulkInsertTests : IDisposable
         _connection.BulkInsert("Purchase", Objects().Take(1));
         Assert.Equal(0, _connection.BulkInsert("Purchase", new List<Purchase>()));
         Assert.Equal(0, _connection.BulkInsert("Purchase", Enumerable.Empty<Purchase>()));
-        using (CsvReader headerOnly = Csv.Read(Utf8("Id,Name,Quantity,Weight\n")))
+        using (CsvReader headerOnly = Csv.From(Utf8("Id,Name,Quantity,Weight\n")).Open())
         {
             Assert.Equal(0, _connection.BulkInsert("Purchase", headerOnly));
         }
@@ -646,7 +646,7 @@ public sealed class BulkInsertTests : IDisposable
     [Fact]
     public void AFileWithNoColumnsAtAllHasNothingToInsert()
     {
-        using CsvReader noFile = Csv.Read(Utf8(""));
+        using CsvReader noFile = Csv.From(Utf8("")).Open();
 
         Assert.Throws<InvalidOperationException>(() => _connection.BulkInsert("Purchase", noFile));
         Assert.Equal(0, Count());
@@ -656,7 +656,7 @@ public sealed class BulkInsertTests : IDisposable
     public async Task AnEmptySourceWritesNothingAsynchronously()
     {
         Assert.Equal(0, await _connection.BulkInsertAsync("Purchase", new List<Purchase>()));
-        await using CsvReader headerOnly = Csv.Read(Utf8("Id,Name,Quantity,Weight\n"));
+        await using CsvReader headerOnly = Csv.From(Utf8("Id,Name,Quantity,Weight\n")).Open();
         Assert.Equal(0, await _connection.BulkInsertAsync("Purchase", headerOnly));
         Assert.Equal(0, Count());
     }
@@ -744,7 +744,7 @@ public sealed class BulkInsertTests : IDisposable
     [Fact]
     public void AValueThatDoesNotParseHalfWayThroughACsvFileWritesNothing()
     {
-        using CsvReader csv = Csv.Read(Utf8("Id,Name,Quantity,Weight\n1,a,1,1\n2,b,2,2\n3,c,abc,3\n4,d,4,4\n"));
+        using CsvReader csv = Csv.From(Utf8("Id,Name,Quantity,Weight\n1,a,1,1\n2,b,2,2\n3,c,abc,3\n4,d,4,4\n")).Open();
 
         // The engine may wrap the reader's FormatException; the line, the column and the text stay in the message.
         Exception error = Assert.ThrowsAny<Exception>(() => _connection.BulkInsert("Purchase", csv));
@@ -854,12 +854,12 @@ public sealed class BulkInsertTests : IDisposable
     [Fact]
     public async Task TheReaderOverloadsLeaveTheReaderOpen()
     {
-        using CsvReader csv = Csv.Read(Utf8("Id,Name,Quantity,Weight\n1,a,1,1\n"));
+        using CsvReader csv = Csv.From(Utf8("Id,Name,Quantity,Weight\n1,a,1,1\n")).Open();
         Assert.Equal(1, _connection.BulkInsert("Purchase", csv));
         Assert.False(csv.IsClosed);
         Assert.False(csv.Read());
 
-        await using CsvReader second = Csv.Read(Utf8("Id,Name,Quantity,Weight\n2,b,1,1\n"));
+        await using CsvReader second = Csv.From(Utf8("Id,Name,Quantity,Weight\n2,b,1,1\n")).Open();
         Assert.Equal(1, await _connection.BulkInsertAsync("Purchase", second));
         Assert.False(second.IsClosed);
 
@@ -1007,7 +1007,7 @@ public sealed class BulkInsertTests : IDisposable
     [Fact]
     public void TwoSourceColumnsForOneDestinationColumnAreAnError()
     {
-        using CsvReader csv = Csv.Read(Utf8("Id,ID,Name,Quantity,Weight\n1,1,a,1,1\n"));
+        using CsvReader csv = Csv.From(Utf8("Id,ID,Name,Quantity,Weight\n1,1,a,1,1\n")).Open();
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => _connection.BulkInsert("Purchase", csv));
 
@@ -1015,7 +1015,7 @@ public sealed class BulkInsertTests : IDisposable
         Assert.Contains("'ID'", error.Message);
         Assert.Equal(0, Count());
 
-        using CsvReader underscores = Csv.Read(Utf8("quantity,quant_ity,Id,Name,Weight\n1,1,1,a,1\n"));
+        using CsvReader underscores = Csv.From(Utf8("quantity,quant_ity,Id,Name,Weight\n1,1,1,a,1\n")).Open();
         Assert.Throws<InvalidOperationException>(() => _connection.BulkInsert("Purchase", underscores));
     }
 
@@ -1023,7 +1023,7 @@ public sealed class BulkInsertTests : IDisposable
     public void ColumnsMatchIgnoringUnderscoresAndCaseAndAnUnfedColumnKeepsItsDefault()
     {
         Execute("create table Orders (OrderId integer, CustomerName text, Note text default 'none')");
-        using CsvReader csv = Csv.Read(Utf8("order_id,CUSTOMER_NAME\n1,Ann\n"));
+        using CsvReader csv = Csv.From(Utf8("order_id,CUSTOMER_NAME\n1,Ann\n")).Open();
 
         Assert.Equal(1, _connection.BulkInsert("Orders", csv));
 
@@ -1115,7 +1115,7 @@ public sealed class BulkInsertTests : IDisposable
         }
 
         using CancellationTokenSource source = new();
-        await using CsvReader csv = Csv.Read(Utf8(text.ToString()));
+        await using CsvReader csv = Csv.From(Utf8(text.ToString())).Open();
         using DbDataReader watching = new CancelAfter(csv, 2500, source);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
@@ -1202,7 +1202,7 @@ public sealed class BulkInsertTests : IDisposable
     {
         using DbTransaction transaction = _connection.BeginTransaction();
         _connection.BulkInsert("Purchase", Objects().Take(1), transaction);
-        using CsvReader csv = Csv.Read(Utf8("Id,Name,Quantity,Weight\n10,a,1,1\n11,b,2,2\n12,c,x,3\n"));
+        using CsvReader csv = Csv.From(Utf8("Id,Name,Quantity,Weight\n10,a,1,1\n11,b,2,2\n12,c,x,3\n")).Open();
 
         Assert.ThrowsAny<Exception>(() => _connection.BulkInsert("Purchase", csv, transaction));
 
@@ -1258,7 +1258,7 @@ public sealed class BulkInsertTests : IDisposable
     [Fact]
     public void AValueThatFailsToConvertInACsvFileNamesTheLineAndBothColumns()
     {
-        using CsvReader csv = Csv.Read(Utf8("Id,Name,quantity_,Weight\n1,a,1,1\n2,b,2,2\n3,c,abc,3\n"));
+        using CsvReader csv = Csv.From(Utf8("Id,Name,quantity_,Weight\n1,a,1,1\n2,b,2,2\n3,c,abc,3\n")).Open();
 
         DataException error = Assert.Throws<DataException>(() => _connection.BulkInsert("Purchase", csv));
 
@@ -1321,7 +1321,7 @@ public sealed class BulkInsertTests : IDisposable
     {
         Execute(DeclaredTable);
         Guid guid = Guid.NewGuid();
-        using CsvReader csv = Csv.Read(Utf8($"Bo,N,Dc,Dt,D,I,Bi,U\ntrue,12.5,3.25,2026-03-04T05:06:07,2026-03-04,7,9000000000,{guid}\nfalse,3,4,2026-03-04 00:00:00,2026-03-05,-1,-2,{Guid.Empty}\n"));
+        using CsvReader csv = Csv.From(Utf8($"Bo,N,Dc,Dt,D,I,Bi,U\ntrue,12.5,3.25,2026-03-04T05:06:07,2026-03-04,7,9000000000,{guid}\nfalse,3,4,2026-03-04 00:00:00,2026-03-05,-1,-2,{Guid.Empty}\n")).Open();
 
         _connection.BulkInsert("Declared", csv);
 
@@ -1371,7 +1371,7 @@ public sealed class BulkInsertTests : IDisposable
         AssertObjects(Stored_());
         Execute("delete from Purchase");
 
-        using (CsvReader csv = Csv.Read(Utf8("Id,Name,Quantity,Weight,Shelf\n1,Anvil,4,22.5,7\n2,Saw,10,0.75,\n3,Drill,1,1.5,2\n")))
+        using (CsvReader csv = Csv.From(Utf8("Id,Name,Quantity,Weight,Shelf\n1,Anvil,4,22.5,7\n2,Saw,10,0.75,\n3,Drill,1,1.5,2\n")).Open())
         {
             Assert.Equal(3, wrapper.BulkInsert("Purchase", csv));
         }
@@ -1379,7 +1379,7 @@ public sealed class BulkInsertTests : IDisposable
         AssertObjects(Stored_());
         Execute("delete from Purchase");
 
-        await using CsvReader asyncCsv = Csv.Read(Utf8("Id,Name,Quantity,Weight,Shelf\n1,Anvil,4,22.5,7\n2,Saw,10,0.75,\n3,Drill,1,1.5,2\n"));
+        await using CsvReader asyncCsv = Csv.From(Utf8("Id,Name,Quantity,Weight,Shelf\n1,Anvil,4,22.5,7\n2,Saw,10,0.75,\n3,Drill,1,1.5,2\n")).Open();
         Assert.Equal(3, await wrapper.BulkInsertAsync("Purchase", asyncCsv));
         AssertObjects(Stored_());
     }
@@ -1425,7 +1425,7 @@ public sealed class BulkInsertTests : IDisposable
             {
                 derived.Open();
                 Assert.Equal(3, derived.BulkInsert("Purchase", Objects()));
-                using CsvReader csv = Csv.Read(Utf8("Id,Name,Quantity,Weight\n4,d,1,1\n"));
+                using CsvReader csv = Csv.From(Utf8("Id,Name,Quantity,Weight\n4,d,1,1\n")).Open();
                 Assert.Equal(1, derived.BulkInsert("Purchase", csv));
             }
 

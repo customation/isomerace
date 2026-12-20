@@ -72,8 +72,8 @@ public sealed class RegisteredShapeTests
 
     static RegisteredShapeTests()
     {
-        MapperSources.Add(new BagSource());
-        MapperSources.Add(new WordsSource());
+        Mapper.AddSource(new BagSource());
+        Mapper.AddSource(new WordsSource());
     }
 
     private static Bag MakeBag(params string[] keys)
@@ -136,7 +136,7 @@ public sealed class RegisteredShapeTests
         List<Words> lists = [["a", "b"], ["c"]];
 
         Assert.Equal([2, 1], Mapper<Summary>.MapAll(lists).Select(summary => summary.Count));
-        Assert.Equal([2, 1], Mapper<Words, Summary>.MapAll(lists).Select(summary => summary.Count));
+        Assert.Equal([2, 1], Mapper<Summary>.MapAll(lists).Select(summary => summary.Count));
     }
 
     [Fact]
@@ -161,7 +161,7 @@ public sealed class RegisteredShapeTests
             Many = [["p"], ["q", "r"]],
         };
 
-        HolderDto dto = Mapper<Holder, HolderDto>.Map(holder);
+        HolderDto dto = Mapper<HolderDto>.Map(holder);
 
         Assert.Equal(2, dto.Bag!.Count);
         Assert.Equal("a", dto.Bag.First);
@@ -176,6 +176,6 @@ public sealed class RegisteredShapeTests
         Holder holder = new() { Many = [["p", "q"]] };
 
         // List<Words> to List<Summary>: one summary per Words, not one per word.
-        Assert.Single(Mapper<Holder, HolderDto>.Map(holder).Many);
+        Assert.Single(Mapper<HolderDto>.Map(holder).Many);
     }
 }

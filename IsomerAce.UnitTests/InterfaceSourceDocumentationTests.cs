@@ -41,7 +41,7 @@ public sealed class InterfaceSourceDocumentationTests
     {
         IBlueprint blueprint = new Blueprint();
 
-        BlueprintModel model = Mapper<IBlueprint, BlueprintModel>.Map(blueprint);   // Id, Name and Version
+        BlueprintModel model = Mapper<BlueprintModel>.Map(blueprint);   // Id, Name and Version
 
         Assert.Equal("b1", model.Id);
         Assert.Equal("first", model.Name);
@@ -53,7 +53,7 @@ public sealed class InterfaceSourceDocumentationTests
     {
         IBlueprint blueprint = new Blueprint();
 
-        BlueprintModel model = Mapper<BlueprintModel>.Map<IBlueprint>(blueprint);
+        BlueprintModel model = Mapper<BlueprintModel>.Map(blueprint);
 
         Assert.Equal("b1", model.Id);
         Assert.Equal("first", model.Name);

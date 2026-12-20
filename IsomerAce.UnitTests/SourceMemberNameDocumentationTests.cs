@@ -40,7 +40,7 @@ public sealed class SourceMemberNameDocumentationTests
     public void TheExampleRenamesAndLeavesOutAsTheDocumentSays()
     {
         TaggedSource tagged = new("full_name", "Password");
-        Person person = tagged.Map<Person>(new() { ["full_name"] = "Ada", ["Password"] = "x" })!;
+        Person person = Mapper<Person>.Map(tagged.Item(new() { ["full_name"] = "Ada", ["Password"] = "x" }))!;
 
         Assert.Equal("Ada", person.Name);
         Assert.Null(person.Password);

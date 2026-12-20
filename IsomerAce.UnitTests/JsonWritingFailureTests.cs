@@ -123,7 +123,7 @@ public sealed class JsonWritingFailureTests
     public async Task TheFailureOfASequenceIsTheOneThatIsThrownWhereTheStreamIsGone()
     {
         InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Json.WriteAllAsync(Items([1, 2], new InvalidOperationException("source broke")), new DeadStream()));
+            () => Mapper.WriteAllAsync(Items([1, 2], new InvalidOperationException("source broke")), Json.To(new DeadStream())));
 
         Assert.Equal("source broke", failure.Message);
     }
@@ -134,7 +134,7 @@ public sealed class JsonWritingFailureTests
         using CancellationTokenSource cancellation = new();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => Json.WriteAllAsync(Items(Enumerable.Range(0, 100), each: index => { if (index == 3) { cancellation.Cancel(); } }), new DeadStream(), cancellation.Token));
+            () => Mapper.WriteAllAsync(Items(Enumerable.Range(0, 100), each: index => { if (index == 3) { cancellation.Cancel(); } }), Json.To(new DeadStream()), cancellation.Token));
 
         using DataTable table = new();
         table.Columns.Add("Id", typeof(int));
@@ -142,7 +142,7 @@ public sealed class JsonWritingFailureTests
         using DataTableReader reader = table.CreateDataReader();
         cancellation.Cancel();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Json.WriteAllAsync(reader, new DeadStream(), cancellation.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Mapper.WriteAllAsync(reader, Json.To(new DeadStream()), cancellation.Token));
     }
 
     [Fact]
@@ -154,7 +154,7 @@ public sealed class JsonWritingFailureTests
         table.Rows.Add(double.NaN);
         using DataTableReader reader = table.CreateDataReader();
 
-        await Assert.ThrowsAsync<DataException>(() => Json.WriteAllAsync(reader, new DeadStream()));
+        await Assert.ThrowsAsync<DataException>(() => Mapper.WriteAllAsync(reader, Json.To(new DeadStream())));
     }
 
     [Fact]
@@ -164,7 +164,7 @@ public sealed class JsonWritingFailureTests
         using CancellationTokenSource cancellation = new();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => Json.WriteAllAsync(Items(Enumerable.Range(0, 1000), each: index => { if (index == 40) { cancellation.Cancel(); } }), stream, cancellation.Token));
+            () => Mapper.WriteAllAsync(Items(Enumerable.Range(0, 1000), each: index => { if (index == 40) { cancellation.Cancel(); } }), Json.To(stream), cancellation.Token));
 
         // About 16 KB are held back before they are sent; far less than that had been written.
         Assert.Equal(0, stream.Length);
@@ -177,7 +177,7 @@ public sealed class JsonWritingFailureTests
         Pt[] many = [.. Enumerable.Range(0, 3000).Select(index => new Pt { X = index, Label = new string('x', 20) })];
 
         await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Json.WriteAllAsync(Items(many, new InvalidOperationException("source broke")), stream));
+            () => Mapper.WriteAllAsync(Items(many, new InvalidOperationException("source broke")), Json.To(stream)));
 
         string sent = Encoding.UTF8.GetString(stream.ToArray());
 
@@ -189,10 +189,10 @@ public sealed class JsonWritingFailureTests
     [Fact]
     public void TheFailureOfASequenceIsTheOneThatIsThrownWhereTheStreamIsGoneForTheSynchronousFormsToo()
     {
-        Assert.Equal("source broke", Assert.Throws<InvalidOperationException>(() => Json.WriteAll(ThenFails(), new DeadStream())).Message);
-        Assert.Equal("source broke", Assert.Throws<InvalidOperationException>(() => Writing.Default.WriteAll(ThenFails(), new DeadStream())).Message);
-        Assert.Throws<ArgumentException>(() => Json.Write(double.NaN, new DeadStream()));
-        Assert.Throws<ArgumentException>(() => Json.Write(new Bad { A = 1, B = double.NaN }, new DeadStream()));
+        Assert.Equal("source broke", Assert.Throws<InvalidOperationException>(() => Mapper.WriteAll(ThenFails(), Json.To(new DeadStream()))).Message);
+        Assert.Equal("source broke", Assert.Throws<InvalidOperationException>(() => Mapper.WriteAll(ThenFails(), Json.To(new DeadStream(), Writing.Default))).Message);
+        Assert.Throws<ArgumentException>(() => Mapper.Write(double.NaN, Json.To(new DeadStream())));
+        Assert.Throws<ArgumentException>(() => Mapper.Write(new Bad { A = 1, B = double.NaN }, Json.To(new DeadStream())));
     }
 
     [Fact]
@@ -200,19 +200,19 @@ public sealed class JsonWritingFailureTests
     {
         using MemoryStream stream = new();
 
-        Assert.Throws<ArgumentException>(() => Json.Write(new Bad { A = 1, B = double.NaN }, stream));
-        Assert.Throws<InvalidOperationException>(() => Json.WriteAll(ThenFails(), stream));
+        Assert.Throws<ArgumentException>(() => Mapper.Write(new Bad { A = 1, B = double.NaN }, Json.To(stream)));
+        Assert.Throws<InvalidOperationException>(() => Mapper.WriteAll(ThenFails(), Json.To(stream)));
         Assert.Equal(0, stream.Length);
 
         Sink buffer = new();
 
-        Assert.Throws<ArgumentException>(() => Writing.Default.Write(new Bad { B = double.NaN }, buffer));
-        Assert.Throws<InvalidOperationException>(() => Writing.Default.WriteAll(ThenFails(), buffer));
+        Assert.Throws<ArgumentException>(() => Mapper.Write(new Bad { B = double.NaN }, Json.To(buffer, Writing.Default)));
+        Assert.Throws<InvalidOperationException>(() => Mapper.WriteAll(ThenFails(), Json.To(buffer, Writing.Default)));
         Assert.Equal(0, buffer.Count);
 
         // A target that failed writes the next item as it always did.
-        Assert.Equal("""{"A":2,"B":1.5}""", Writing.Default.Text(new Bad { A = 2, B = 1.5 }));
-        Json.Write(new Bad { A = 3, B = 2 }, stream);
+        Assert.Equal("""{"A":2,"B":1.5}""", Mapper.Write(new Bad { A = 2, B = 1.5 }, Json.ToText(Writing.Default)));
+        Mapper.Write(new Bad { A = 3, B = 2 }, Json.To(stream));
         Assert.Equal("""{"A":3,"B":2}""", Encoding.UTF8.GetString(stream.ToArray()));
     }
 
@@ -222,17 +222,17 @@ public sealed class JsonWritingFailureTests
         object[] mixed = [new Pt { X = 1 }, 5, "s", new Bad { A = 2, B = 0.5 }, null!, new Pt { X = 3, Label = "q" }];
         using MemoryStream stream = new();
 
-        await Json.WriteAllAsync(Items(mixed), stream);
+        await Mapper.WriteAllAsync(Items(mixed), Json.To(stream));
 
         Assert.Equal("""[{"X":1,"Label":null},5,"s",{"A":2,"B":0.5},null,{"X":3,"Label":"q"}]""", Encoding.UTF8.GetString(stream.ToArray()));
-        Assert.Equal(Json.TextAll(mixed), Encoding.UTF8.GetString(stream.ToArray()));
+        Assert.Equal(Mapper.WriteAll(mixed, Json.ToText()), Encoding.UTF8.GetString(stream.ToArray()));
 
         // The order does not matter: the first item does not decide.
         using MemoryStream reversed = new();
 
-        await Json.WriteAllAsync(Items(Enumerable.Reverse(mixed)), reversed);
+        await Mapper.WriteAllAsync(Items(Enumerable.Reverse(mixed)), Json.To(reversed));
 
-        Assert.Equal(Json.TextAll(Enumerable.Reverse(mixed).ToArray()), Encoding.UTF8.GetString(reversed.ToArray()));
+        Assert.Equal(Mapper.WriteAll(Enumerable.Reverse(mixed).ToArray(), Json.ToText()), Encoding.UTF8.GetString(reversed.ToArray()));
     }
 
     [Fact]
@@ -240,7 +240,7 @@ public sealed class JsonWritingFailureTests
     {
         using MemoryStream stream = new();
 
-        await Json.WriteAllAsync(Items([new Pt { X = 1 }, new Pt { X = 2 }]), stream);
+        await Mapper.WriteAllAsync(Items([new Pt { X = 1 }, new Pt { X = 2 }]), Json.To(stream));
 
         Assert.Equal("""[{"X":1,"Label":null},{"X":2,"Label":null}]""", Encoding.UTF8.GetString(stream.ToArray()));
     }
@@ -258,10 +258,10 @@ public sealed class JsonWritingFailureTests
     {
         Dictionary<string, int> dictionary = new() { [key] = 1 };
 
-        Assert.Equal(JsonSerializer.Serialize(dictionary), Writing.Default.Text(dictionary));
-        Assert.Equal(JsonSerializer.Serialize(dictionary), Encoding.UTF8.GetString(Writing.Default.Utf8(dictionary)));
+        Assert.Equal(JsonSerializer.Serialize(dictionary), Mapper.Write(dictionary, Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(dictionary), Encoding.UTF8.GetString(Mapper.Write(dictionary, Json.ToUtf8(Writing.Default))));
         Assert.Equal(
             JsonSerializer.Serialize(dictionary, new JsonSerializerOptions(JsonSerializerDefaults.Web) { DictionaryKeyPolicy = JsonNamingPolicy.CamelCase }),
-            Writing.Web.Text(dictionary));
+            Mapper.Write(dictionary, Json.ToText(Writing.Web)));
     }
 }

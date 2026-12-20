@@ -532,7 +532,7 @@ public sealed partial class FoldStreamTests : IDisposable
         CountingStream stream = new(new MemoryStream(bytes));
         Assert.True(bytes.Length > 1_000_000);
 
-        using IEnumerator<Order> orders = Csv.Read<Order>(stream).GetEnumerator();
+        using IEnumerator<Order> orders = Mapper<Order>.Stream(Csv.From(stream)).GetEnumerator();
 
         Assert.True(orders.MoveNext());
         Assert.Equal(1, orders.Current.Id);
@@ -551,7 +551,7 @@ public sealed partial class FoldStreamTests : IDisposable
         byte[] bytes = BigOrders(40_000);
         CountingStream stream = new(new MemoryStream(bytes));
 
-        await using IAsyncEnumerator<Order> orders = Csv.ReadAsync<Order>(stream).GetAsyncEnumerator();
+        await using IAsyncEnumerator<Order> orders = Mapper<Order>.StreamAsync(Csv.From(stream)).GetAsyncEnumerator();
 
         Assert.True(await orders.MoveNextAsync());
         Assert.Equal(1, orders.Current.Id);
@@ -608,7 +608,7 @@ public sealed partial class FoldStreamTests : IDisposable
         int count = 0;
         bool gone = false;
 
-        foreach (Deep deep in Csv.Read<Deep>(Text(text.ToString())))
+        foreach (Deep deep in Mapper<Deep>.Stream(Csv.From(Text(text.ToString()))))
         {
             if (count < 100)
             {
@@ -798,7 +798,7 @@ public sealed partial class FoldStreamTests : IDisposable
     [Fact]
     public void ACsvFileThatIsAJoinIsFolded()
     {
-        List<Order> orders = [.. Csv.Read<Order>(Text(JoinFile))];
+        List<Order> orders = [.. Mapper<Order>.Stream(Csv.From(Text(JoinFile)))];
 
         Assert.Equal(["3/Cy[]", "1/Ada[10:nut,11:bolt]", "2/Bo[12:gear]"], orders.Select(Shape));
     }
@@ -806,7 +806,7 @@ public sealed partial class FoldStreamTests : IDisposable
     [Fact]
     public async Task ACsvFileThatIsAJoinIsFoldedAsynchronously()
     {
-        List<Order> orders = await Collect(Csv.ReadAsync<Order>(Text(JoinFile)));
+        List<Order> orders = await Collect(Mapper<Order>.StreamAsync(Csv.From(Text(JoinFile))));
 
         Assert.Equal(["3/Cy[]", "1/Ada[10:nut,11:bolt]", "2/Bo[12:gear]"], orders.Select(Shape));
     }
@@ -819,7 +819,7 @@ public sealed partial class FoldStreamTests : IDisposable
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(() =>
         {
-            foreach (Order order in Csv.Read<Order>(Text(file)))
+            foreach (Order order in Mapper<Order>.Stream(Csv.From(Text(file))))
             {
                 got.Add(order);
             }
@@ -834,27 +834,27 @@ public sealed partial class FoldStreamTests : IDisposable
     {
         const string file = "Id,Customer,LinesId,LinesProduct\n1,Ada,10,nut\n2,Bo,12,gear\n1,Ada,11,bolt\n";
 
-        await Assert.ThrowsAsync<InvalidOperationException>(async () => await Collect(Csv.ReadAsync<Order>(Text(file))));
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await Collect(Mapper<Order>.StreamAsync(Csv.From(Text(file)))));
     }
 
     [Fact]
     public void ACsvFileWithOnlyAHeaderGivesNothing()
     {
-        Assert.Empty(Csv.Read<Order>(Text("Id,Customer,LinesId,LinesProduct\n")));
-        Assert.Empty(Csv.Read<Order>(Text(string.Empty)));
+        Assert.Empty(Mapper<Order>.Stream(Csv.From(Text("Id,Customer,LinesId,LinesProduct\n"))));
+        Assert.Empty(Mapper<Order>.Stream(Csv.From(Text(string.Empty))));
     }
 
     [Fact]
     public async Task ACsvFileWithOnlyAHeaderGivesNothingAsynchronously()
     {
-        Assert.Empty(await Collect(Csv.ReadAsync<Order>(Text("Id,Customer,LinesId,LinesProduct\n"))));
-        Assert.Empty(await Collect(Csv.ReadAsync<Order>(Text(string.Empty))));
+        Assert.Empty(await Collect(Mapper<Order>.StreamAsync(Csv.From(Text("Id,Customer,LinesId,LinesProduct\n")))));
+        Assert.Empty(await Collect(Mapper<Order>.StreamAsync(Csv.From(Text(string.Empty)))));
     }
 
     [Fact]
     public void ACsvFileWhoseColumnsDoNotFoldGivesOneObjectPerRow()
     {
-        List<Order> orders = [.. Csv.Read<Order>(Text("Id,Customer\n1,Ada\n1,Ada\n2,Bo\n"))];
+        List<Order> orders = [.. Mapper<Order>.Stream(Csv.From(Text("Id,Customer\n1,Ada\n1,Ada\n2,Bo\n")))];
 
         Assert.Equal([1, 1, 2], orders.Select(order => order.Id));
     }
@@ -866,12 +866,12 @@ public sealed partial class FoldStreamTests : IDisposable
     {
         const string file = "Row,Col,MarksId,MarksLabel\n1,1,1,a\n1,1,2,b\n2,1,3,c\n1,2,4,d\n";
 
-        List<Grid> grids = [.. Csv.Read<Grid>(Text(file))];
+        List<Grid> grids = [.. Mapper<Grid>.Stream(Csv.From(Text(file)))];
 
         Assert.Equal(["1,1:1,2", "2,1:3", "1,2:4"], grids.Select(grid => $"{grid.Row},{grid.Col}:{string.Join(",", grid.Marks.Select(mark => mark.Id))}"));
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(
-            () => Csv.Read<Grid>(Text(file + "1,1,5,e\n")).ToList());
+            () => Mapper<Grid>.Stream(Csv.From(Text(file + "1,1,5,e\n"))).ToList());
 
         Assert.Contains("Grid (1, 1)", error.Message);
     }
@@ -881,12 +881,12 @@ public sealed partial class FoldStreamTests : IDisposable
     {
         const string file = "Name,MarksId,MarksLabel\nb,1,x\nb,2,y\na,3,z\nc,,\n";
 
-        List<Named> named = [.. Csv.Read<Named>(Text(file))];
+        List<Named> named = [.. Mapper<Named>.Stream(Csv.From(Text(file)))];
 
         Assert.Equal(["b:1,2", "a:3", "c:"], named.Select(item => $"{item.Name}:{string.Join(",", item.Marks.Select(mark => mark.Id))}"));
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(
-            () => Csv.Read<Named>(Text(file + "b,9,w\n")).ToList());
+            () => Mapper<Named>.Stream(Csv.From(Text(file + "b,9,w\n"))).ToList());
 
         Assert.Contains("Named b", error.Message);
     }
@@ -896,10 +896,10 @@ public sealed partial class FoldStreamTests : IDisposable
     {
         const string file = "Id,MarksId,MarksLabel\n5,1,x\n,2,y\n5,3,z\n7,4,w\n,5,v\n";
 
-        List<Optional> optional = [.. Csv.Read<Optional>(Text(file))];
+        List<Optional> optional = [.. Mapper<Optional>.Stream(Csv.From(Text(file)))];
 
         Assert.Equal(["5:1,3", "7:4"], optional.Select(item => $"{item.Id}:{string.Join(",", item.Marks.Select(mark => mark.Id))}"));
 
-        Assert.Throws<InvalidOperationException>(() => Csv.Read<Optional>(Text(file + "5,6,u\n")).ToList());
+        Assert.Throws<InvalidOperationException>(() => Mapper<Optional>.Stream(Csv.From(Text(file + "5,6,u\n"))).ToList());
     }
 }

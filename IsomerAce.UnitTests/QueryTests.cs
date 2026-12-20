@@ -334,7 +334,7 @@ public sealed class QueryTests : IDisposable
     [Fact]
     public void AppliesRegisteredConversions()
     {
-        MapperConversions.Add<string, Money>(text => new Money(decimal.Parse(text, System.Globalization.CultureInfo.InvariantCulture)));
+        Mapper.AddConversion<string, Money>(text => new Money(decimal.Parse(text, System.Globalization.CultureInfo.InvariantCulture)));
 
         List<Priced> priced = _connection.Query<Priced>("select Name, Price from Product order by Id");
         List<Money> prices = _connection.Query<Money>("select Price from Product order by Id");

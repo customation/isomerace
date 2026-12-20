@@ -91,7 +91,7 @@ public sealed class SourceItemSingleTests
     [Fact]
     public void AClassTheSourceConvertsToIsMadeByTheConversionAsTheRoot()
     {
-        Tag tag = new ConvertingSource().Map<Tag>(Cell.Text("a"))!;
+        Tag tag = Mapper<Tag>.Map(new ConvertingSource().Item(Cell.Text("a")))!;
 
         Assert.Equal("a", tag.Label);
         Assert.Equal(5, tag.Size);
@@ -100,7 +100,7 @@ public sealed class SourceItemSingleTests
     [Fact]
     public void AStructTheSourceConvertsToIsMadeByTheConversionAsTheRoot()
     {
-        Money money = new ConvertingSource().Map<Money>(Cell.Number(7));
+        Money money = Mapper<Money>.Map(new ConvertingSource().Item(Cell.Number(7)));
 
         Assert.Equal(7, money.Amount);
         Assert.Equal("NOK", money.Currency);
@@ -109,7 +109,7 @@ public sealed class SourceItemSingleTests
     [Fact]
     public void ATypeAnOpenConversionAnswersForIsMadeByTheConversionAsTheRoot()
     {
-        Gauge gauge = new ConvertingSource().Map<Gauge>(Cell.Number(3))!;
+        Gauge gauge = Mapper<Gauge>.Map(new ConvertingSource().Item(Cell.Number(3)))!;
 
         Assert.Equal(3, gauge.Level);
         Assert.Equal("m", gauge.Unit);
@@ -121,7 +121,7 @@ public sealed class SourceItemSingleTests
         // The item is a record with a member of the type's name: built from members it would be a Tag with that label.
         ConvertingSource source = new();
 
-        DataException failure = Assert.Throws<DataException>(() => source.Map<Tag>(Record(("label", Cell.Text("x")))));
+        DataException failure = Assert.Throws<DataException>(() => Mapper<Tag>.Map(source.Item(Record(("label", Cell.Text("x"))))));
 
         Assert.Contains("A text is wanted, and this is a Record.", failure.Message);
         Assert.Equal(0, source.Refusals);
@@ -130,7 +130,7 @@ public sealed class SourceItemSingleTests
     [Fact]
     public void ATypeTheSourceDoesNotConvertToIsReadAsBefore()
     {
-        Plain plain = new ConvertingSource().Map<Plain>(Record(("label", Cell.Text("x"))))!;
+        Plain plain = Mapper<Plain>.Map(new ConvertingSource().Item(Record(("label", Cell.Text("x")))))!;
 
         Assert.Equal("x", plain.Label);
     }
@@ -138,7 +138,7 @@ public sealed class SourceItemSingleTests
     [Fact]
     public void AnObjectTheSourceDoesNotConvertToStillRefusesAnItemThatIsNoRecord()
     {
-        DataException failure = Assert.Throws<DataException>(() => new ConvertingSource().Map<Plain>(Cell.Number(1)));
+        DataException failure = Assert.Throws<DataException>(() => Mapper<Plain>.Map(new ConvertingSource().Item(Cell.Number(1))));
 
         Assert.Contains("A record is wanted, and this is a Number.", failure.Message);
     }
@@ -149,17 +149,17 @@ public sealed class SourceItemSingleTests
         ConvertingSource source = new();
         Cell[] cells = [Cell.Text("a"), Cell.Text("b")];
 
-        Assert.Equal(["a", "b"], source.MapAll<Tag>(cells).Select(tag => tag.Label));
-        Assert.Equal(["a", "b"], source.Stream<Tag>(cells).Select(tag => tag.Label));
+        Assert.Equal(["a", "b"], Mapper<Tag>.MapAll(source.Items(cells)).Select(tag => tag.Label));
+        Assert.Equal(["a", "b"], Mapper<Tag>.Stream(source.Items(cells)).Select(tag => tag.Label));
         Assert.Equal("a", source.For<Tag>()(cells[0]).Label);
-        Assert.Equal([1L, 2L], source.MapAll<Money>([Cell.Number(1), Cell.Number(2)]).Select(money => money.Amount));
-        Assert.Equal([4L], source.Stream<Gauge>([Cell.Number(4)]).Select(gauge => gauge.Level));
+        Assert.Equal([1L, 2L], Mapper<Money>.MapAll(source.Items([Cell.Number(1), Cell.Number(2)])).Select(money => money.Amount));
+        Assert.Equal([4L], Mapper<Gauge>.Stream(source.Items([Cell.Number(4)])).Select(gauge => gauge.Level));
     }
 
     [Fact]
     public void FillingAnExistingObjectOfSuchATypeIsRefusedAsForAnySingleValue()
     {
-        InvalidOperationException failure = Assert.Throws<InvalidOperationException>(() => new ConvertingSource().Map(Cell.Text("a"), new Tag()));
+        InvalidOperationException failure = Assert.Throws<InvalidOperationException>(() => Mapper<Tag>.Map(new ConvertingSource().Item(Cell.Text("a")), new Tag()));
 
         Assert.Contains("cannot be mapped onto an existing Tag", failure.Message);
     }
@@ -171,15 +171,15 @@ public sealed class SourceItemSingleTests
     {
         ConvertingSource source = new();
 
-        Assert.Null(source.Map<Tag>(Cell.Null));
-        Assert.Null(source.Map<Gauge>(Cell.Null));
-        Assert.Null(source.Map<Money?>(Cell.Null));
+        Assert.Null(Mapper<Tag>.Map(source.Item(Cell.Null)));
+        Assert.Null(Mapper<Gauge>.Map(source.Item(Cell.Null)));
+        Assert.Null(Mapper<Money?>.Map(source.Item(Cell.Null)));
     }
 
     [Fact]
     public void ANullItemWhereTheTypeHasNoNullIsReadAsAnyOtherAndTheConversionSaysWhatIsWrong()
     {
-        DataException failure = Assert.Throws<DataException>(() => new ConvertingSource().Map<Money>(Cell.Null));
+        DataException failure = Assert.Throws<DataException>(() => Mapper<Money>.Map(new ConvertingSource().Item(Cell.Null)));
 
         Assert.Contains("A number is wanted, and this is a Null.", failure.Message);
     }
@@ -189,8 +189,8 @@ public sealed class SourceItemSingleTests
     [Fact]
     public void ATypeTheSourceConvertsToIsMadeByTheConversionAsAMember()
     {
-        Holder holder = new ConvertingSource().Map<Holder>(Record(
-            ("tag", Cell.Text("t")), ("money", Cell.Number(5)), ("maybe", Cell.Number(6)), ("gauge", Cell.Number(8)), ("plain", Record(("label", Cell.Text("p"))))))!;
+        Holder holder = Mapper<Holder>.Map(new ConvertingSource().Item(Record(
+            ("tag", Cell.Text("t")), ("money", Cell.Number(5)), ("maybe", Cell.Number(6)), ("gauge", Cell.Number(8)), ("plain", Record(("label", Cell.Text("p")))))))!;
 
         Assert.Equal("t", holder.Tag!.Label);
         Assert.Equal(5, holder.Money.Amount);
@@ -202,7 +202,7 @@ public sealed class SourceItemSingleTests
     [Fact]
     public void ANullMemberIsLeftAsItWasAndANullableStructIsNull()
     {
-        Holder holder = new ConvertingSource().Map<Holder>(Record(("tag", Cell.Null), ("maybe", Cell.Null), ("gauge", Cell.Null)))!;
+        Holder holder = Mapper<Holder>.Map(new ConvertingSource().Item(Record(("tag", Cell.Null), ("maybe", Cell.Null), ("gauge", Cell.Null))))!;
 
         Assert.Null(holder.Tag);
         Assert.Null(holder.Maybe);
@@ -212,7 +212,7 @@ public sealed class SourceItemSingleTests
     [Fact]
     public void AFailingMemberNamesTheValueAndTheMember()
     {
-        DataException failure = Assert.Throws<DataException>(() => new ConvertingSource().Map<Holder>(Record(("tag", Cell.Number(1)))));
+        DataException failure = Assert.Throws<DataException>(() => Mapper<Holder>.Map(new ConvertingSource().Item(Record(("tag", Cell.Number(1))))));
 
         Assert.Contains("Property 'tag' could not be read into Holder.Tag (Tag)", failure.Message);
         Assert.Contains("A text is wanted, and this is a Number.", failure.Message);
@@ -226,10 +226,10 @@ public sealed class SourceItemSingleTests
         Cell texts = Cell.List(Cell.Text("a"), Cell.Text("b"));
         Cell numbers = Cell.List(Cell.Number(1), Cell.Number(2));
 
-        Holder holder = new ConvertingSource().Map<Holder>(Record(
+        Holder holder = Mapper<Holder>.Map(new ConvertingSource().Item(Record(
             ("tags", texts), ("tagArray", texts), ("tagSet", texts),
             ("moneys", numbers), ("moneyArray", numbers), ("moneySet", numbers), ("maybeMoneys", numbers),
-            ("gauges", numbers), ("gaugeArray", numbers), ("gaugeSet", numbers)))!;
+            ("gauges", numbers), ("gaugeArray", numbers), ("gaugeSet", numbers))))!;
 
         Assert.Equal(["a", "b"], holder.Tags.Select(tag => tag!.Label));
         Assert.Equal(["a", "b"], holder.TagArray.Select(tag => tag!.Label));
@@ -249,7 +249,7 @@ public sealed class SourceItemSingleTests
         Cell texts = Cell.List(Cell.Text("a"), Cell.Null);
         Cell numbers = Cell.List(Cell.Number(1), Cell.Null);
 
-        Holder holder = new ConvertingSource().Map<Holder>(Record(("tags", texts), ("tagArray", texts), ("maybeMoneys", numbers), ("gauges", numbers)))!;
+        Holder holder = Mapper<Holder>.Map(new ConvertingSource().Item(Record(("tags", texts), ("tagArray", texts), ("maybeMoneys", numbers), ("gauges", numbers))))!;
 
         Assert.Equal(["a", null], holder.Tags.Select(tag => tag?.Label));
         Assert.Equal(["a", null], holder.TagArray.Select(tag => tag?.Label));
@@ -262,7 +262,7 @@ public sealed class SourceItemSingleTests
     {
         Cell numbers = Cell.List(Cell.Number(1), Cell.Null);
 
-        DataException failure = Assert.Throws<DataException>(() => new ConvertingSource().Map<Holder>(Record(("moneys", numbers))));
+        DataException failure = Assert.Throws<DataException>(() => Mapper<Holder>.Map(new ConvertingSource().Item(Record(("moneys", numbers)))));
 
         Assert.Contains("The element at index 1 could not be read as Money: A number is wanted, and this is a Null.", failure.Message);
     }
@@ -272,9 +272,9 @@ public sealed class SourceItemSingleTests
     {
         Cell items = Cell.List(Cell.Text("a"), Cell.Text("b"), Cell.Number(3));
 
-        DataException list = Assert.Throws<DataException>(() => new ConvertingSource().Map<Holder>(Record(("tags", items))));
-        DataException array = Assert.Throws<DataException>(() => new ConvertingSource().Map<Holder>(Record(("tagArray", items))));
-        DataException set = Assert.Throws<DataException>(() => new ConvertingSource().Map<Holder>(Record(("tagSet", items))));
+        DataException list = Assert.Throws<DataException>(() => Mapper<Holder>.Map(new ConvertingSource().Item(Record(("tags", items)))));
+        DataException array = Assert.Throws<DataException>(() => Mapper<Holder>.Map(new ConvertingSource().Item(Record(("tagArray", items)))));
+        DataException set = Assert.Throws<DataException>(() => Mapper<Holder>.Map(new ConvertingSource().Item(Record(("tagSet", items)))));
 
         Assert.Contains("Property 'tags' could not be read into Holder.Tags (List`1)", list.Message);
         Assert.Contains("The element at index 2 could not be read as Tag: A text is wanted, and this is a Number.", list.Message);
@@ -286,7 +286,7 @@ public sealed class SourceItemSingleTests
     public void AFailingConversionOfAnElementThatAnOpenConversionMakesIsNamedByItsPlace()
     {
         DataException failure = Assert.Throws<DataException>(
-            () => new ConvertingSource().Map<Holder>(Record(("gauges", Cell.List(Cell.Number(1), Cell.Text("x"))))));
+            () => Mapper<Holder>.Map(new ConvertingSource().Item(Record(("gauges", Cell.List(Cell.Number(1), Cell.Text("x")))))));
 
         Assert.Contains("The element at index 1 could not be read as Gauge: A number is wanted, and this is a Text.", failure.Message);
     }
@@ -305,7 +305,7 @@ public sealed class SourceItemSingleTests
     [Fact]
     public void ASourceThatListsItsNamesBuildsTheTypeFromItsValuesAsBefore()
     {
-        Tag tag = new ListingSource().Map<Tag>("x")!;
+        Tag tag = Mapper<Tag>.Map(new ListingSource().Item("x"))!;
 
         Assert.Equal("x", tag.Label);
     }

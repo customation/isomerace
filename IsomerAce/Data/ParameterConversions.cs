@@ -9,7 +9,7 @@ public static class ParameterConversions
     /// <summary>
     /// Registers how a parameter value of type <typeparamref name="T"/> is
     /// passed to the database: as what <paramref name="convert"/> returns.
-    /// The counterpart of <see cref="MapperConversions.Add{TFrom, TTo}"/> for the way in.
+    /// The counterpart of <see cref="Mapper.AddConversion{TFrom, TTo}"/> for the way in.
     /// </summary>
     /// <remarks>Register at start-up, before the first query that passes such a value.</remarks>
     public static void Add<T, TDatabase>(Func<T, TDatabase> convert) => ParameterBinder.AddConverter(convert);

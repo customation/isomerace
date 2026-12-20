@@ -158,7 +158,7 @@ public class ObjectGraphBenchmarks
     public Invoice UnflattenMapperly() => MapperlyMaps.FromDto(_flat);
 
     [Benchmark(Description = "Unflatten: IsomerAce")]
-    public Invoice UnflattenIsomerAce() => Mapper<InvoiceDto, Invoice>.Map(_flat);
+    public Invoice UnflattenIsomerAce() => Mapper<Invoice>.Map(_flat);
 
     [Benchmark(Description = "Derived: hand-written")]
     public List<ShapeDto> DerivedHandWritten()
@@ -188,7 +188,7 @@ public class ObjectGraphBenchmarks
     public List<ShapeDto> DerivedMapperly() => MapperlyMaps.ToDtos(_shapes);
 
     [Benchmark(Description = "Derived: IsomerAce")]
-    public List<ShapeDto> DerivedIsomerAce() => Mapper<Shape, ShapeDto>.MapAll(_shapes);
+    public List<ShapeDto> DerivedIsomerAce() => Mapper<ShapeDto>.MapAll(_shapes);
 
     [Benchmark(Description = "Cycle: hand-written")]
     public TeamDto CycleHandWritten()
@@ -213,5 +213,5 @@ public class ObjectGraphBenchmarks
     public TeamDto CycleMapperly() => MapperlyCycleMaps.ToDto(_team);
 
     [Benchmark(Description = "Cycle: IsomerAce")]
-    public TeamDto CycleIsomerAce() => Mapper<Team, TeamDto>.Map(_team);
+    public TeamDto CycleIsomerAce() => Mapper<TeamDto>.Map(_team);
 }

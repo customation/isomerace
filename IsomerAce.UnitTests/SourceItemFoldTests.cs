@@ -69,8 +69,8 @@ public sealed class SourceItemFoldTests
         ExportSource source = new();
         string[] lines = [Row("1", "10", "Bolt"), "-", Row("1", "11", "Nut"), Row("2", "12", "Gear")];
 
-        List<Order> all = source.MapAll<Order>(lines);
-        List<Order> streamed = [.. source.Stream<Order>(lines)];
+        List<Order> all = Mapper<Order>.MapAll(source.Items(lines));
+        List<Order> streamed = [.. Mapper<Order>.Stream(source.Items(lines))];
 
         foreach (List<Order> orders in new[] { all, streamed })
         {
@@ -85,8 +85,8 @@ public sealed class SourceItemFoldTests
         ExportSource source = new();
         string[] lines = [Row("1", "10", "Bolt"), "# note"];
 
-        DataException all = Assert.Throws<DataException>(() => source.MapAll<Order>(lines));
-        DataException streamed = Assert.Throws<DataException>(() => source.Stream<Order>(lines).ToList());
+        DataException all = Assert.Throws<DataException>(() => Mapper<Order>.MapAll(source.Items(lines)));
+        DataException streamed = Assert.Throws<DataException>(() => Mapper<Order>.Stream(source.Items(lines)).ToList());
 
         Assert.Equal("Order could not be read: A comment has no values.", all.Message);
         Assert.Equal("Order could not be read: A comment has no values.", streamed.Message);

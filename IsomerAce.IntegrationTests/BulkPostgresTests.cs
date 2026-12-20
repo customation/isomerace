@@ -150,7 +150,7 @@ public sealed class BulkPostgresTests : IDisposable
     [Fact]
     public void CsvIsStreamedIntoTheTable()
     {
-        using CsvReader csv = Csv.Read(CsvStream());
+        using CsvReader csv = Csv.From(CsvStream()).Open();
 
         Assert.Equal(2, _connection.BulkInsert("bulk", csv));
         AssertItems(Rows());
@@ -171,7 +171,7 @@ public sealed class BulkPostgresTests : IDisposable
         }
 
         stream.Position = 0;
-        using CsvReader csv = Csv.Read(stream);
+        using CsvReader csv = Csv.From(stream).Open();
 
         Assert.Equal(Count, _connection.BulkInsert("bulk", csv));
         Assert.Equal(Count, _connection.ExecuteScalar<int>("select count(*) from bulk"));
@@ -200,7 +200,7 @@ public sealed class BulkPostgresTests : IDisposable
     [Fact]
     public void ASourceColumnWithoutADestinationIsAnError()
     {
-        using CsvReader csv = Csv.Read(new MemoryStream(Encoding.UTF8.GetBytes("Big,Missing\n1,2\n")));
+        using CsvReader csv = Csv.From(new MemoryStream(Encoding.UTF8.GetBytes("Big,Missing\n1,2\n"))).Open();
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => _connection.BulkInsert("bulk", csv));
 
@@ -260,7 +260,7 @@ public sealed class BulkPostgresTests : IDisposable
         AssertItems(Rows());
         _connection.Execute("delete from bulk");
 
-        await using CsvReader csv = Csv.Read(CsvStream());
+        await using CsvReader csv = Csv.From(CsvStream()).Open();
         Assert.Equal(2, await _connection.BulkInsertAsync("bulk", csv));
         AssertItems(Rows());
 
@@ -416,7 +416,7 @@ public sealed class BulkPostgresTests : IDisposable
             + $"-30000,123456,9000000000,true,149.9012,1.5,{Math.PI.ToString("R", CultureInfo.InvariantCulture)},2026-01-02,13:14:15.123456,"
             + "2026-01-02T03:04:05.123456,2026-01-02T03:04:05.123456Z,"
             + $"{TypedGuid},\"{LongText}\",日本語 \U0001F600,abc,\"{{\"\"a\"\": 1, \"\"b\"\": [1, 2]}}\"\n";
-        using CsvReader csv = Csv.Read(new MemoryStream(new UTF8Encoding(false).GetBytes(text)));
+        using CsvReader csv = Csv.From(new MemoryStream(new UTF8Encoding(false).GetBytes(text))).Open();
 
         Assert.Equal(1, _connection.BulkInsert("types", csv));
 
@@ -437,8 +437,8 @@ public sealed class BulkPostgresTests : IDisposable
         Assert.Equal(new DateTime(2026, 7, 1, 7, 0, 0, DateTimeKind.Utc), ((DateTime)row[1]!).ToUniversalTime());
         _connection.Execute("delete from moments");
 
-        using CsvReader csv = Csv.Read(new MemoryStream(Encoding.UTF8.GetBytes(
-            "stamptz,offsetted\n2026-07-01T12:00:00Z,2026-07-01T12:00:00+05:00\n2026-07-01T12:00:00.5-03:00,2026-07-01T12:00:00Z\n")));
+        using CsvReader csv = Csv.From(new MemoryStream(Encoding.UTF8.GetBytes(
+            "stamptz,offsetted\n2026-07-01T12:00:00Z,2026-07-01T12:00:00+05:00\n2026-07-01T12:00:00.5-03:00,2026-07-01T12:00:00Z\n"))).Open();
         Assert.Equal(2, _connection.BulkInsert("moments", csv));
         List<object?[]> rows = Raw("select stamptz, offsetted from moments order by stamptz, offsetted");
         Assert.Contains(rows, r => ((DateTime)r[0]!).ToUniversalTime() == new DateTime(2026, 7, 1, 15, 0, 0, 500, DateTimeKind.Utc));
@@ -468,7 +468,7 @@ public sealed class BulkPostgresTests : IDisposable
     public void ACsvTimeWithoutAZoneIntoATimestamptzIsTakenAsUtc()
     {
         _connection.Execute("create temp table moments (stamptz timestamptz)");
-        using CsvReader csv = Csv.Read(new MemoryStream(Encoding.UTF8.GetBytes("stamptz\n2026-07-01T12:00:00Z\n2026-07-01T12:00:00\n")));
+        using CsvReader csv = Csv.From(new MemoryStream(Encoding.UTF8.GetBytes("stamptz\n2026-07-01T12:00:00Z\n2026-07-01T12:00:00\n"))).Open();
 
         Assert.Equal(2, _connection.BulkInsert("moments", csv));
 
@@ -536,7 +536,7 @@ public sealed class BulkPostgresTests : IDisposable
         Assert.Equal(2, _connection.BulkInsert("by_default", rows, keepIdentity: true));
         Assert.Equal([100, 200], Raw("select id from by_default order by id").Select(row => row[0]));
 
-        using CsvReader csv = Csv.Read(new MemoryStream(Encoding.UTF8.GetBytes("id,name\n7,c\n")));
+        using CsvReader csv = Csv.From(new MemoryStream(Encoding.UTF8.GetBytes("id,name\n7,c\n"))).Open();
         _connection.Execute("create temp table serials (id serial primary key, name text)");
         Assert.Equal(1, _connection.BulkInsert("serials", csv));
         Assert.Equal([1], Raw("select id from serials").Select(row => row[0]));
@@ -560,7 +560,7 @@ public sealed class BulkPostgresTests : IDisposable
     public void AGeneratedStoredColumnIsNeverWrittenWhateverTheSource()
     {
         _connection.Execute("create temp table gen (a integer, b integer generated always as (a * 2) stored)");
-        using CsvReader csv = Csv.Read(new MemoryStream(Encoding.UTF8.GetBytes("a,b\n21,999\n")));
+        using CsvReader csv = Csv.From(new MemoryStream(Encoding.UTF8.GetBytes("a,b\n21,999\n"))).Open();
 
         Assert.Equal(1, _connection.BulkInsert("gen", csv));
 
@@ -688,7 +688,7 @@ public sealed class BulkPostgresTests : IDisposable
         Assert.Equal(10, Count("plain_names"));
 
         _connection.Execute("create temp table \"Odd Table\" (\"First Name\" text, \"say \"\"hi\"\"\" integer, \"a]b\" integer, id serial)");
-        using CsvReader csv = Csv.Read(new MemoryStream(Encoding.UTF8.GetBytes("First Name,\"say \"\"hi\"\"\",a]b\nAnn,3,4\n")));
+        using CsvReader csv = Csv.From(new MemoryStream(Encoding.UTF8.GetBytes("First Name,\"say \"\"hi\"\"\",a]b\nAnn,3,4\n"))).Open();
         Assert.Equal(1, _connection.BulkInsert("\"Odd Table\"", csv));
         Assert.Equal(["Ann", 3, 4], Raw("select \"First Name\", \"say \"\"hi\"\"\", \"a]b\" from \"Odd Table\"")[0]);
         Assert.Equal(1, Raw("select id from \"Odd Table\"")[0][0]);
@@ -701,7 +701,7 @@ public sealed class BulkPostgresTests : IDisposable
     {
         _connection.Execute("create temp table target (id integer, v text)");
         _connection.Execute("insert into target values (1, 'kept')");
-        using CsvReader csv = Csv.Read(new MemoryStream(Encoding.UTF8.GetBytes("id,\"x\"\"); drop table target; --\"\n2,3\n")));
+        using CsvReader csv = Csv.From(new MemoryStream(Encoding.UTF8.GetBytes("id,\"x\"\"); drop table target; --\"\n2,3\n"))).Open();
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => _connection.BulkInsert("target", csv));
 
@@ -724,7 +724,7 @@ public sealed class BulkPostgresTests : IDisposable
         }
 
         stream.Position = 0;
-        using CsvReader csv = Csv.Read(stream);
+        using CsvReader csv = Csv.From(stream).Open();
 
         Assert.Equal(Rows_, _connection.BulkInsert("bulk", csv));
 
@@ -744,7 +744,7 @@ public sealed class BulkPostgresTests : IDisposable
         using (DbTransaction transaction = _connection.BeginTransaction())
         {
             _connection.BulkInsert("bulk", Items(), transaction);
-            using CsvReader csv = Csv.Read(CsvStream());
+            using CsvReader csv = Csv.From(CsvStream()).Open();
             _connection.BulkInsert("bulk", csv, transaction);
             await _connection.BulkInsertAsync("bulk", Items(), transaction);
             Assert.Equal(6, Count("bulk", transaction));
@@ -908,7 +908,7 @@ public sealed class BulkPostgresTests : IDisposable
         _connection.Execute(StrictTable);
         using DbTransaction transaction = _connection.BeginTransaction();
         _connection.Execute("insert into strict values (100, 'early', 1)", transaction: transaction);
-        using CsvReader csv = Csv.Read(new MemoryStream(Encoding.UTF8.GetBytes("id,name,big\n1,a,1\n2,b,2\n3,c,x\n")));
+        using CsvReader csv = Csv.From(new MemoryStream(Encoding.UTF8.GetBytes("id,name,big\n1,a,1\n2,b,2\n3,c,x\n"))).Open();
 
         Assert.ThrowsAny<Exception>(() => _connection.BulkInsert("strict", csv, transaction));
 
@@ -940,7 +940,7 @@ public sealed class BulkPostgresTests : IDisposable
     public void AValueThatFailsToConvertInACsvFileIsADataExceptionNamingBothColumnsAndTheLine()
     {
         _connection.Execute("create temp table converted (v integer not null)");
-        using CsvReader csv = Csv.Read(new MemoryStream(Encoding.UTF8.GetBytes("V\n1\n2\nabc\n")));
+        using CsvReader csv = Csv.From(new MemoryStream(Encoding.UTF8.GetBytes("V\n1\n2\nabc\n"))).Open();
 
         DataException error = Assert.Throws<DataException>(() => _connection.BulkInsert("converted", csv));
 
@@ -963,7 +963,7 @@ public sealed class BulkPostgresTests : IDisposable
         AssertItems(Rows());
         _connection.Execute("delete from bulk");
 
-        using (CsvReader csv = Csv.Read(CsvStream()))
+        using (CsvReader csv = Csv.From(CsvStream()).Open())
         {
             Assert.Equal(2, wrapper.BulkInsert("bulk", csv));
         }
@@ -971,7 +971,7 @@ public sealed class BulkPostgresTests : IDisposable
         AssertItems(Rows());
         _connection.Execute("delete from bulk");
 
-        await using CsvReader asyncCsv = Csv.Read(CsvStream());
+        await using CsvReader asyncCsv = Csv.From(CsvStream()).Open();
         Assert.Equal(2, await wrapper.BulkInsertAsync("bulk", asyncCsv));
         AssertItems(Rows());
     }
@@ -1063,7 +1063,7 @@ public sealed class BulkPostgresTests : IDisposable
         };
 
         _connection.Execute(ClocksTable);
-        using CsvReader csv = Csv.Read(new MemoryStream(Encoding.UTF8.GetBytes($"ts,tstz\n{text},{text}\n")));
+        using CsvReader csv = Csv.From(new MemoryStream(Encoding.UTF8.GetBytes($"ts,tstz\n{text},{text}\n"))).Open();
         Assert.Equal(1, _connection.BulkInsert("clocks", csv));
 
         object?[] row = Raw("select ts, tstz from clocks")[0];
@@ -1115,7 +1115,7 @@ public sealed class BulkPostgresTests : IDisposable
     {
         Assert.Equal(2, _connection.BulkInsert("bulk", Items(), commandTimeout: seconds));
         Assert.Equal(2, await _connection.BulkInsertAsync("bulk", Items(), commandTimeout: seconds));
-        using CsvReader csv = Csv.Read(CsvStream());
+        using CsvReader csv = Csv.From(CsvStream()).Open();
         Assert.Equal(2, _connection.BulkInsert("bulk", csv, commandTimeout: seconds));
 
         Assert.Equal(6, Count("bulk"));

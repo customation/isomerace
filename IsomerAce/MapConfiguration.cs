@@ -29,7 +29,7 @@ public sealed class MapConfiguration<TSource, TTarget>
     /// Fills a target member with what <paramref name="value"/> returns for the
     /// source and the value the mapping call was made with, for a function that
     /// needs more than the source (lookups, a tenant, a clock). The call is made
-    /// with <see cref="Mapper{TSource, TTarget}.With"/>, and the value reaches this
+    /// with <see cref="Mapper{TTarget}.With"/>, and the value reaches this
     /// function wherever the pair is used, in members and collections too.
     /// A call with no value, or one that is not a <typeparamref name="TContext"/>
     /// (the class itself, a class derived from it, or an interface it

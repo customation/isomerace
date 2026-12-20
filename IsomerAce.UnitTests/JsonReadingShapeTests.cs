@@ -3,6 +3,9 @@ using IsomerAce.Json;
 
 namespace IsomerAce.UnitTests;
 
+// Declared here, inside the namespace: the namespace IsomerAce.Json would otherwise be what the name means.
+using Json = IsomerAce.Json.Json;
+
 /// <summary>Reading nested objects, collections, dictionaries, raw elements and enums through the library's JSON source.</summary>
 public sealed class JsonReadingShapeTests
 {
@@ -151,9 +154,9 @@ public sealed class JsonReadingShapeTests
     [Fact]
     public void AnObjectIsReadThreeLevelsDeep()
     {
-        Person person = Source.Read<Person>("""
+        Person person = Mapper<Person>.Map(Json.From("""
             {"name":"Ada","home":{"city":"Oslo","zip":150,"country":{"name":"Norway","code":"NO"}}}
-            """)!;
+            """, Source))!;
 
         Assert.Equal("Oslo", person.Home!.City);
         Assert.Equal(150, person.Home.Zip);
@@ -164,10 +167,10 @@ public sealed class JsonReadingShapeTests
     [Fact]
     public void AnArrayIsAListAnArrayASetAndAReadOnlyList()
     {
-        Person person = Source.Read<Person>("""
+        Person person = Mapper<Person>.Map(Json.From("""
             {"tags":["a","b"],"scores":[3,1,2],"numbers":[7,8],"lucky":[1,1,2],
              "places":[{"city":"A","zip":1},{"city":"B"}],"visits":[{"city":"C"}],"stops":[{"city":"D","country":{"code":"DK"}}]}
-            """)!;
+            """, Source))!;
 
         Assert.Equal(["a", "b"], person.Tags);
         Assert.Equal([3, 1, 2], person.Scores);
@@ -182,7 +185,7 @@ public sealed class JsonReadingShapeTests
     [Fact]
     public void ArraysOfArraysAreNestedCollections()
     {
-        Person person = Source.Read<Person>("""{"grid":[[1,2],[],[3]],"rows":[["a"],["b","c"]]}""")!;
+        Person person = Mapper<Person>.Map(Json.From("""{"grid":[[1,2],[],[3]],"rows":[["a"],["b","c"]]}""", Source))!;
 
         Assert.Equal([[1, 2], [], [3]], person.Grid);
         Assert.Equal(2, person.Rows.Length);
@@ -192,8 +195,8 @@ public sealed class JsonReadingShapeTests
     [Fact]
     public void AnEmptyArrayIsAnEmptyCollectionAndANullOneLeavesTheMemberAsItWas()
     {
-        Person empty = Source.Read<Person>("""{"tags":[],"places":[],"lucky":[]}""")!;
-        Person nulls = Source.Read<Person>("""{"tags":null,"places":null,"lucky":null}""")!;
+        Person empty = Mapper<Person>.Map(Json.From("""{"tags":[],"places":[],"lucky":[]}""", Source))!;
+        Person nulls = Mapper<Person>.Map(Json.From("""{"tags":null,"places":null,"lucky":null}""", Source))!;
 
         Assert.Empty(empty.Tags);
         Assert.Empty(empty.Places);
@@ -206,9 +209,9 @@ public sealed class JsonReadingShapeTests
     [Fact]
     public void ATypeThatContainsItselfIsReadToTheDepthTheDataHas()
     {
-        Tree tree = Source.Read<Tree>("""
+        Tree tree = Mapper<Tree>.Map(Json.From("""
             {"label":"root","children":[{"label":"a","children":[{"label":"a1"}]},{"label":"b"}],"next":{"label":"n","next":{"label":"nn"}}}
-            """)!;
+            """, Source))!;
 
         Assert.Equal(["a", "b"], tree.Children.Select(child => child.Label));
         Assert.Equal("a1", tree.Children[0].Children[0].Label);
@@ -219,10 +222,10 @@ public sealed class JsonReadingShapeTests
     [Fact]
     public void ADictionaryMemberIsReadFromAnObjectWithEachPropertyAnEntry()
     {
-        Dictionaries read = Source.Read<Dictionaries>("""
+        Dictionaries read = Mapper<Dictionaries>.Map(Json.From("""
             {"counts":{"a":1,"B":2},"texts":{"k":"v"},"places":{"home":{"city":"Oslo","zip":1}},"colors":{"x":"green","y":3},
              "lists":{"l":[1,2],"m":[]},"nested":{"o":{"i":1}},"maybes":{"p":1,"q":null}}
-            """)!;
+            """, Source))!;
 
         Assert.Equal(new Dictionary<string, int> { ["a"] = 1, ["B"] = 2 }, read.Counts);
         Assert.Equal("v", read.Texts["k"]);
@@ -239,7 +242,7 @@ public sealed class JsonReadingShapeTests
     [Fact]
     public void ADictionaryKeyIsThePropertyNameAsItIsNotAsThePolicyNamesIt()
     {
-        Dictionaries read = Source.Read<Dictionaries>("""{"counts":{"FirstKey":1,"second_key":2}}""")!;
+        Dictionaries read = Mapper<Dictionaries>.Map(Json.From("""{"counts":{"FirstKey":1,"second_key":2}}""", Source))!;
 
         Assert.Equal(["FirstKey", "second_key"], read.Counts.Keys);
     }
@@ -247,9 +250,9 @@ public sealed class JsonReadingShapeTests
     [Fact]
     public void ADictionaryOfADictionaryOfItsOwnKindIsReadToTheDepthTheDataHas()
     {
-        Dictionaries read = Source.Read<Dictionaries>("""
+        Dictionaries read = Mapper<Dictionaries>.Map(Json.From("""
             {"branches":{"a":{"label":"A","leaves":{"b":{"label":"B","leaves":{"c":{"label":"C"}}}}}}}
-            """)!;
+            """, Source))!;
 
         Assert.Equal("A", read.Branches["a"].Label);
         Assert.Equal("B", read.Branches["a"].Leaves["b"].Label);
@@ -259,29 +262,29 @@ public sealed class JsonReadingShapeTests
     [Fact]
     public void AnEmptyObjectIsAnEmptyDictionaryAndANullOneIsLeftAlone()
     {
-        Assert.Empty(Source.Read<Dictionaries>("""{"counts":{}}""")!.Counts);
-        Assert.Empty(Source.Read<Dictionaries>("""{"counts":null}""")!.Counts);
+        Assert.Empty(Mapper<Dictionaries>.Map(Json.From("""{"counts":{}}""", Source))!.Counts);
+        Assert.Empty(Mapper<Dictionaries>.Map(Json.From("""{"counts":null}""", Source))!.Counts);
     }
 
     [Fact]
     public void ADictionaryRepeatingAKeyKeepsTheLastValue()
     {
-        Assert.Equal(2, Source.Read<Dictionaries>("""{"counts":{"a":1,"a":2}}""")!.Counts["a"]);
+        Assert.Equal(2, Mapper<Dictionaries>.Map(Json.From("""{"counts":{"a":1,"a":2}}""", Source))!.Counts["a"]);
     }
 
     [Fact]
     public void ADictionaryIsTheRootOfADocumentToo()
     {
-        Dictionary<string, int> read = Source.Read<Dictionary<string, int>>("""{"a":1,"b":2}""")!;
+        Dictionary<string, int> read = Mapper<Dictionary<string, int>>.Map(Json.From("""{"a":1,"b":2}""", Source))!;
 
         Assert.Equal(2, read["b"]);
-        Assert.Equal(["x"], Source.Read<Dictionary<string, List<string>>>("""{"k":["x"]}""")!["k"]);
+        Assert.Equal(["x"], Mapper<Dictionary<string, List<string>>>.Map(Json.From("""{"k":["x"]}""", Source))!["k"]);
     }
 
     [Fact]
     public void DictionaryValuesThatAreElementsOrObjectsAreClonedAndTheirNullIsKept()
     {
-        Dictionaries read = Source.Read<Dictionaries>("""{"elements":{"e":{"a":[1,2]},"n":null},"objects":{"o":[1],"n":null}}""")!;
+        Dictionaries read = Mapper<Dictionaries>.Map(Json.From("""{"elements":{"e":{"a":[1,2]},"n":null},"objects":{"o":[1],"n":null}}""", Source))!;
 
         Assert.Equal(2, read.Elements["e"].GetProperty("a")[1].GetInt32());
         Assert.Equal(JsonValueKind.Null, read.Elements["n"].ValueKind);
@@ -292,7 +295,7 @@ public sealed class JsonReadingShapeTests
     [Fact]
     public void AJsonElementAndAnObjectMemberGetAnElementThatOutlivesTheDocument()
     {
-        Raw read = Source.Read<Raw>("""{"element":{"a":[1,{"b":"deep"}]},"anything":"text","maybe":[true]}""")!;
+        Raw read = Mapper<Raw>.Map(Json.From("""{"element":{"a":[1,{"b":"deep"}]},"anything":"text","maybe":[true]}""", Source))!;
 
         GC.Collect();
 
@@ -304,18 +307,18 @@ public sealed class JsonReadingShapeTests
     [Fact]
     public void AJsonElementMemberThatIsMissingOrNullIsLeftAsItWas()
     {
-        Assert.Equal(JsonValueKind.Undefined, Source.Read<Raw>("{}")!.Element.ValueKind);
-        Assert.Equal(JsonValueKind.Undefined, Source.Read<Raw>("""{"element":null}""")!.Element.ValueKind);
-        Assert.Null(Source.Read<Raw>("""{"anything":null}""")!.Anything);
-        Assert.Null(Source.Read<Raw>("{}")!.Maybe);
+        Assert.Equal(JsonValueKind.Undefined, Mapper<Raw>.Map(Json.From("{}", Source))!.Element.ValueKind);
+        Assert.Equal(JsonValueKind.Undefined, Mapper<Raw>.Map(Json.From("""{"element":null}""", Source))!.Element.ValueKind);
+        Assert.Null(Mapper<Raw>.Map(Json.From("""{"anything":null}""", Source))!.Anything);
+        Assert.Null(Mapper<Raw>.Map(Json.From("{}", Source))!.Maybe);
     }
 
     [Fact]
     public void CollectionsOfElementsAndObjectsAreClonedToo()
     {
-        Raw read = Source.Read<Raw>("""
+        Raw read = Mapper<Raw>.Map(Json.From("""
             {"elements":[{"a":1},[2]],"array":["x",null],"objects":[1,null,{"k":"v"}],"readOnly":[3]}
-            """)!;
+            """, Source))!;
 
         GC.Collect();
 
@@ -332,85 +335,85 @@ public sealed class JsonReadingShapeTests
     [Fact]
     public void AnEnumIsItsNumberOrItsNameInAnyCase()
     {
-        Assert.Equal(Color.Blue, Source.Read<Enums>("""{"color":3}""")!.Color);
-        Assert.Equal(Color.Green, Source.Read<Enums>("""{"color":"Green"}""")!.Color);
-        Assert.Equal(Color.Green, Source.Read<Enums>("""{"color":"green"}""")!.Color);
-        Assert.Equal(Color.Green, Source.Read<Enums>("""{"color":"GREEN"}""")!.Color);
+        Assert.Equal(Color.Blue, Mapper<Enums>.Map(Json.From("""{"color":3}""", Source))!.Color);
+        Assert.Equal(Color.Green, Mapper<Enums>.Map(Json.From("""{"color":"Green"}""", Source))!.Color);
+        Assert.Equal(Color.Green, Mapper<Enums>.Map(Json.From("""{"color":"green"}""", Source))!.Color);
+        Assert.Equal(Color.Green, Mapper<Enums>.Map(Json.From("""{"color":"GREEN"}""", Source))!.Color);
     }
 
     [Fact]
     public void AnEnumNumberThatIsNoMemberIsStillItsNumber()
     {
-        Assert.Equal((Color)42, Source.Read<Enums>("""{"color":42}""")!.Color);
+        Assert.Equal((Color)42, Mapper<Enums>.Map(Json.From("""{"color":42}""", Source))!.Color);
     }
 
     [Fact]
     public void AnEnumOverAnotherTypeIsReadAsThatType()
     {
-        Enums read = Source.Read<Enums>("""{"small":200,"wide":-5000000000}""")!;
+        Enums read = Mapper<Enums>.Map(Json.From("""{"small":200,"wide":-5000000000}""", Source))!;
 
         Assert.Equal(Small.Many, read.Small);
         Assert.Equal(Wide.Low, read.Wide);
-        Assert.Equal(Wide.High, Source.Read<Enums>("""{"wide":"high"}""")!.Wide);
+        Assert.Equal(Wide.High, Mapper<Enums>.Map(Json.From("""{"wide":"high"}""", Source))!.Wide);
     }
 
     [Fact]
     public void ANullableEnumIsItsValueOrNull()
     {
-        Assert.Equal(Color.Red, Source.Read<Enums>("""{"maybe":"red"}""")!.Maybe);
-        Assert.Equal(Color.Blue, Source.Read<Enums>("""{"maybe":3}""")!.Maybe);
-        Assert.Null(Source.Read<Enums>("""{"maybe":null}""")!.Maybe);
-        Assert.Null(Source.Read<Enums>("{}")!.Maybe);
+        Assert.Equal(Color.Red, Mapper<Enums>.Map(Json.From("""{"maybe":"red"}""", Source))!.Maybe);
+        Assert.Equal(Color.Blue, Mapper<Enums>.Map(Json.From("""{"maybe":3}""", Source))!.Maybe);
+        Assert.Null(Mapper<Enums>.Map(Json.From("""{"maybe":null}""", Source))!.Maybe);
+        Assert.Null(Mapper<Enums>.Map(Json.From("{}", Source))!.Maybe);
     }
 
     [Fact]
     public void AFlagsEnumIsItsNumberOrAListOfNames()
     {
-        Assert.Equal(Rights.Read | Rights.Execute, Source.Read<Enums>("""{"rights":5}""")!.Rights);
-        Assert.Equal(Rights.Read | Rights.Write, Source.Read<Enums>("""{"rights":"read, WRITE"}""")!.Rights);
-        Assert.Equal(Rights.None, Source.Read<Enums>("""{"rights":0}""")!.Rights);
+        Assert.Equal(Rights.Read | Rights.Execute, Mapper<Enums>.Map(Json.From("""{"rights":5}""", Source))!.Rights);
+        Assert.Equal(Rights.Read | Rights.Write, Mapper<Enums>.Map(Json.From("""{"rights":"read, WRITE"}""", Source))!.Rights);
+        Assert.Equal(Rights.None, Mapper<Enums>.Map(Json.From("""{"rights":0}""", Source))!.Rights);
     }
 
     [Fact]
     public void AnArrayOfEnumsIsAListOfEnums()
     {
-        Assert.Equal([Color.Red, Color.Blue, Color.Green], Source.Read<Enums>("""{"colors":["red",3,"Green"]}""")!.Colors);
+        Assert.Equal([Color.Red, Color.Blue, Color.Green], Mapper<Enums>.Map(Json.From("""{"colors":["red",3,"Green"]}""", Source))!.Colors);
     }
 
     [Fact]
     public void AnEnumIsTheRootOfADocumentToo()
     {
-        Assert.Equal(Color.Green, Source.Read<Color>("\"green\""));
-        Assert.Equal(Color.Blue, Source.Read<Color>("3"));
-        Assert.Equal([Color.Red, Color.Green], Source.Read<List<Color>>("""["red","green"]"""));
+        Assert.Equal(Color.Green, Mapper<Color>.Map(Json.From("\"green\"", Source)));
+        Assert.Equal(Color.Blue, Mapper<Color>.Map(Json.From("3", Source)));
+        Assert.Equal([Color.Red, Color.Green], Mapper<List<Color>>.Map(Json.From("""["red","green"]""", Source)));
     }
 
     [Fact]
     public void ARootThatIsAListOrAnArrayIsReadAsOne()
     {
-        Assert.Equal([1, 2, 3], Source.Read<List<int>>("[1,2,3]"));
-        Assert.Equal(["a", "b"], Source.Read<string[]>("""["a","b"]""")!);
-        Assert.Equal(["A", "B"], Source.Read<List<Place>>("""[{"city":"A"},{"city":"B"}]""")!.Select(place => place.City));
-        Assert.Equal([[1], [2, 3]], Source.Read<int[][]>("[[1],[2,3]]"));
-        Assert.Empty(Source.Read<List<int>>("[]")!);
+        Assert.Equal([1, 2, 3], Mapper<List<int>>.Map(Json.From("[1,2,3]", Source)));
+        Assert.Equal(["a", "b"], Mapper<string[]>.Map(Json.From("""["a","b"]""", Source))!);
+        Assert.Equal(["A", "B"], Mapper<List<Place>>.Map(Json.From("""[{"city":"A"},{"city":"B"}]""", Source))!.Select(place => place.City));
+        Assert.Equal([[1], [2, 3]], Mapper<int[][]>.Map(Json.From("[[1],[2,3]]", Source)));
+        Assert.Empty(Mapper<List<int>>.Map(Json.From("[]", Source))!);
     }
 
     [Fact]
     public void ARootThatIsASingleValueIsReadAsIt()
     {
-        Assert.Equal(5, Source.Read<int>("5"));
-        Assert.Equal("text", Source.Read<string>("\"text\""));
-        Assert.Equal(1.5m, Source.Read<decimal>("1.5"));
-        Assert.True(Source.Read<bool>("true"));
-        Assert.Equal(7, Source.Read<int?>("7"));
-        Assert.Equal(new Guid("6f9619ff-8b86-d011-b42d-00c04fc964ff"), Source.Read<Guid>("\"6f9619ff-8b86-d011-b42d-00c04fc964ff\""));
+        Assert.Equal(5, Mapper<int>.Map(Json.From("5", Source)));
+        Assert.Equal("text", Mapper<string>.Map(Json.From("\"text\"", Source)));
+        Assert.Equal(1.5m, Mapper<decimal>.Map(Json.From("1.5", Source)));
+        Assert.True(Mapper<bool>.Map(Json.From("true", Source)));
+        Assert.Equal(7, Mapper<int?>.Map(Json.From("7", Source)));
+        Assert.Equal(new Guid("6f9619ff-8b86-d011-b42d-00c04fc964ff"), Mapper<Guid>.Map(Json.From("\"6f9619ff-8b86-d011-b42d-00c04fc964ff\"", Source)));
     }
 
     [Fact]
     public void ARootThatIsAnElementOrAnObjectIsCloned()
     {
-        JsonElement element = Source.Read<JsonElement>("""{"a":[1,2]}""");
-        object? boxed = Source.Read<object>("""[true]""");
+        JsonElement element = Mapper<JsonElement>.Map(Json.From("""{"a":[1,2]}""", Source));
+        object? boxed = Mapper<object>.Map(Json.From("""[true]""", Source));
 
         GC.Collect();
 
@@ -421,13 +424,13 @@ public sealed class JsonReadingShapeTests
     [Fact]
     public void ARootThatIsAnArrayOfElementsIsClonedElementByElement()
     {
-        List<JsonElement> elements = Source.ReadAll<JsonElement>("""[{"a":1},[2],"x"]""");
+        List<JsonElement> elements = Mapper<JsonElement>.MapAll(Json.From("""[{"a":1},[2],"x"]""", Source));
 
         GC.Collect();
 
         Assert.Equal(1, elements[0].GetProperty("a").GetInt32());
         Assert.Equal(2, elements[1][0].GetInt32());
         Assert.Equal("x", elements[2].GetString());
-        Assert.Equal(["x"], Source.ReadAll<object>("""["x"]""").Select(item => ((JsonElement)item).GetString()));
+        Assert.Equal(["x"], Mapper<object>.MapAll(Json.From("""["x"]""", Source)).Select(item => ((JsonElement)item).GetString()));
     }
 }

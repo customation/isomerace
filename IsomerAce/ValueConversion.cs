@@ -75,7 +75,7 @@ internal readonly record struct ValueConversion(ConversionKind Kind, MethodInfo?
         if (!MapSources.For(from).IsSingle(to))
         {
             return new ValueConversion(ConversionKind.ObjectPair,
-                typeof(Mapper<,>).MakeGenericType(from, to).GetMethod("Map", [from])!);
+                typeof(Mapper<,>).MakeGenericType(from, to).GetMethod("Map", BindingFlags.NonPublic | BindingFlags.Static, null, [from], null)!);
         }
 
         return from == typeof(object) ? AtRunTime(to) : default;

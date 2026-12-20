@@ -243,7 +243,7 @@ public sealed class FloatingPointTests
     {
         foreach ((string text, Reading reading) in Accepted)
         {
-            using (CsvReader reader = Csv.Read(Stream("V\n" + Quoted(text) + "\n")))
+            using (CsvReader reader = Csv.From(Stream("V\n" + Quoted(text) + "\n")).Open())
             {
                 Assert.True(reader.Read());
                 AssertReading(reading, reader.GetDouble(0));
@@ -251,7 +251,7 @@ public sealed class FloatingPointTests
             }
 
             string line = "Double,Single,Maybe\n" + Quoted(text) + "," + Quoted(text) + "," + Quoted(text) + "\n";
-            Row row = Csv.Read<Row>(Stream(line)).Single();
+            Row row = Mapper<Row>.Stream(Csv.From(Stream(line))).Single();
             AssertReading(reading, row.Double);
             AssertReading(reading, row.Single);
             AssertReading(reading, row.Maybe!.Value);
@@ -259,17 +259,17 @@ public sealed class FloatingPointTests
 
         foreach (string text in Refused)
         {
-            using CsvReader reader = Csv.Read(Stream("V\n" + Quoted(text) + "\n"));
+            using CsvReader reader = Csv.From(Stream("V\n" + Quoted(text) + "\n")).Open();
             Assert.True(reader.Read());
             Assert.Throws<FormatException>(() => reader.GetDouble(0));
             Assert.Throws<FormatException>(() => reader.GetFloat(0));
 
             string line = "Double,Single,Maybe\n1,1," + Quoted(text) + "\n";
-            Assert.ThrowsAny<Exception>(() => Csv.Read<Row>(Stream(line)).ToList());
+            Assert.ThrowsAny<Exception>(() => Mapper<Row>.Stream(Csv.From(Stream(line))).ToList());
             line = "Double,Single,Maybe\n" + Quoted(text) + ",1,1\n";
-            Assert.ThrowsAny<Exception>(() => Csv.Read<Row>(Stream(line)).ToList());
+            Assert.ThrowsAny<Exception>(() => Mapper<Row>.Stream(Csv.From(Stream(line))).ToList());
             line = "Double,Single,Maybe\n1," + Quoted(text) + ",1\n";
-            Assert.ThrowsAny<Exception>(() => Csv.Read<Row>(Stream(line)).ToList());
+            Assert.ThrowsAny<Exception>(() => Mapper<Row>.Stream(Csv.From(Stream(line))).ToList());
         }
     }
 

@@ -11,7 +11,7 @@ namespace IsomerAce.Data;
 internal static class IsoDate
 {
     /// <summary>What followed the time.</summary>
-    public enum Zone : byte
+    internal enum Zone : byte
     {
         /// <summary>Nothing.</summary>
         None,

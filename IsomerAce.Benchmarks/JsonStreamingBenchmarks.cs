@@ -28,9 +28,9 @@ public class JsonStreamingBenchmarks
         _sink.ReadCount = () => _read;
         // Compile before measuring output. Both paths must produce the same bytes.
         using MemoryStream expected = new();
-        using (Utf8JsonWriter writer = new(expected)) _target.WriteAll(_rows, writer);
+        using (Utf8JsonWriter writer = new(expected)) Mapper.WriteAll(_rows, _target.To(writer));
         using MemoryStream actual = new();
-        _target.WriteAll(_rows, actual);
+        Mapper.WriteAll(_rows, Json.Json.To(actual, _target));
         if (!expected.ToArray().AsSpan().SequenceEqual(actual.ToArray())) throw new InvalidOperationException("JSON differs.");
     }
 
@@ -56,7 +56,7 @@ public class JsonStreamingBenchmarks
     {
         Reset();
         using Utf8JsonWriter writer = new(_sink);
-        _target.WriteAll(Rows(), writer);
+        Mapper.WriteAll(Rows(), _target.To(writer));
         writer.Flush();
         return _sink.Bytes;
     }
@@ -65,7 +65,7 @@ public class JsonStreamingBenchmarks
     public long Streamed()
     {
         Reset();
-        _target.WriteAll(Rows(), _sink);
+        Mapper.WriteAll(Rows(), Json.Json.To(_sink, _target));
         return _sink.Bytes;
     }
 

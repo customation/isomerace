@@ -80,8 +80,8 @@ public sealed class SourceItemWriteNullTests
         NullAwareCells source = new();
         JsonTarget target = new();
 
-        Assert.Equal("{\"Name\":\"Ada\",\"City\":\"Oslo\"}", JsonTarget.Text(writer => source.Write(Ada, writer, target)));
-        Assert.Equal("null", JsonTarget.Text(writer => source.Write(Cell.Null, writer, target)));
+        Assert.Equal("{\"Name\":\"Ada\",\"City\":\"Oslo\"}", JsonTarget.Text(writer => Mapper.Write(source.Item(Ada), target.To(writer))));
+        Assert.Equal("null", JsonTarget.Text(writer => Mapper.Write(source.Item(Cell.Null), target.To(writer))));
     }
 
     [Fact]
@@ -92,7 +92,7 @@ public sealed class SourceItemWriteNullTests
 
         Assert.Equal(
             "[{\"Name\":\"Ada\",\"City\":\"Oslo\"},null,{\"Name\":\"Bob\",\"City\":\"Bergen\"}]",
-            JsonTarget.Text(writer => source.WriteAll([Ada, Cell.Null, Bob], writer, target)));
+            JsonTarget.Text(writer => Mapper.WriteAll(source.Items([Ada, Cell.Null, Bob]), target.To(writer))));
     }
 
     [Fact]
@@ -115,7 +115,7 @@ public sealed class SourceItemWriteNullTests
         NullAwareCells source = new();
         JsonTarget target = new(leaves: JsonLeaves.NullElement);
 
-        Assert.Equal("[{\"Name\":\"Ada\",\"City\":\"Oslo\"}]", JsonTarget.Text(writer => source.WriteAll([Ada, Cell.Null], writer, target)));
+        Assert.Equal("[{\"Name\":\"Ada\",\"City\":\"Oslo\"}]", JsonTarget.Text(writer => Mapper.WriteAll(source.Items([Ada, Cell.Null]), target.To(writer))));
     }
 
     [Fact]
@@ -124,7 +124,7 @@ public sealed class SourceItemWriteNullTests
         NamedCells source = new();
         JsonTarget target = new();
 
-        Assert.Equal("{\"Name\":null,\"City\":null}", JsonTarget.Text(writer => source.Write(Cell.Null, writer, target)));
+        Assert.Equal("{\"Name\":null,\"City\":null}", JsonTarget.Text(writer => Mapper.Write(source.Item(Cell.Null), target.To(writer))));
     }
 
     [Fact]
@@ -133,11 +133,11 @@ public sealed class SourceItemWriteNullTests
         NullAwareLines source = new();
         JsonTarget target = new();
 
-        Assert.Equal("null", JsonTarget.Text(writer => source.Write(null!, writer, target)));
+        Assert.Equal("null", JsonTarget.Text(writer => Mapper.Write(source.Item(null!), target.To(writer))));
         Assert.Equal(0, source.Asked);
 
-        Assert.Equal("null", JsonTarget.Text(writer => source.Write(Line.Nothing, writer, target)));
-        Assert.Equal("{\"Text\":\"hi\"}", JsonTarget.Text(writer => source.Write(new Line("hi"), writer, target)));
+        Assert.Equal("null", JsonTarget.Text(writer => Mapper.Write(source.Item(Line.Nothing), target.To(writer))));
+        Assert.Equal("{\"Text\":\"hi\"}", JsonTarget.Text(writer => Mapper.Write(source.Item(new Line("hi")), target.To(writer))));
         Assert.Equal(2, source.Asked);
     }
 
@@ -149,6 +149,6 @@ public sealed class SourceItemWriteNullTests
 
         Assert.Equal(
             "[{\"Text\":\"a\"},null,null]",
-            JsonTarget.Text(writer => source.WriteAll([new Line("a"), Line.Nothing, null!], writer, target)));
+            JsonTarget.Text(writer => Mapper.WriteAll(source.Items([new Line("a"), Line.Nothing, null!]), target.To(writer))));
     }
 }

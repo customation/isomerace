@@ -95,7 +95,7 @@ public sealed class SourceItemSequenceCountTests
         SequenceCounts counts = new();
         CountSource source = new(int.MinValue, counts);
 
-        DataException failure = Assert.Throws<DataException>(() => source.Map<Holder>(Everything(Ints(1, 2, 3))));
+        DataException failure = Assert.Throws<DataException>(() => Mapper<Holder>.Map(source.Item(Everything(Ints(1, 2, 3)))));
 
         Assert.Contains("count boom", failure.Message);
         Assert.Equal(counts.Opened, counts.Disposed);
@@ -111,7 +111,7 @@ public sealed class SourceItemSequenceCountTests
     {
         SequenceCounts counts = new();
         long before = GC.GetAllocatedBytesForCurrentThread();
-        Holder holder = new CountSource(count, counts).Map<Holder>(Everything(Ints(1, 2, 3)))!;
+        Holder holder = Mapper<Holder>.Map(new CountSource(count, counts).Item(Everything(Ints(1, 2, 3))))!;
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
         Assert.Equal([1, 2, 3], holder.List);
@@ -126,7 +126,7 @@ public sealed class SourceItemSequenceCountTests
     public void AnEntryWithoutAKeyIsNamedAsThatAndNotAsAValueThatFailed()
     {
         DataException failure = Assert.Throws<DataException>(
-            () => new KeylessSource().Map<Dictionary<string, int>>(Cell.Number(1)));
+            () => Mapper<Dictionary<string, int>>.Map(new KeylessSource().Item(Cell.Number(1))));
 
         Assert.Contains("An entry has no key.", failure.Message);
         Assert.DoesNotContain("could not be read as Int32", failure.Message);
@@ -137,8 +137,8 @@ public sealed class SourceItemSequenceCountTests
     {
         CountSource source = new(-1, new SequenceCounts());
 
-        DataException element = Assert.Throws<DataException>(() => source.Map<Holder>(Cell.Record([("maybe", Cell.List(Cell.Text("x")))])));
-        DataException entry = Assert.Throws<DataException>(() => source.Map<Holder>(Cell.Record([("maybeCounts", Cell.Record([("a", Cell.Text("x"))]))])));
+        DataException element = Assert.Throws<DataException>(() => Mapper<Holder>.Map(source.Item(Cell.Record([("maybe", Cell.List(Cell.Text("x")))]))));
+        DataException entry = Assert.Throws<DataException>(() => Mapper<Holder>.Map(source.Item(Cell.Record([("maybeCounts", Cell.Record([("a", Cell.Text("x"))]))]))));
 
         Assert.Contains("The element at index 0 could not be read as Int32?:", element.Message);
         Assert.Contains("The entry 'a' could not be read as Int32?:", entry.Message);

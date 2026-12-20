@@ -293,13 +293,52 @@ internal static class RowMappers<T>
     }
 
     /// <summary>
-    /// The objects of the rows of <paramref name="reader"/>, to be taken one
-    /// row at a time: see <see cref="RowStream{T}"/>.
+    /// The objects of the remaining rows of <paramref name="reader"/>, handed out as the rows are
+    /// read: see <see cref="Streams.Each"/>. The reader is read, not closed.
     /// </summary>
-    public static RowStream<T> Stream(DbDataReader reader)
+    public static IEnumerable<T> Stream(DbDataReader reader)
     {
         Entry<DbDataReader> entry = Find(reader, 0, reader.FieldCount);
-        return entry.Fold is { } fold ? new RowStream<T>(fold) : new RowStream<T>(entry.Map);
+        return entry.Fold is { } fold ? Streams.Each(Rows(reader), null, fold) : Streams.Each(Rows(reader), entry.Map, null);
+    }
+
+    /// <summary>As <see cref="Stream(DbDataReader)"/> for any reader, read through the interface.</summary>
+    public static IEnumerable<T> Stream(IDataReader reader)
+    {
+        if (reader is DbDataReader dbReader)
+        {
+            return Stream(dbReader);
+        }
+
+        Entry<IDataRecord> entry = FindRecord(reader);
+        return entry.Fold is { } fold ? Streams.Each(Rows(reader), null, fold) : Streams.Each(Rows(reader), entry.Map, null);
+    }
+
+    /// <summary>As <see cref="Stream(DbDataReader)"/>, awaiting each read.</summary>
+    public static IAsyncEnumerable<T> StreamAsync(DbDataReader reader, CancellationToken cancellationToken)
+    {
+        Entry<DbDataReader> entry = Find(reader, 0, reader.FieldCount);
+        return entry.Fold is { } fold
+            ? Streams.EachAsync(RowsAsync(reader, cancellationToken), null, fold, null, cancellationToken)
+            : Streams.EachAsync(RowsAsync(reader, cancellationToken), entry.Map, null, null, cancellationToken);
+    }
+
+    /// <summary>The reader once for each remaining row, on that row.</summary>
+    private static IEnumerable<TReader> Rows<TReader>(TReader reader) where TReader : IDataReader
+    {
+        while (reader.Read())
+        {
+            yield return reader;
+        }
+    }
+
+    /// <summary>As <see cref="Rows"/>, awaiting each read.</summary>
+    private static async IAsyncEnumerable<DbDataReader> RowsAsync(DbDataReader reader, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            yield return reader;
+        }
     }
 
     /// <summary>
@@ -442,6 +481,58 @@ internal static class RowMappers<T>
         }
 
         return list;
+    }
+
+    /// <summary>
+    /// As <see cref="MapAll(IEnumerable{DataRow})"/>, handing the objects out as the rows pass (see
+    /// <see cref="Streams.Each"/>): the rows of one table that come together are folded together, and a
+    /// row of another table begins anew. The rows are read, not changed.
+    /// </summary>
+    public static IEnumerable<T> Stream(IEnumerable<DataRow> rows)
+    {
+        using IEnumerator<DataRow> each = rows.GetEnumerator();
+        TableRuns runs = new(each);
+
+        while (runs.Next() is DataTable table)
+        {
+            Entry<DataRow> entry = Find(table);
+            IEnumerable<T> run = entry.Fold is { } fold ? Streams.Each(runs.Rows(table), null, fold) : Streams.Each(runs.Rows(table), entry.Map, null);
+
+            foreach (T item in run)
+            {
+                yield return item;
+            }
+        }
+    }
+
+    /// <summary>The rows of a sequence in runs of one table each.</summary>
+    private sealed class TableRuns(IEnumerator<DataRow> each)
+    {
+        private bool _started;
+        private bool _more;
+
+        /// <summary>The table of the next run, or null when the rows have ended.</summary>
+        public DataTable? Next()
+        {
+            if (!_started)
+            {
+                _started = true;
+                _more = each.MoveNext();
+            }
+
+            return _more ? each.Current.Table : null;
+        }
+
+        /// <summary>The rows of the run of <paramref name="table"/>, which begins with the current row.</summary>
+        public IEnumerable<DataRow> Rows(DataTable table)
+        {
+            do
+            {
+                yield return each.Current;
+                _more = each.MoveNext();
+            }
+            while (_more && ReferenceEquals(each.Current.Table, table));
+        }
     }
 
     /// <summary>A dictionary or dynamic target takes every column as it comes; it has no members to set.</summary>

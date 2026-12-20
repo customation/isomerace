@@ -204,7 +204,7 @@ public sealed class TargetRowTests : IDisposable
         using DataTable table = Table((1, "boom"));
         FailingTarget target = new();
 
-        DataException error = Assert.Throws<DataException>(() => target.Write(table.Rows[0], new StringBuilder()));
+        DataException error = Assert.Throws<DataException>(() => Mapper.Write(table.Rows[0], target.To(new StringBuilder())));
 
         Assert.Equal("Column 'Name' (String) could not be written as 'Name': no", error.Message);
     }
@@ -323,7 +323,7 @@ public sealed class TargetRowTests : IDisposable
     public void ACsvFileIsWrittenAsJson()
     {
         using MemoryStream stream = new(Encoding.UTF8.GetBytes("A,B\n1,x\n,\"y,z\"\n"));
-        using CsvReader csv = Csv.Read(stream);
+        using CsvReader csv = Csv.From(stream).Open();
 
         Assert.Equal("""[{"A":"1","B":"x"},{"A":null,"B":"y,z"}]""", new JsonTarget().JsonAll(csv));
     }
@@ -332,7 +332,7 @@ public sealed class TargetRowTests : IDisposable
     public void ACsvFileIsWrittenAsCsv()
     {
         using MemoryStream stream = new(Encoding.UTF8.GetBytes("A,B\n1,x\n,\"y,z\"\n"));
-        using CsvReader csv = Csv.Read(stream);
+        using CsvReader csv = Csv.From(stream).Open();
 
         Assert.Equal("1,x\n,\"y,z\"\n", new CsvTarget().LinesOfAll(csv));
     }
@@ -685,11 +685,13 @@ public sealed class TargetRowTests : IDisposable
         DataRow row = table.Rows[0];
         Counter target = new();
         int[] total = [0];
+        // An output made for each call is one small object of its own; the lookup is what is measured here.
+        Output<long> output = target.To(total);
 
         // The first calls compile; the last are measured.
         for (int pass = 0; pass < 3; pass++)
         {
-            target.Write(row, total);
+            Mapper.Write(row, output);
         }
 
         // The runtime's count of the bytes of a thread sometimes holds more than the calls made, when other tests run on other
@@ -702,7 +704,7 @@ public sealed class TargetRowTests : IDisposable
 
             for (int pass = 0; pass < 200; pass++)
             {
-                target.Write(row, total);
+                Mapper.Write(row, output);
             }
 
             smallest = Math.Min(smallest, GC.GetAllocatedBytesForCurrentThread() - before);

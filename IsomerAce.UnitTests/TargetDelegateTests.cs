@@ -64,7 +64,7 @@ public sealed class TargetDelegateTests
         public string Text<T>(T item)
         {
             StringBuilder writer = new();
-            Write(item, writer);
+            Mapper.Write(item, To(writer));
             return writer.ToString();
         }
     }
@@ -106,7 +106,7 @@ public sealed class TargetDelegateTests
             Put<int>(counter.Count);
         }
 
-        public void Run<T>(T item) => Write(item, new StringBuilder());
+        public void Run<T>(T item) => Mapper.Write(item, To(new StringBuilder()));
     }
 
     private sealed class Pair
@@ -147,7 +147,7 @@ public sealed class TargetDelegateTests
 
         public int Calls => _tally.Calls;
 
-        public void Run<T>(T item) => Write(item, new StringBuilder());
+        public void Run<T>(T item) => Mapper.Write(item, To(new StringBuilder()));
     }
 
     [Fact]

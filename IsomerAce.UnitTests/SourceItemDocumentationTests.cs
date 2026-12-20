@@ -68,22 +68,22 @@ public sealed class SourceItemDocumentationTests
     {
         CellSource source = new();
 
-        Assert.Null(source.Map<Node>(new Cell(CellKind.Null, null)));
+        Assert.Null(Mapper<Node>.Map(source.Item(new Cell(CellKind.Null, null))));
 
-        Node node = source.Map<Node>(Record(
+        Node node = Mapper<Node>.Map(source.Item(Record(
             ("Name", Text("a")),
             ("Next", new Cell(CellKind.Null, null)),
-            ("Kids", new Cell(CellKind.List, new[] { new Cell(CellKind.Null, null), Record(("Name", Text("b"))) }))));
+            ("Kids", new Cell(CellKind.List, new[] { new Cell(CellKind.Null, null), Record(("Name", Text("b"))) })))));
 
         Assert.Equal("a", node.Name);
         Assert.Null(node.Next);
         Assert.Null(node.Kids[0]);
         Assert.Equal("b", node.Kids[1]!.Name);
 
-        DataException error = Assert.Throws<DataException>(() => source.Map<Node>(Record(("Next", new Cell(CellKind.Number, 1L)))));
+        DataException error = Assert.Throws<DataException>(() => Mapper<Node>.Map(source.Item(Record(("Next", new Cell(CellKind.Number, 1L))))));
         Assert.Equal("Property 'Next' could not be read into Node.Next (Node): A record is wanted, and this is a Number.", error.Message);
 
-        error = Assert.Throws<DataException>(() => source.Map<Node>(Text("x")));
+        error = Assert.Throws<DataException>(() => Mapper<Node>.Map(source.Item(Text("x"))));
         Assert.Equal("Node could not be read: A record is wanted, and this is a Text.", error.Message);
     }
 }

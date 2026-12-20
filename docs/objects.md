@@ -5,6 +5,7 @@ OrderDto dto = Mapper<OrderDto>.Map(order);
 Mapper<OrderDto>.Map(order, existingDto);                 // onto an existing object
 List<OrderDto> dtos = Mapper<OrderDto>.MapAll(orders);
 OrderDto fromObject = Mapper<OrderDto>.Map(someObject);   // declared as object: mapped as the class it is
+Mapper<OrderDto>.Project(query);                          // inside a query: see below
 
 Mapper<Order, OrderDto>.Configure(map => map
     .Ignore(dto => dto.Secret)
@@ -45,7 +46,7 @@ public interface IEntity { string Id { get; } }
 public interface INamed : IEntity { string Name { get; } }
 public interface IBlueprint : INamed { int Version { get; } }
 
-BlueprintModel model = Mapper<IBlueprint, BlueprintModel>.Map(blueprint);   // Id, Name and Version
+BlueprintModel model = Mapper<BlueprintModel>.Map<IBlueprint>(blueprint);   // Id, Name and Version
 ```
 
 A source declared as an interface has the public readable properties of that
@@ -83,7 +84,7 @@ member typed `object` is likewise converted by what it holds.
 
 ## A value for the call
 
-A function set with `Set`, or a conversion added with `MapperConversions.Add`,
+A function set with `Set`, or a conversion added with `Mapper.AddConversion`,
 gets the source object only. When it needs more, something that differs from
 call to call (lookups, a tenant, a clock), it asks for it as a second
 parameter, and the call is made with `With`:
@@ -94,21 +95,21 @@ public sealed record Lookups(IReadOnlyDictionary<string, string> Titles, IReadOn
 Mapper<Step, StepModel>.Configure(map => map
     .Set(model => model.Title, (Step step, Lookups lookups) => lookups.Titles[step.Id]));
 
-MapperConversions.Add<Activity, Lookups, ActivityModel>(
+Mapper.AddConversion<Activity, Lookups, ActivityModel>(
     (activity, lookups) => new ActivityModel(activity.Id, lookups.Ranks[activity.Id]));
 
-BlueprintModel model = Mapper<Blueprint, BlueprintModel>.With(lookups).Map(blueprint);   // Steps and Activities get the same lookups
+BlueprintModel model = Mapper<BlueprintModel>.With(lookups).Map(blueprint);   // Steps and Activities get the same lookups
 ```
 
 `With` gives a small value with `Map(source)`, `Map(source, target)` and
-`MapAll(sources)`, which do what the methods of the same name on the mapper do.
+`MapAll(sources)`, which do what the methods of the same name on `Mapper<TTarget>` do.
 The value is in force until the method returns, on the calling thread, for
 every pair, conversion and function it reaches: nested members, collection
 elements and dictionary values too. A mapping call made inside it without a
 value of its own keeps it; one made `With` its own replaces it until that call
 returns, also when it throws. Nothing is lazy: no method of `With` gives a
 result that is read after the call has returned, so a method that does (such as
-`Mapper<T>.For`) takes no value.
+`Mapper<T>.For`, or `Stream`) takes no value.
 
 A function that asks for a `TContext` gets the value of the call when it is one:
 the class itself, a class derived from it, or an interface it implements. A
@@ -122,25 +123,22 @@ once per call. `Configure` replaces what a pair was set with, functions that tak
 value included. A registered conversion is one per pair of types: a conversion
 with a value replaces one without, and the other way round.
 
-`Mapper<T>.With(value)` offers the same for `Map` and `MapAll`, with an object
-or a source declared as a type.
-
 A value is given to mapping calls only. Reading and writing that is not made with
-`With` (a `Target` such as `Json.Text`, bulk insert, a query through
+`With` (a write through `Mapper.Write`, bulk insert, a query through
 `Projection`) has none to give: a conversion that asks for one is an
 `InvalidOperationException` there, as it is for any call made without `With`.
 
 ## A copy with collections of its own
 
 A member whose source value has the member's type is passed on as it is, so
-`Mapper<Draft, Draft>.Map(draft)` gives a new `Draft` that shares every list
+`Mapper<Draft>.Map(draft)` gives a new `Draft` that shares every list
 with the original: a copy one level deep. Two switches on the pair change that
 for collections:
 
 ```csharp
 Mapper<Draft, Draft>.Configure(map => map.CopyCollections().EmptyCollectionsForNull());
 
-Draft copy = Mapper<Draft, Draft>.Map(draft);
+Draft copy = Mapper<Draft>.Map(draft);
 // copy.Steps is a new List<Step> with the same Step objects; copy.Tags, null on the original, is an empty list
 ```
 
@@ -180,10 +178,14 @@ nested object of the same class is still passed on as it is. A pair that sets
 neither pays nothing for them. In a query (`Projection`) both
 are ignored: nothing is copied there.
 
+The objects in the collections are still the original's. A copy of every object
+that can be reached, with no constructor or setter needed, is
+[`Mapper<T>.DeepCopy`](copying.md).
+
 ## Inside a query
 
 ```csharp
-List<OrderDto> dtos = db.Orders.Where(order => order.Open).MapTo<OrderDto>().ToList();
+List<OrderDto> dtos = Mapper<OrderDto>.Project(db.Orders.Where(order => order.Open)).ToList();
 Expression<Func<Order, OrderDto>> projection = Mapper<Order, OrderDto>.Projection;
 
 Mapper<Order, OrderDto>.Configure(map => map
@@ -191,9 +193,9 @@ Mapper<Order, OrderDto>.Configure(map => map
 ```
 
 `Projection` is the mapping as an expression tree, picked by the same rules.
-A provider that translates queries (tested with Entity Framework Core on
+A provider that translates queries (tested with an object-relational mapper on
 SQLite) turns it into SQL: joins for the flattened and nested members, and only
-the columns the target needs. `MapTo` uses it for such providers and the
+the columns the target needs. `Mapper<T>.Project` uses it for such providers and the
 compiled mapper for queries over objects in memory. A member set with `Set`
 takes a function, which no provider can translate (one that takes a
 [value for the call](#a-value-for-the-call) too), so a projection with one is

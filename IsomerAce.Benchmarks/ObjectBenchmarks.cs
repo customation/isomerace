@@ -134,7 +134,7 @@ public class ObjectBenchmarks
     public PersonDto FlatMapperly() => MapperlyMaps.ToDto(_person);
 
     [Benchmark(Description = "Flat: IsomerAce")]
-    public PersonDto FlatIsomerAce() => Mapper<Person, PersonDto>.Map(_person);
+    public PersonDto FlatIsomerAce() => Mapper<PersonDto>.Map(_person);
 
     [Benchmark(Description = "Flat: AutoMapper, runtime type")]
     public PersonDto FlatAutoMapperRuntime() => _autoMapper.Map<PersonDto>(_person);
@@ -173,5 +173,5 @@ public class ObjectBenchmarks
     public InvoiceDto InvoiceMapperly() => MapperlyMaps.ToDto(_invoice);
 
     [Benchmark(Description = "Invoice: IsomerAce")]
-    public InvoiceDto InvoiceIsomerAce() => Mapper<Invoice, InvoiceDto>.Map(_invoice);
+    public InvoiceDto InvoiceIsomerAce() => Mapper<InvoiceDto>.Map(_invoice);
 }

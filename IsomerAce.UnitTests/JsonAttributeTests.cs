@@ -122,18 +122,18 @@ public sealed class JsonAttributeTests
     {
         Renamed value = new() { Name = "A", Number = 3, Plain = 4 };
 
-        Assert.Equal("""{"full_name":"A","Id":3,"Plain":4}""", Writing.Default.Text(value));
-        Assert.Equal(JsonSerializer.Serialize(value), Writing.Default.Text(value));
-        Assert.Equal("""{"full_name":"A","Id":3,"plain":4}""", Writing.Web.Text(value));
-        Assert.Equal(JsonSerializer.Serialize(value, new JsonSerializerOptions(JsonSerializerDefaults.Web)), Writing.Web.Text(value));
-        Assert.Equal("""{"full_name":"A","Id":3,"PLAIN":4}""", new Writing(new UpperPolicy()).Text(value));
+        Assert.Equal("""{"full_name":"A","Id":3,"Plain":4}""", Mapper.Write(value, Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(value), Mapper.Write(value, Json.ToText(Writing.Default)));
+        Assert.Equal("""{"full_name":"A","Id":3,"plain":4}""", Mapper.Write(value, Json.ToText(Writing.Web)));
+        Assert.Equal(JsonSerializer.Serialize(value, new JsonSerializerOptions(JsonSerializerDefaults.Web)), Mapper.Write(value, Json.ToText(Writing.Web)));
+        Assert.Equal("""{"full_name":"A","Id":3,"PLAIN":4}""", Mapper.Write(value, Json.ToText(new Writing(new UpperPolicy()))));
     }
 
     [Fact]
     public void APropertyNameIsTheOnlyNameAMemberIsReadFrom()
     {
-        Renamed read = Json.Read<Renamed>("""{"full_name":"A","Id":3,"plain":4}""")!;
-        Renamed own = Json.Read<Renamed>("""{"Name":"B","name":"C","Number":5,"number":6,"id":7}""")!;
+        Renamed read = Mapper<Renamed>.Map(Json.From("""{"full_name":"A","Id":3,"plain":4}"""))!;
+        Renamed own = Mapper<Renamed>.Map(Json.From("""{"Name":"B","name":"C","Number":5,"number":6,"id":7}"""))!;
 
         Assert.Equal("A", read.Name);
         Assert.Equal(3, read.Number);
@@ -151,8 +151,8 @@ public sealed class JsonAttributeTests
     public void TheNamingPolicyDoesNotChangeAPropertyNameWhenReading()
     {
         JsonSource camel = new(JsonNamingPolicy.CamelCase);
-        Cased exact = camel.Read<Cased>("""{"BigName":1,"smallName":2}""")!;
-        Cased wrong = camel.Read<Cased>("""{"bigName":1,"SmallName":2}""")!;
+        Cased exact = Mapper<Cased>.Map(Json.From("""{"BigName":1,"smallName":2}""", camel))!;
+        Cased wrong = Mapper<Cased>.Map(Json.From("""{"bigName":1,"SmallName":2}""", camel))!;
 
         Assert.Equal(1, exact.Big);
         Assert.Equal(2, exact.SmallName);
@@ -163,19 +163,19 @@ public sealed class JsonAttributeTests
     [Fact]
     public void SourceNamesComeAfterThePropertyNameAndTheMembersOwnNameIsNotTried()
     {
-        Assert.Equal("a", Json.Read<Aliased>("""{"n":"a","legacy":"b"}""")!.Other);
-        Assert.Equal("b", Json.Read<Aliased>("""{"legacy":"b"}""")!.Other);
-        Assert.Null(Json.Read<Aliased>("""{"Other":"c","other":"d"}""")!.Other);
+        Assert.Equal("a", Mapper<Aliased>.Map(Json.From("""{"n":"a","legacy":"b"}"""))!.Other);
+        Assert.Equal("b", Mapper<Aliased>.Map(Json.From("""{"legacy":"b"}"""))!.Other);
+        Assert.Null(Mapper<Aliased>.Map(Json.From("""{"Other":"c","other":"d"}"""))!.Other);
     }
 
     [Fact]
     public void AFailureNamesThePropertyAsTheAttributeGivesIt()
     {
-        DataException failure = Assert.Throws<DataException>(() => Json.Read<Renamed>("""{"Id":"x"}"""));
+        DataException failure = Assert.Throws<DataException>(() => Mapper<Renamed>.Map(Json.From("""{"Id":"x"}""")));
 
         Assert.StartsWith("Property 'Id' could not be read into Renamed.Number (Int32): ", failure.Message);
 
-        failure = Assert.Throws<DataException>(() => Json.Read<Aliased>("""{"n":5}"""));
+        failure = Assert.Throws<DataException>(() => Mapper<Aliased>.Map(Json.From("""{"n":5}""")));
         Assert.StartsWith("Property 'n' could not be read into Aliased.Other (String): ", failure.Message);
     }
 
@@ -184,10 +184,10 @@ public sealed class JsonAttributeTests
     {
         Ignored value = new() { Kept = 1, Plain = 2, Always = 3, Never = 4, ByNull = "x", ByDefault = 5 };
 
-        Assert.Equal("""{"Kept":1,"Never":4,"ByNull":"x","ByDefault":5}""", Writing.Default.Text(value));
-        Assert.Equal(JsonSerializer.Serialize(value), Writing.Default.Text(value));
+        Assert.Equal("""{"Kept":1,"Never":4,"ByNull":"x","ByDefault":5}""", Mapper.Write(value, Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(value), Mapper.Write(value, Json.ToText(Writing.Default)));
 
-        Ignored read = Json.Read<Ignored>("""{"Kept":1,"Plain":2,"Always":3,"Never":4,"ByNull":"x","ByDefault":5}""")!;
+        Ignored read = Mapper<Ignored>.Map(Json.From("""{"Kept":1,"Plain":2,"Always":3,"Never":4,"ByNull":"x","ByDefault":5}"""))!;
         Ignored expected = JsonSerializer.Deserialize<Ignored>("""{"Kept":1,"Plain":2,"Always":3,"Never":4,"ByNull":"x","ByDefault":5}""")!;
 
         Assert.Equal(0, read.Plain);
@@ -208,7 +208,7 @@ public sealed class JsonAttributeTests
         Ignored value = new() { Kept = 1 };
 
         // The target cannot leave out one member by its value: a documented difference from the serializer.
-        Assert.Equal("""{"Kept":1,"Never":0,"ByNull":null,"ByDefault":0}""", Writing.Default.Text(value));
+        Assert.Equal("""{"Kept":1,"Never":0,"ByNull":null,"ByDefault":0}""", Mapper.Write(value, Json.ToText(Writing.Default)));
         Assert.Equal("""{"Kept":1,"Never":0}""", JsonSerializer.Serialize(value));
     }
 
@@ -218,10 +218,10 @@ public sealed class JsonAttributeTests
     {
         OneWay value = new() { Kept = 1, OnlyRead = 2, OnlyWritten = 3 };
 
-        Assert.Equal("""{"Kept":1,"OnlyWritten":3}""", Writing.Default.Text(value));
-        Assert.Equal(JsonSerializer.Serialize(value), Writing.Default.Text(value));
+        Assert.Equal("""{"Kept":1,"OnlyWritten":3}""", Mapper.Write(value, Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(value), Mapper.Write(value, Json.ToText(Writing.Default)));
 
-        OneWay read = Json.Read<OneWay>("""{"Kept":1,"OnlyRead":2,"OnlyWritten":3}""")!;
+        OneWay read = Mapper<OneWay>.Map(Json.From("""{"Kept":1,"OnlyRead":2,"OnlyWritten":3}"""))!;
         OneWay expected = JsonSerializer.Deserialize<OneWay>("""{"Kept":1,"OnlyRead":2,"OnlyWritten":3}""")!;
 
         Assert.Equal(2, read.OnlyRead);
@@ -236,10 +236,10 @@ public sealed class JsonAttributeTests
     {
         WithFields value = new() { Field = 10, Hidden = 20, Open = 30 };
 
-        Assert.Equal("""{"f":10,"Open":30}""", Writing.Default.Text(value));
-        Assert.Equal(JsonSerializer.Serialize(value, Fields), Writing.Default.Text(value));
+        Assert.Equal("""{"f":10,"Open":30}""", Mapper.Write(value, Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(value, Fields), Mapper.Write(value, Json.ToText(Writing.Default)));
 
-        WithFields read = Json.Read<WithFields>("""{"f":10,"Field":11,"Hidden":20,"Open":30}""")!;
+        WithFields read = Mapper<WithFields>.Map(Json.From("""{"f":10,"Field":11,"Hidden":20,"Open":30}"""))!;
 
         Assert.Equal(10, read.Field);
         Assert.Equal(2, read.Hidden);
@@ -254,7 +254,7 @@ public sealed class JsonAttributeTests
     [Fact]
     public void ARecordIsBuiltFromTheNamesTheAttributesGiveAndAnIgnoredParameterGetsItsDefault()
     {
-        Person read = Json.Read<Person>("""{"first_name":"Ada","Secret":99,"Age":3}""")!;
+        Person read = Mapper<Person>.Map(Json.From("""{"first_name":"Ada","Secret":99,"Age":3}"""))!;
         Person expected = JsonSerializer.Deserialize<Person>("""{"first_name":"Ada","Secret":99,"Age":3}""")!;
 
         Assert.Equal("Ada", read.First);
@@ -262,15 +262,15 @@ public sealed class JsonAttributeTests
         Assert.Equal(3, read.Age);
         Assert.Equal(expected, read);
 
-        Person own = Json.Read<Person>("""{"First":"x","first":"y","Age":4}""")!;
+        Person own = Mapper<Person>.Map(Json.From("""{"First":"x","first":"y","Age":4}"""))!;
         Person ownExpected = JsonSerializer.Deserialize<Person>("""{"First":"x","first":"y","Age":4}""")!;
 
         Assert.Null(own.First);
         Assert.Equal(4, own.Age);
         Assert.Equal(ownExpected, own);
 
-        Assert.Equal("""{"first_name":"Ada","Age":3}""", Writing.Default.Text(new Person("Ada", 5, 3)));
-        Assert.Equal(JsonSerializer.Serialize(new Person("Ada", 5, 3)), Writing.Default.Text(new Person("Ada", 5, 3)));
+        Assert.Equal("""{"first_name":"Ada","Age":3}""", Mapper.Write(new Person("Ada", 5, 3), Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(new Person("Ada", 5, 3)), Mapper.Write(new Person("Ada", 5, 3), Json.ToText(Writing.Default)));
     }
 
     [Fact]
@@ -284,13 +284,13 @@ public sealed class JsonAttributeTests
             Counts = new Dictionary<string, int> { ["Key"] = 5 },
         };
 
-        string text = Writing.Default.Text(value);
+        string text = Mapper.Write(value, Json.ToText(Writing.Default));
 
         Assert.Equal("""{"the_child":{"c_id":1},"kids":[{"c_id":2},{"c_id":3}],"tags":{"Key":5}}""", text);
         Assert.Equal(JsonSerializer.Serialize(value), text);
-        Assert.Equal(JsonSerializer.Serialize(value, new JsonSerializerOptions(JsonSerializerDefaults.Web)), Writing.Web.Text(value));
+        Assert.Equal(JsonSerializer.Serialize(value, new JsonSerializerOptions(JsonSerializerDefaults.Web)), Mapper.Write(value, Json.ToText(Writing.Web)));
 
-        Parent read = Json.Read<Parent>(text)!;
+        Parent read = Mapper<Parent>.Map(Json.From(text))!;
 
         Assert.Equal(1, read.Only!.Id);
         Assert.Null(read.Only.Note);
@@ -298,7 +298,7 @@ public sealed class JsonAttributeTests
         Assert.Null(read.Skipped);
         Assert.Equal(5, read.Counts["Key"]);
 
-        Parent skipped = Json.Read<Parent>("""{"Skipped":{"c_id":9},"skipped":{"c_id":9}}""")!;
+        Parent skipped = Mapper<Parent>.Map(Json.From("""{"Skipped":{"c_id":9},"skipped":{"c_id":9}}"""))!;
 
         Assert.Null(skipped.Skipped);
     }
@@ -315,19 +315,19 @@ public sealed class JsonAttributeTests
         Renamed renamed = new() { Name = "A", Number = 3, Plain = 4 };
         Person person = new("Ada", 7, 3);
 
-        Parent back = Json.Read<Parent>(Json.Text(value))!;
+        Parent back = Mapper<Parent>.Map(Json.From(Mapper.Write(value, Json.ToText())))!;
 
-        Assert.Equal(Json.Text(value), Json.Text(back));
-        Assert.Equal(Json.Text(renamed), Json.Text(Json.Read<Renamed>(Json.Text(renamed))));
-        Assert.Equal(person, Json.Read<Person>(Json.Text(person)));
-        Assert.Equal(person, Json.ReadAll<Person>(Json.TextAll(new[] { person }))[0]);
+        Assert.Equal(Mapper.Write(value, Json.ToText()), Mapper.Write(back, Json.ToText()));
+        Assert.Equal(Mapper.Write(renamed, Json.ToText()), Mapper.Write(Mapper<Renamed>.Map(Json.From(Mapper.Write(renamed, Json.ToText()))), Json.ToText()));
+        Assert.Equal(person, Mapper<Person>.Map(Json.From(Mapper.Write(person, Json.ToText()))));
+        Assert.Equal(person, Mapper<Person>.MapAll(Json.From(Mapper.WriteAll(new[] { person }, Json.ToText())))[0]);
     }
 
     [Fact]
     public void ARowOrADictionaryIsNotAskedAboutAttributes()
     {
         // Names that are not members of a type are written as they are.
-        Assert.Equal("""{"full_name":1,"Name":2}""", Writing.Default.Text(new Dictionary<string, int> { ["full_name"] = 1, ["Name"] = 2 }));
+        Assert.Equal("""{"full_name":1,"Name":2}""", Mapper.Write(new Dictionary<string, int> { ["full_name"] = 1, ["Name"] = 2 }, Json.ToText(Writing.Default)));
     }
 
     private sealed class UpperPolicy : JsonNamingPolicy

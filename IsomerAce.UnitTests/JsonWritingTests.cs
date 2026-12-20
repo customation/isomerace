@@ -10,6 +10,8 @@ using Microsoft.Data.Sqlite;
 
 namespace IsomerAce.UnitTests;
 
+// Declared here, inside the namespace: the namespace IsomerAce.Json would otherwise be what the name means.
+using Json = IsomerAce.Json.Json;
 using Writing = IsomerAce.Json.JsonTarget;
 
 /// <summary>What the library's JSON target writes: each type, its options, and the sources it writes from.</summary>
@@ -96,14 +98,14 @@ public sealed class JsonWritingTests
 
     private static void Element<T>(T value, string expected)
     {
-        Assert.Equal(expected, Writing.Default.Text(value));
-        Assert.Equal(JsonSerializer.Serialize(value), Writing.Default.Text(value));
-        Assert.Equal(Encoding.UTF8.GetBytes(expected), Writing.Default.Utf8(value));
+        Assert.Equal(expected, Mapper.Write(value, Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(value), Mapper.Write(value, Json.ToText(Writing.Default)));
+        Assert.Equal(Encoding.UTF8.GetBytes(expected), Mapper.Write(value, Json.ToUtf8(Writing.Default)));
     }
 
     private static void Named<T>(T value, string expected)
     {
-        Assert.Equal("{\"V\":" + expected + "}", Writing.Default.Text(new Box<T> { V = value }));
+        Assert.Equal("{\"V\":" + expected + "}", Mapper.Write(new Box<T> { V = value }, Json.ToText(Writing.Default)));
         Assert.Equal("{\"V\":" + expected + "}", JsonSerializer.Serialize(new Box<T> { V = value }));
     }
 
@@ -183,40 +185,40 @@ public sealed class JsonWritingTests
         Named(new TimeOnly(10, 30, 5), "\"10:30:05\"");
 #endif
         using JsonDocument document = JsonDocument.Parse("[true,null]");
-        Assert.Equal("{\"V\":[true,null]}", Writing.Default.Text(new Box<JsonElement> { V = document.RootElement }));
+        Assert.Equal("{\"V\":[true,null]}", Mapper.Write(new Box<JsonElement> { V = document.RootElement }, Json.ToText(Writing.Default)));
     }
 
     [Fact]
     public void ANullIsWrittenAsNullNamedAndAsAnElement()
     {
-        Assert.Equal("{\"V\":null}", Writing.Default.Text(new Box<string>()));
-        Assert.Equal("{\"V\":null}", Writing.Default.Text(new Box<int?>()));
-        Assert.Equal("{\"V\":null}", Writing.Default.Text(new Box<byte[]>()));
-        Assert.Equal("{\"V\":null}", Writing.Default.Text(new Box<Uri>()));
-        Assert.Equal("{\"V\":null}", Writing.Default.Text(new Box<List<int>>()));
-        Assert.Equal("{\"V\":null}", Writing.Default.Text(new Box<Address>()));
-        Assert.Equal("null", Writing.Default.Text<string?>(null));
-        Assert.Equal("[1,null,3]", Writing.Default.Text(new int?[] { 1, null, 3 }));
+        Assert.Equal("{\"V\":null}", Mapper.Write(new Box<string>(), Json.ToText(Writing.Default)));
+        Assert.Equal("{\"V\":null}", Mapper.Write(new Box<int?>(), Json.ToText(Writing.Default)));
+        Assert.Equal("{\"V\":null}", Mapper.Write(new Box<byte[]>(), Json.ToText(Writing.Default)));
+        Assert.Equal("{\"V\":null}", Mapper.Write(new Box<Uri>(), Json.ToText(Writing.Default)));
+        Assert.Equal("{\"V\":null}", Mapper.Write(new Box<List<int>>(), Json.ToText(Writing.Default)));
+        Assert.Equal("{\"V\":null}", Mapper.Write(new Box<Address>(), Json.ToText(Writing.Default)));
+        Assert.Equal("null", Mapper.Write((object?)null, Json.ToText(Writing.Default)));
+        Assert.Equal("[1,null,3]", Mapper.Write(new int?[] { 1, null, 3 }, Json.ToText(Writing.Default)));
     }
 
     [Fact]
     public void AnEnumIsItsNumberUnlessTheTargetWritesNames()
     {
-        Assert.Equal("{\"V\":5}", Writing.Default.Text(new Box<Color> { V = Color.Green }));
-        Assert.Equal("5", Writing.Default.Text(Color.Green));
-        Assert.Equal("{\"V\":99}", Writing.Default.Text(new Box<Color> { V = (Color)99 }));
+        Assert.Equal("{\"V\":5}", Mapper.Write(new Box<Color> { V = Color.Green }, Json.ToText(Writing.Default)));
+        Assert.Equal("5", Mapper.Write(Color.Green, Json.ToText(Writing.Default)));
+        Assert.Equal("{\"V\":99}", Mapper.Write(new Box<Color> { V = (Color)99 }, Json.ToText(Writing.Default)));
 
         Writing names = new(null, enumNames: true);
 
-        Assert.Equal("{\"V\":\"Green\"}", names.Text(new Box<Color> { V = Color.Green }));
-        Assert.Equal("\"Green\"", names.Text(Color.Green));
-        Assert.Equal("{\"V\":null}", names.Text(new Box<Color?>()));
-        Assert.Equal("{\"V\":\"Blue\"}", names.Text(new Box<Color?> { V = Color.Blue }));
-        Assert.Equal("[\"Red\",\"Blue\"]", names.Text(new[] { Color.Red, Color.Blue }));
-        Assert.Equal("{\"V\":99}", names.Text(new Box<Color> { V = (Color)99 }));
-        Assert.Equal("{\"V\":\"A, C\"}", names.Text(new Box<Bits> { V = Bits.A | Bits.C }));
-        Assert.Equal("{\"V\":\"None\"}", names.Text(new Box<Bits>()));
-        Assert.Equal("{\"k\":\"Green\"}", names.Text(new Dictionary<string, Color> { ["k"] = Color.Green }));
+        Assert.Equal("{\"V\":\"Green\"}", Mapper.Write(new Box<Color> { V = Color.Green }, Json.ToText(names)));
+        Assert.Equal("\"Green\"", Mapper.Write(Color.Green, Json.ToText(names)));
+        Assert.Equal("{\"V\":null}", Mapper.Write(new Box<Color?>(), Json.ToText(names)));
+        Assert.Equal("{\"V\":\"Blue\"}", Mapper.Write(new Box<Color?> { V = Color.Blue }, Json.ToText(names)));
+        Assert.Equal("[\"Red\",\"Blue\"]", Mapper.Write(new[] { Color.Red, Color.Blue }, Json.ToText(names)));
+        Assert.Equal("{\"V\":99}", Mapper.Write(new Box<Color> { V = (Color)99 }, Json.ToText(names)));
+        Assert.Equal("{\"V\":\"A, C\"}", Mapper.Write(new Box<Bits> { V = Bits.A | Bits.C }, Json.ToText(names)));
+        Assert.Equal("{\"V\":\"None\"}", Mapper.Write(new Box<Bits>(), Json.ToText(names)));
+        Assert.Equal("{\"k\":\"Green\"}", Mapper.Write(new Dictionary<string, Color> { ["k"] = Color.Green }, Json.ToText(names)));
     }
 
     [Fact]
@@ -225,10 +227,10 @@ public sealed class JsonWritingTests
         Writing names = new(null, enumNames: true);
         JsonSerializerOptions options = new() { Converters = { new JsonStringEnumConverter() } };
 
-        Assert.Equal(JsonSerializer.Serialize(new Box<Color> { V = Color.Blue }, options), names.Text(new Box<Color> { V = Color.Blue }));
-        Assert.Equal(JsonSerializer.Serialize(new Box<Bits> { V = Bits.A | Bits.C }, options), names.Text(new Box<Bits> { V = Bits.A | Bits.C }));
-        Assert.Equal(JsonSerializer.Serialize(new[] { Color.Red, Color.Green }, options), names.Text(new[] { Color.Red, Color.Green }));
-        Assert.Equal(JsonSerializer.Serialize(new Order { Color = Color.Green, Maybe = Color.Blue }, options), names.Text(new Order { Color = Color.Green, Maybe = Color.Blue }));
+        Assert.Equal(JsonSerializer.Serialize(new Box<Color> { V = Color.Blue }, options), Mapper.Write(new Box<Color> { V = Color.Blue }, Json.ToText(names)));
+        Assert.Equal(JsonSerializer.Serialize(new Box<Bits> { V = Bits.A | Bits.C }, options), Mapper.Write(new Box<Bits> { V = Bits.A | Bits.C }, Json.ToText(names)));
+        Assert.Equal(JsonSerializer.Serialize(new[] { Color.Red, Color.Green }, options), Mapper.Write(new[] { Color.Red, Color.Green }, Json.ToText(names)));
+        Assert.Equal(JsonSerializer.Serialize(new Order { Color = Color.Green, Maybe = Color.Blue }, options), Mapper.Write(new Order { Color = Color.Green, Maybe = Color.Blue }, Json.ToText(names)));
     }
 
     [Fact]
@@ -237,12 +239,12 @@ public sealed class JsonWritingTests
         Writing names = new(null, enumNames: true);
         Order order = new() { Id = 5, Customer = "Ada", Total = 2.50m, Placed = new DateTime(2020, 1, 1), Notes = ["a", null] };
 
-        Assert.Equal(Writing.Default.Text(order).Replace("\"Color\":0", "\"Color\":\"Red\""), names.Text(order));
-        Assert.Equal("{\"V\":7}", names.Text(new Box<int> { V = 7 }));
-        Assert.Equal("{\"V\":\"AQID\"}", names.Text(new Box<byte[]> { V = [1, 2, 3] }));
-        Assert.Equal("{\"V\":\"a\"}", names.Text(new Box<char> { V = 'a' }));
-        Assert.Equal("{\"V\":\"1.2\"}", names.Text(new Box<Version> { V = new Version(1, 2) }));
-        Assert.Equal("{\"V\":12.50}", names.Text(new Box<decimal> { V = 12.50m }));
+        Assert.Equal(Mapper.Write(order, Json.ToText(Writing.Default)).Replace("\"Color\":0", "\"Color\":\"Red\""), Mapper.Write(order, Json.ToText(names)));
+        Assert.Equal("{\"V\":7}", Mapper.Write(new Box<int> { V = 7 }, Json.ToText(names)));
+        Assert.Equal("{\"V\":\"AQID\"}", Mapper.Write(new Box<byte[]> { V = [1, 2, 3] }, Json.ToText(names)));
+        Assert.Equal("{\"V\":\"a\"}", Mapper.Write(new Box<char> { V = 'a' }, Json.ToText(names)));
+        Assert.Equal("{\"V\":\"1.2\"}", Mapper.Write(new Box<Version> { V = new Version(1, 2) }, Json.ToText(names)));
+        Assert.Equal("{\"V\":12.50}", Mapper.Write(new Box<decimal> { V = 12.50m }, Json.ToText(names)));
     }
 
     [Fact]
@@ -252,15 +254,15 @@ public sealed class JsonWritingTests
         JsonSerializerOptions options = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
         Order order = new() { Id = 5, Notes = ["a", null], Addresses = [null, new Address { City = "x" }] };
 
-        Assert.Equal("{\"Id\":5,\"Color\":0,\"Notes\":[\"a\",null],\"Addresses\":[null,{\"City\":\"x\"}],\"Tags\":{}}", omit.Text(order));
-        Assert.Equal(JsonSerializer.Serialize(order, options), omit.Text(order));
-        Assert.Equal("{\"Id\":5,\"Color\":0,\"Notes\":[],\"Addresses\":[],\"Tags\":{}}", omit.Text(new Order { Id = 5 }));
-        Assert.Equal("{}", omit.Text(new Box<string>()));
-        Assert.Equal("{}", omit.Text(new Box<int?>()));
-        Assert.Equal("{}", omit.Text(new Box<byte[]>()));
-        Assert.Equal("null", omit.Text<string?>(null));
-        Assert.Equal("[null,1]", omit.Text(new int?[] { null, 1 }));
-        Assert.Equal("[null,{\"V\":1}]", omit.Text(new Box<int?>?[] { null, new Box<int?> { V = 1 } }));
+        Assert.Equal("{\"Id\":5,\"Color\":0,\"Notes\":[\"a\",null],\"Addresses\":[null,{\"City\":\"x\"}],\"Tags\":{}}", Mapper.Write(order, Json.ToText(omit)));
+        Assert.Equal(JsonSerializer.Serialize(order, options), Mapper.Write(order, Json.ToText(omit)));
+        Assert.Equal("{\"Id\":5,\"Color\":0,\"Notes\":[],\"Addresses\":[],\"Tags\":{}}", Mapper.Write(new Order { Id = 5 }, Json.ToText(omit)));
+        Assert.Equal("{}", Mapper.Write(new Box<string>(), Json.ToText(omit)));
+        Assert.Equal("{}", Mapper.Write(new Box<int?>(), Json.ToText(omit)));
+        Assert.Equal("{}", Mapper.Write(new Box<byte[]>(), Json.ToText(omit)));
+        Assert.Equal("null", Mapper.Write((object?)null, Json.ToText(omit)));
+        Assert.Equal("[null,1]", Mapper.Write(new int?[] { null, 1 }, Json.ToText(omit)));
+        Assert.Equal("[null,{\"V\":1}]", Mapper.Write(new Box<int?>?[] { null, new Box<int?> { V = 1 } }, Json.ToText(omit)));
     }
 
     [Fact]
@@ -271,10 +273,10 @@ public sealed class JsonWritingTests
         Dictionary<string, string?> model = new() { ["a"] = "1", ["b"] = null };
 
         // The serializer keeps the null entries of a dictionary, and so does the target: a key is data, not a member.
-        Assert.Equal("{\"a\":\"1\",\"b\":null}", omit.Text(model));
-        Assert.Equal(JsonSerializer.Serialize(model, whenWritingNull), omit.Text(model));
-        Assert.Equal("{\"D\":{\"b\":null}}", omit.Text(new { D = new Dictionary<string, string?> { ["b"] = null }, N = (string?)null }));
-        Assert.Equal("{\"a\":null,\"b\":\"x\"}", Writing.Default.Text(new Dictionary<string, string?> { ["a"] = null, ["b"] = "x" }));
+        Assert.Equal("{\"a\":\"1\",\"b\":null}", Mapper.Write(model, Json.ToText(omit)));
+        Assert.Equal(JsonSerializer.Serialize(model, whenWritingNull), Mapper.Write(model, Json.ToText(omit)));
+        Assert.Equal("{\"D\":{\"b\":null}}", Mapper.Write(new { D = new Dictionary<string, string?> { ["b"] = null }, N = (string?)null }, Json.ToText(omit)));
+        Assert.Equal("{\"a\":null,\"b\":\"x\"}", Mapper.Write(new Dictionary<string, string?> { ["a"] = null, ["b"] = "x" }, Json.ToText(Writing.Default)));
     }
 
     [Fact]
@@ -284,12 +286,12 @@ public sealed class JsonWritingTests
         JsonSerializerOptions options = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
         Dictionary<string, string> model = new() { ["<k>&é+"] = "<v>&é+'\"" };
 
-        Assert.Equal("{\"<k>&é+\":\"<v>&é+'\\\"\"}", relaxed.Text(model));
-        Assert.Equal(JsonSerializer.Serialize(model, options), relaxed.Text(model));
-        Assert.Equal("{\"\\u003Ck\\u003E\\u0026\\u00E9\\u002B\":\"\\u003Cv\\u003E\\u0026\\u00E9\\u002B\\u0027\\u0022\"}", Writing.Default.Text(model));
-        Assert.Equal(JsonSerializer.Serialize(model), Writing.Default.Text(model));
-        Assert.Equal("\"<&é日\"", relaxed.Text("<&é日"));
-        Assert.Equal(Encoding.UTF8.GetBytes("{\"<k>&é+\":\"<v>&é+'\\\"\"}"), relaxed.Utf8(model));
+        Assert.Equal("{\"<k>&é+\":\"<v>&é+'\\\"\"}", Mapper.Write(model, Json.ToText(relaxed)));
+        Assert.Equal(JsonSerializer.Serialize(model, options), Mapper.Write(model, Json.ToText(relaxed)));
+        Assert.Equal("{\"\\u003Ck\\u003E\\u0026\\u00E9\\u002B\":\"\\u003Cv\\u003E\\u0026\\u00E9\\u002B\\u0027\\u0022\"}", Mapper.Write(model, Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(model), Mapper.Write(model, Json.ToText(Writing.Default)));
+        Assert.Equal("\"<&é日\"", Mapper.Write("<&é日", Json.ToText(relaxed)));
+        Assert.Equal(Encoding.UTF8.GetBytes("{\"<k>&é+\":\"<v>&é+'\\\"\"}"), Mapper.Write(model, Json.ToUtf8(relaxed)));
     }
 
     [Fact]
@@ -302,7 +304,7 @@ public sealed class JsonWritingTests
 
         using (Utf8JsonWriter writer = new(stream))
         {
-            relaxed.Write(model, writer);
+            Mapper.Write(model, relaxed.To(writer));
         }
 
         Assert.Equal("{\"<k>\":\"\\u003Cv\\u003E\"}", Encoding.UTF8.GetString(stream.ToArray()));
@@ -314,8 +316,8 @@ public sealed class JsonWritingTests
         Writing camel = new(JsonNamingPolicy.CamelCase);
 
         Assert.Equal("{\"id\":1,\"customer\":null,\"address\":{\"city\":\"x\",\"street\":null},\"total\":null,\"placed\":null,\"color\":0,\"maybe\":null,\"notes\":[],\"addresses\":[],\"tags\":{}}",
-            camel.Text(new Order { Id = 1, Address = new Address { City = "x" } }));
-        Assert.Equal(camel.Text(new Order()), Writing.Web.Text(new Order()));
+            Mapper.Write(new Order { Id = 1, Address = new Address { City = "x" } }, Json.ToText(camel)));
+        Assert.Equal(Mapper.Write(new Order(), Json.ToText(camel)), Mapper.Write(new Order(), Json.ToText(Writing.Web)));
     }
 
     [Fact]
@@ -323,11 +325,11 @@ public sealed class JsonWritingTests
     {
         Dictionary<string, int> model = new() { ["FirstKey"] = 1, ["Second"] = 2 };
 
-        Assert.Equal("{\"FirstKey\":1,\"Second\":2}", Writing.Default.Text(model));
-        Assert.Equal("{\"FirstKey\":1,\"Second\":2}", Writing.Web.Text(model));
-        Assert.Equal(JsonSerializer.Serialize(model, new JsonSerializerOptions(JsonSerializerDefaults.Web)), Writing.Web.Text(model));
+        Assert.Equal("{\"FirstKey\":1,\"Second\":2}", Mapper.Write(model, Json.ToText(Writing.Default)));
+        Assert.Equal("{\"FirstKey\":1,\"Second\":2}", Mapper.Write(model, Json.ToText(Writing.Web)));
+        Assert.Equal(JsonSerializer.Serialize(model, new JsonSerializerOptions(JsonSerializerDefaults.Web)), Mapper.Write(model, Json.ToText(Writing.Web)));
         Assert.Equal("{\"FirstKey\":1,\"Second\":2}", JsonSerializer.Serialize(model, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
-        Assert.Equal("{\"tags\":{\"Big\":\"x\"}}", Writing.Web.Text(new { Tags = new Dictionary<string, string> { ["Big"] = "x" } }));
+        Assert.Equal("{\"tags\":{\"Big\":\"x\"}}", Mapper.Write(new { Tags = new Dictionary<string, string> { ["Big"] = "x" } }, Json.ToText(Writing.Web)));
     }
 
     [Fact]
@@ -342,9 +344,9 @@ public sealed class JsonWritingTests
 
         string expected = JsonSerializer.Serialize(model);
 
-        Assert.Equal(expected, Writing.Default.Text(model));
-        Assert.Equal(expected, Writing.Default.Text(model));
-        Assert.Equal(expected, Writing.Web.Text(model));
+        Assert.Equal(expected, Mapper.Write(model, Json.ToText(Writing.Default)));
+        Assert.Equal(expected, Mapper.Write(model, Json.ToText(Writing.Default)));
+        Assert.Equal(expected, Mapper.Write(model, Json.ToText(Writing.Web)));
     }
 
     [Fact]
@@ -352,8 +354,8 @@ public sealed class JsonWritingTests
     {
         Writing upper = new(new UpperPolicy());
 
-        Assert.Equal("{\"ID\":3,\"NAME\":\"n\"}", upper.Text(new Fields()));
-        Assert.Equal("{\"a\":1}", upper.Text(new Dictionary<string, int> { ["a"] = 1 }));
+        Assert.Equal("{\"ID\":3,\"NAME\":\"n\"}", Mapper.Write(new Fields(), Json.ToText(upper)));
+        Assert.Equal("{\"a\":1}", Mapper.Write(new Dictionary<string, int> { ["a"] = 1 }, Json.ToText(upper)));
     }
 
     private sealed class UpperPolicy : JsonNamingPolicy
@@ -364,9 +366,9 @@ public sealed class JsonWritingTests
     [Fact]
     public void PublicFieldsAreWrittenWhichTheSerializerDoesNotDoByDefault()
     {
-        Assert.Equal("{\"Id\":3,\"Name\":\"n\"}", Writing.Default.Text(new Fields()));
+        Assert.Equal("{\"Id\":3,\"Name\":\"n\"}", Mapper.Write(new Fields(), Json.ToText(Writing.Default)));
         Assert.Equal("{}", JsonSerializer.Serialize(new Fields()));
-        Assert.Equal(JsonSerializer.Serialize(new Fields(), new JsonSerializerOptions { IncludeFields = true }), Writing.Default.Text(new Fields()));
+        Assert.Equal(JsonSerializer.Serialize(new Fields(), new JsonSerializerOptions { IncludeFields = true }), Mapper.Write(new Fields(), Json.ToText(Writing.Default)));
     }
 
     [Fact]
@@ -375,12 +377,12 @@ public sealed class JsonWritingTests
         MoneyTarget target = new();
         Price price = new() { Name = "Anvil", Cost = new Money(12.5m, "NOK"), Parts = [new Money(1m, "EUR"), new Money(2.255m, "EUR")] };
 
-        Assert.Equal("{\"Name\":\"Anvil\",\"Cost\":\"12.50 NOK\",\"Parts\":[\"1.00 EUR\",\"2.26 EUR\"]}", target.Text(price));
-        Assert.Equal("\"3.00 USD\"", target.Text(new Money(3m, "USD")));
-        Assert.Equal("{\"Name\":null,\"Cost\":null,\"Parts\":[]}", target.Text(new Price()));
-        Assert.Equal("[{\"Name\":\"a\",\"Cost\":\"1.00 X\",\"Parts\":[]}]", target.TextAll(new[] { new Price { Name = "a", Cost = new Money(1m, "X") } }));
+        Assert.Equal("{\"Name\":\"Anvil\",\"Cost\":\"12.50 NOK\",\"Parts\":[\"1.00 EUR\",\"2.26 EUR\"]}", Mapper.Write(price, Json.ToText(target)));
+        Assert.Equal("\"3.00 USD\"", Mapper.Write(new Money(3m, "USD"), Json.ToText(target)));
+        Assert.Equal("{\"Name\":null,\"Cost\":null,\"Parts\":[]}", Mapper.Write(new Price(), Json.ToText(target)));
+        Assert.Equal("[{\"Name\":\"a\",\"Cost\":\"1.00 X\",\"Parts\":[]}]", Mapper.WriteAll(new[] { new Price { Name = "a", Cost = new Money(1m, "X") } }, Json.ToText(target)));
         Assert.Equal("{\"Name\":\"Anvil\",\"Cost\":{\"Amount\":12.5,\"Currency\":\"NOK\"},\"Parts\":[{\"Amount\":1,\"Currency\":\"EUR\"},{\"Amount\":2.255,\"Currency\":\"EUR\"}]}",
-            Writing.Default.Text(price));
+            Mapper.Write(price, Json.ToText(Writing.Default)));
     }
 
     [Fact]
@@ -388,9 +390,9 @@ public sealed class JsonWritingTests
     {
         OptionTarget target = new();
 
-        Assert.Equal("{\"name\":\"Anvil\",\"cost\":\"7.00 NOK\",\"parts\":[]}", target.Text(new Price { Name = "Anvil", Cost = new Money(7m, "NOK") }));
-        Assert.Equal("{\"parts\":[]}", target.Text(new Price()));
-        Assert.Equal("{\"color\":\"Green\"}", target.Text(new { Color = Color.Green }));
+        Assert.Equal("{\"name\":\"Anvil\",\"cost\":\"7.00 NOK\",\"parts\":[]}", Mapper.Write(new Price { Name = "Anvil", Cost = new Money(7m, "NOK") }, Json.ToText(target)));
+        Assert.Equal("{\"parts\":[]}", Mapper.Write(new Price(), Json.ToText(target)));
+        Assert.Equal("{\"color\":\"Green\"}", Mapper.Write(new { Color = Color.Green }, Json.ToText(target)));
     }
 
     private sealed class OptionTarget : Writing
@@ -407,30 +409,30 @@ public sealed class JsonWritingTests
     {
         using JsonDocument document = JsonDocument.Parse(" { \"a\" : [ 1 , 2 ] , \"b\" : \"é\" } ");
 
-        Assert.Equal("{\"Item\":{\"a\":[1,2],\"b\":\"\\u00E9\"}}", Writing.Default.Text(new { Item = document.RootElement }));
-        Assert.Equal("{\"a\":[1,2],\"b\":\"\\u00E9\"}", Writing.Default.Text(document.RootElement));
-        Assert.Equal("[{\"a\":[1,2],\"b\":\"\\u00E9\"}]", Writing.Default.TextAll(new[] { document.RootElement }));
-        Assert.Equal("{\"V\":null}", Writing.Default.Text(new Box<JsonElement?>()));
-        Assert.Equal("{\"x\":{\"a\":[1,2],\"b\":\"\\u00E9\"}}", Writing.Default.Text(new Dictionary<string, JsonElement> { ["x"] = document.RootElement }));
-        Assert.Equal("{\"x\":{\"a\":[1,2],\"b\":\"\\u00E9\"}}", Writing.Default.Text(new Dictionary<string, object> { ["x"] = document.RootElement }));
+        Assert.Equal("{\"Item\":{\"a\":[1,2],\"b\":\"\\u00E9\"}}", Mapper.Write(new { Item = document.RootElement }, Json.ToText(Writing.Default)));
+        Assert.Equal("{\"a\":[1,2],\"b\":\"\\u00E9\"}", Mapper.Write(document.RootElement, Json.ToText(Writing.Default)));
+        Assert.Equal("[{\"a\":[1,2],\"b\":\"\\u00E9\"}]", Mapper.WriteAll(new[] { document.RootElement }, Json.ToText(Writing.Default)));
+        Assert.Equal("{\"V\":null}", Mapper.Write(new Box<JsonElement?>(), Json.ToText(Writing.Default)));
+        Assert.Equal("{\"x\":{\"a\":[1,2],\"b\":\"\\u00E9\"}}", Mapper.Write(new Dictionary<string, JsonElement> { ["x"] = document.RootElement }, Json.ToText(Writing.Default)));
+        Assert.Equal("{\"x\":{\"a\":[1,2],\"b\":\"\\u00E9\"}}", Mapper.Write(new Dictionary<string, object> { ["x"] = document.RootElement }, Json.ToText(Writing.Default)));
     }
 
     [Fact]
     public void ANumberThatIsNotFiniteThrows()
     {
-        Assert.Throws<ArgumentException>(() => Writing.Default.Text(double.NaN));
-        Assert.Throws<ArgumentException>(() => Writing.Default.Text(new Box<double> { V = double.PositiveInfinity }));
-        Assert.Throws<ArgumentException>(() => Writing.Default.Text(new[] { 1f, float.NaN }));
-        Assert.Throws<ArgumentException>(() => Writing.Default.Utf8(new Box<float> { V = float.NegativeInfinity }));
-        Assert.Equal("{\"V\":1}", Writing.Default.Text(new Box<double> { V = 1 }));
+        Assert.Throws<ArgumentException>(() => Mapper.Write(double.NaN, Json.ToText(Writing.Default)));
+        Assert.Throws<ArgumentException>(() => Mapper.Write(new Box<double> { V = double.PositiveInfinity }, Json.ToText(Writing.Default)));
+        Assert.Throws<ArgumentException>(() => Mapper.Write(new[] { 1f, float.NaN }, Json.ToText(Writing.Default)));
+        Assert.Throws<ArgumentException>(() => Mapper.Write(new Box<float> { V = float.NegativeInfinity }, Json.ToUtf8(Writing.Default)));
+        Assert.Equal("{\"V\":1}", Mapper.Write(new Box<double> { V = 1 }, Json.ToText(Writing.Default)));
     }
 
     [Fact]
     public void AFailedWriteLeavesTheTargetUsable()
     {
-        Assert.Throws<ArgumentException>(() => Writing.Default.Text(new Box<double> { V = double.NaN }));
-        Assert.Equal("{\"V\":2}", Writing.Default.Text(new Box<double> { V = 2 }));
-        Assert.Equal("[1]", Writing.Default.Text(new[] { 1 }));
+        Assert.Throws<ArgumentException>(() => Mapper.Write(new Box<double> { V = double.NaN }, Json.ToText(Writing.Default)));
+        Assert.Equal("{\"V\":2}", Mapper.Write(new Box<double> { V = 2 }, Json.ToText(Writing.Default)));
+        Assert.Equal("[1]", Mapper.Write(new[] { 1 }, Json.ToText(Writing.Default)));
     }
 
     [Fact]
@@ -462,7 +464,7 @@ public sealed class JsonWritingTests
             writer.WriteEndArray();
         }
 
-        Assert.Equal(Writing.Default.TextAll(new[] { new Order { Id = 1 }, new Order { Id = 2 } }), Encoding.UTF8.GetString(stream.ToArray()));
+        Assert.Equal(Mapper.WriteAll(new[] { new Order { Id = 1 }, new Order { Id = 2 } }, Json.ToText(Writing.Default)), Encoding.UTF8.GetString(stream.ToArray()));
     }
 
     // ---- tables, readers, rows, files and sources of one's own ----
@@ -490,17 +492,17 @@ public sealed class JsonWritingTests
     {
         DataTable table = Table();
 
-        Assert.Equal(Rows, Writing.Default.TextAll(table));
-        Assert.Equal(Rows, Writing.Default.TextAll(table.Rows));
+        Assert.Equal(Rows, Mapper.WriteAll(table, Json.ToText(Writing.Default)));
+        Assert.Equal(Rows, Mapper.WriteAll(table.Rows, Json.ToText(Writing.Default)));
 
         using (DbDataReader reader = table.CreateDataReader())
         {
-            Assert.Equal(Rows, Writing.Default.TextAll(reader));
+            Assert.Equal(Rows, Mapper.WriteAll(reader, Json.ToText(Writing.Default)));
         }
 
-        Assert.Equal(Rows.Substring(1, Rows.IndexOf("},{", StringComparison.Ordinal)), Writing.Default.Text(table.Rows[0]));
-        Assert.Equal(Rows, Writing.Default.TextAll(table.Rows.Cast<DataRow>().ToList()));
-        Assert.Equal("[]", Writing.Default.TextAll(new DataTable()));
+        Assert.Equal(Rows.Substring(1, Rows.IndexOf("},{", StringComparison.Ordinal)), Mapper.Write(table.Rows[0], Json.ToText(Writing.Default)));
+        Assert.Equal(Rows, Mapper.WriteAll(table.Rows.Cast<DataRow>().ToList(), Json.ToText(Writing.Default)));
+        Assert.Equal("[]", Mapper.WriteAll(new DataTable(), Json.ToText(Writing.Default)));
         Assert.Equal(["Id", "Name", "Price", "Born", "Code", "Raw"], Writing.Default.Names(table.Rows[0]));
     }
 
@@ -509,8 +511,8 @@ public sealed class JsonWritingTests
     {
         DataTable table = Table();
 
-        Assert.StartsWith("[{\"id\":1,\"name\":\"Anvil\",\"price\":2.50,", Writing.Web.TextAll(table));
-        Assert.EndsWith("{\"id\":2}]", new Writing(JsonNamingPolicy.CamelCase, omitNulls: true).TextAll(table));
+        Assert.StartsWith("[{\"id\":1,\"name\":\"Anvil\",\"price\":2.50,", Mapper.WriteAll(table, Json.ToText(Writing.Web)));
+        Assert.EndsWith("{\"id\":2}]", Mapper.WriteAll(table, Json.ToText(new Writing(JsonNamingPolicy.CamelCase, omitNulls: true))));
     }
 
     [Fact]
@@ -531,12 +533,12 @@ public sealed class JsonWritingTests
         using SqliteDataReader reader = command.ExecuteReader();
 
         Assert.True(reader.Read());
-        Assert.Equal("{\"Id\":1,\"Name\":\"Anvil\",\"Price\":2.5,\"Note\":null}", Writing.Default.Text(reader));
+        Assert.Equal("{\"Id\":1,\"Name\":\"Anvil\",\"Price\":2.5,\"Note\":null}", Mapper.Write(reader, Json.ToText(Writing.Default)));
 
         // Writing the row does not move the reader.
-        Assert.Equal("{\"Id\":1,\"Name\":\"Anvil\",\"Price\":2.5,\"Note\":null}", Writing.Default.Text(reader));
+        Assert.Equal("{\"Id\":1,\"Name\":\"Anvil\",\"Price\":2.5,\"Note\":null}", Mapper.Write(reader, Json.ToText(Writing.Default)));
         Assert.True(reader.Read());
-        Assert.Equal("{\"Id\":2,\"Name\":null,\"Price\":4,\"Note\":\"x\"}", Writing.Default.Text(reader));
+        Assert.Equal("{\"Id\":2,\"Name\":null,\"Price\":4,\"Note\":\"x\"}", Mapper.Write(reader, Json.ToText(Writing.Default)));
         Assert.False(reader.Read());
     }
 
@@ -544,9 +546,9 @@ public sealed class JsonWritingTests
     public void ACsvFileIsWrittenAsTextFieldsWithEmptyOnesNull()
     {
         using MemoryStream file = new(Encoding.UTF8.GetBytes("Id,Name\n1,Anvil\n2,\n"));
-        using CsvReader csv = Csv.Read(file);
+        using CsvReader csv = Csv.From(file).Open();
 
-        Assert.Equal("[{\"Id\":\"1\",\"Name\":\"Anvil\"},{\"Id\":\"2\",\"Name\":null}]", Writing.Default.TextAll(csv));
+        Assert.Equal("[{\"Id\":\"1\",\"Name\":\"Anvil\"},{\"Id\":\"2\",\"Name\":null}]", Mapper.WriteAll(csv, Json.ToText(Writing.Default)));
     }
 
     /// <summary>A source of one's own: a text is a list of values, found by position, and it lists its names.</summary>
@@ -577,7 +579,7 @@ public sealed class JsonWritingTests
 
         using (Utf8JsonWriter writer = new(stream))
         {
-            source.Write("a;b;3", writer, Writing.Default);
+            Mapper.Write(source.Item("a;b;3"), Writing.Default.To(writer));
         }
 
         Assert.Equal("{\"Key\":\"a\",\"Value\":\"b\",\"Size\":\"3\"}", Encoding.UTF8.GetString(stream.ToArray()));

@@ -110,7 +110,7 @@ public sealed class CollectionCopiesTests
     public void WithoutTheSwitchesEveryCollectionIsShared()
     {
         Doc<Plain> doc = FullDoc<Plain>();
-        Doc<Plain> copy = Mapper<Doc<Plain>, Doc<Plain>>.Map(doc);
+        Doc<Plain> copy = Mapper<Doc<Plain>>.Map(doc);
 
         Assert.NotSame(doc, copy);
         Assert.Same(doc.Steps, copy.Steps);
@@ -123,7 +123,7 @@ public sealed class CollectionCopiesTests
     [Fact]
     public void WithoutTheSwitchesANullStaysNull()
     {
-        Doc<Plain> copy = Mapper<Doc<Plain>, Doc<Plain>>.Map(new Doc<Plain>());
+        Doc<Plain> copy = Mapper<Doc<Plain>>.Map(new Doc<Plain>());
 
         Assert.Null(copy.Steps);
         Assert.Null(copy.Items);
@@ -137,7 +137,7 @@ public sealed class CollectionCopiesTests
         Mapper<Doc<Copying>, Doc<Copying>>.Configure(map => map.CopyCollections());
         Doc<Copying> doc = FullDoc<Copying>();
 
-        Doc<Copying> copy = Mapper<Doc<Copying>, Doc<Copying>>.Map(doc);
+        Doc<Copying> copy = Mapper<Doc<Copying>>.Map(doc);
 
         Assert.NotSame(doc.Steps, copy.Steps);
         Assert.IsType<List<Step>>(copy.Steps);
@@ -166,7 +166,7 @@ public sealed class CollectionCopiesTests
     public void CopyCollectionsKeepsTheComparerOfASetAndADictionary()
     {
         Mapper<Doc<Copying>, Doc<Copying>>.Configure(map => map.CopyCollections());
-        Doc<Copying> copy = Mapper<Doc<Copying>, Doc<Copying>>.Map(FullDoc<Copying>());
+        Doc<Copying> copy = Mapper<Doc<Copying>>.Map<Doc<Copying>>(FullDoc<Copying>());
 
         Assert.Same(StringComparer.OrdinalIgnoreCase, copy.Tags!.Comparer);
         Assert.Contains("RED", copy.Tags);
@@ -179,7 +179,7 @@ public sealed class CollectionCopiesTests
     {
         Mapper<Doc<Copying>, Doc<Copying>>.Configure(map => map.CopyCollections());
         Doc<Copying> doc = FullDoc<Copying>();
-        Doc<Copying> copy = Mapper<Doc<Copying>, Doc<Copying>>.Map(doc);
+        Doc<Copying> copy = Mapper<Doc<Copying>>.Map(doc);
 
         Assert.NotSame(doc.Rows, copy.Rows);
         Assert.Same(doc.Rows![0], copy.Rows![0]);
@@ -191,7 +191,7 @@ public sealed class CollectionCopiesTests
     {
         Mapper<Doc<Copying>, Doc<Copying>>.Configure(map => map.CopyCollections());
         Doc<Copying> doc = FullDoc<Copying>();
-        Doc<Copying> copy = Mapper<Doc<Copying>, Doc<Copying>>.Map(doc);
+        Doc<Copying> copy = Mapper<Doc<Copying>>.Map(doc);
 
         Assert.Same(doc.Title, copy.Title);
         Assert.Same(doc.Blob, copy.Blob);
@@ -201,7 +201,7 @@ public sealed class CollectionCopiesTests
     public void CopyCollectionsLeavesANullAlone()
     {
         Mapper<Doc<Copying>, Doc<Copying>>.Configure(map => map.CopyCollections());
-        Doc<Copying> copy = Mapper<Doc<Copying>, Doc<Copying>>.Map(new Doc<Copying>());
+        Doc<Copying> copy = Mapper<Doc<Copying>>.Map(new Doc<Copying>());
 
         Assert.Null(copy.Steps);
         Assert.Null(copy.Items);
@@ -214,7 +214,7 @@ public sealed class CollectionCopiesTests
     {
         Mapper<Doc<Emptying>, Doc<Emptying>>.Configure(map => map.EmptyCollectionsForNull());
 
-        Doc<Emptying> empty = Mapper<Doc<Emptying>, Doc<Emptying>>.Map(new Doc<Emptying>());
+        Doc<Emptying> empty = Mapper<Doc<Emptying>>.Map(new Doc<Emptying>());
 
         Assert.NotNull(empty.Steps);
         Assert.Empty(empty.Steps);
@@ -230,7 +230,7 @@ public sealed class CollectionCopiesTests
         Assert.Null(empty.Blob);
 
         Doc<Emptying> doc = FullDoc<Emptying>();
-        Doc<Emptying> shared = Mapper<Doc<Emptying>, Doc<Emptying>>.Map(doc);
+        Doc<Emptying> shared = Mapper<Doc<Emptying>>.Map(doc);
 
         Assert.Same(doc.Steps, shared.Steps);
         Assert.Same(doc.Tags, shared.Tags);
@@ -242,8 +242,8 @@ public sealed class CollectionCopiesTests
     {
         Mapper<Doc<Emptying>, Doc<Emptying>>.Configure(map => map.EmptyCollectionsForNull());
 
-        Doc<Emptying> first = Mapper<Doc<Emptying>, Doc<Emptying>>.Map(new Doc<Emptying>());
-        Doc<Emptying> second = Mapper<Doc<Emptying>, Doc<Emptying>>.Map(new Doc<Emptying>());
+        Doc<Emptying> first = Mapper<Doc<Emptying>>.Map(new Doc<Emptying>());
+        Doc<Emptying> second = Mapper<Doc<Emptying>>.Map(new Doc<Emptying>());
 
         Assert.NotSame(first.Steps, second.Steps);
         first.Steps!.Add(new Step());
@@ -258,7 +258,7 @@ public sealed class CollectionCopiesTests
         Doc<Both> doc = FullDoc<Both>();
         doc.Steps = null;
         doc.Tags = null;
-        Doc<Both> copy = Mapper<Doc<Both>, Doc<Both>>.Map(doc);
+        Doc<Both> copy = Mapper<Doc<Both>>.Map(doc);
 
         Assert.NotNull(copy.Steps);
         Assert.Empty(copy.Steps);
@@ -288,7 +288,7 @@ public sealed class CollectionCopiesTests
         Mapper<Doc<Both>, Doc<Both>>.Configure(map => map.CopyCollections().EmptyCollectionsForNull());
         List<Doc<Both>> docs = [FullDoc<Both>(), new Doc<Both>()];
 
-        List<Doc<Both>> copies = Mapper<Doc<Both>, Doc<Both>>.MapAll(docs);
+        List<Doc<Both>> copies = Mapper<Doc<Both>>.MapAll(docs);
 
         Assert.NotSame(docs[0].Steps, copies[0].Steps);
         Assert.Empty(copies[1].Steps!);
@@ -311,7 +311,7 @@ public sealed class CollectionCopiesTests
             ReadOnlyDictionary = new Dictionary<string, Step> { ["k"] = steps[1] },
         };
 
-        View<Both> copy = Mapper<View<Both>, View<Both>>.Map(view);
+        View<Both> copy = Mapper<View<Both>>.Map(view);
 
         Assert.IsType<List<Step>>(copy.ReadOnlyList);
         Assert.IsType<List<Step>>(copy.List);
@@ -342,7 +342,7 @@ public sealed class CollectionCopiesTests
     {
         Mapper<View<Emptying>, View<Emptying>>.Configure(map => map.EmptyCollectionsForNull());
 
-        View<Emptying> copy = Mapper<View<Emptying>, View<Emptying>>.Map(new View<Emptying>());
+        View<Emptying> copy = Mapper<View<Emptying>>.Map(new View<Emptying>());
 
         Assert.IsType<List<Step>>(copy.ReadOnlyList);
         Assert.IsType<List<Step>>(copy.List);
@@ -368,8 +368,8 @@ public sealed class CollectionCopiesTests
         Mapper<SetView<Both>, SetView<Both>>.Configure(map => map.CopyCollections().EmptyCollectionsForNull());
         HashSet<string> original = new(StringComparer.OrdinalIgnoreCase) { "x" };
 
-        SetView<Both> copy = Mapper<SetView<Both>, SetView<Both>>.Map(new SetView<Both> { ReadOnlySet = original });
-        SetView<Both> empty = Mapper<SetView<Both>, SetView<Both>>.Map(new SetView<Both>());
+        SetView<Both> copy = Mapper<SetView<Both>>.Map(new SetView<Both> { ReadOnlySet = original });
+        SetView<Both> empty = Mapper<SetView<Both>>.Map(new SetView<Both>());
 
         HashSet<string> set = Assert.IsType<HashSet<string>>(copy.ReadOnlySet);
         Assert.NotSame(original, set);
@@ -389,7 +389,7 @@ public sealed class CollectionCopiesTests
             new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "x" },
             new Dictionary<string, Step>(StringComparer.OrdinalIgnoreCase) { ["k"] = new Step() });
 
-        Frozen<Both> copy = Mapper<Frozen<Both>, Frozen<Both>>.Map(frozen);
+        Frozen<Both> copy = Mapper<Frozen<Both>>.Map(frozen);
 
         Assert.NotSame(frozen.Steps, copy.Steps);
         SameElements(frozen.Steps!, copy.Steps!);
@@ -400,7 +400,7 @@ public sealed class CollectionCopiesTests
         Assert.NotSame(frozen.ByKey, copy.ByKey);
         Assert.Same(StringComparer.OrdinalIgnoreCase, copy.ByKey!.Comparer);
 
-        Frozen<Both> empty = Mapper<Frozen<Both>, Frozen<Both>>.Map(new Frozen<Both>(null, null, null, null));
+        Frozen<Both> empty = Mapper<Frozen<Both>>.Map(new Frozen<Both>(null, null, null, null));
 
         Assert.Empty(empty.Steps!);
         Assert.Empty(empty.Items!);
@@ -413,7 +413,7 @@ public sealed class CollectionCopiesTests
     {
         Frozen<Plain> frozen = new([new Step()], [new Step()], [], []);
 
-        Frozen<Plain> copy = Mapper<Frozen<Plain>, Frozen<Plain>>.Map(frozen);
+        Frozen<Plain> copy = Mapper<Frozen<Plain>>.Map(frozen);
 
         Assert.Same(frozen.Steps, copy.Steps);
         Assert.Same(frozen.Items, copy.Items);
@@ -426,7 +426,7 @@ public sealed class CollectionCopiesTests
         Doc<Filling> doc = FullDoc<Filling>();
         Doc<Filling> target = new() { Steps = [new Step { Id = "old" }] };
 
-        Doc<Filling> result = Mapper<Doc<Filling>, Doc<Filling>>.Map(doc, target);
+        Doc<Filling> result = Mapper<Doc<Filling>>.Map(doc, target);
 
         Assert.Same(target, result);
         Assert.NotSame(doc.Steps, target.Steps);
@@ -440,7 +440,7 @@ public sealed class CollectionCopiesTests
         Mapper<Doc<Filling>, Doc<Filling>>.Configure(map => map.EmptyCollectionsForNull());
         Doc<Filling> held = new() { Steps = [new Step { Id = "old" }], Tags = ["old"] };
 
-        Mapper<Doc<Filling>, Doc<Filling>>.Map(new Doc<Filling>(), held);
+        Mapper<Doc<Filling>>.Map(new Doc<Filling>(), held);
 
         Assert.NotNull(held.Steps);
         Assert.Empty(held.Steps);
@@ -455,7 +455,7 @@ public sealed class CollectionCopiesTests
     {
         Doc<Plain> held = new() { Steps = [new Step { Id = "old" }] };
 
-        Mapper<Doc<Plain>, Doc<Plain>>.Map(new Doc<Plain>(), held);
+        Mapper<Doc<Plain>>.Map(new Doc<Plain>(), held);
 
         Assert.Null(held.Steps);
     }
@@ -513,7 +513,7 @@ public sealed class CollectionCopiesTests
     {
         Mapper<Source, Model>.Configure(map => map.EmptyCollectionsForNull());
 
-        Model model = Mapper<Source, Model>.Map(new Source());
+        Model model = Mapper<Model>.Map(new Source());
 
         Assert.NotNull(model.Steps);
         Assert.Empty(model.Steps);
@@ -530,7 +530,7 @@ public sealed class CollectionCopiesTests
     {
         Mapper<Source, Model>.Configure(map => map.EmptyCollectionsForNull());
 
-        Model model = Mapper<Source, Model>.Map(new Source
+        Model model = Mapper<Model>.Map(new Source
         {
             Steps = [new Step { Id = "a" }],
             Items = [new Step { Id = "b" }],
@@ -546,7 +546,7 @@ public sealed class CollectionCopiesTests
     [Fact]
     public void WithoutTheSwitchANullPassesOnAsNullWhereTheTypesDiffer()
     {
-        Model2 model = Mapper<Source2, Model2>.Map(new Source2());
+        Model2 model = Mapper<Model2>.Map(new Source2());
 
         Assert.Null(model.Steps);
         Assert.Null(model.Items);
@@ -560,7 +560,7 @@ public sealed class CollectionCopiesTests
         Mapper<Source, Model>.Configure(map => map.EmptyCollectionsForNull());
         Model held = new() { Steps = [new StepModel { Id = "old" }] };
 
-        Mapper<Source, Model>.Map(new Source(), held);
+        Mapper<Model>.Map(new Source(), held);
 
         Assert.Empty(held.Steps!);
     }
@@ -580,8 +580,8 @@ public sealed class CollectionCopiesTests
     {
         Mapper<Holder, Flat>.Configure(map => map.EmptyCollectionsForNull());
 
-        Flat none = Mapper<Holder, Flat>.Map(new Holder());
-        Flat nothing = Mapper<Holder, Flat>.Map(new Holder { Inner = new Doc<Given>() });
+        Flat none = Mapper<Flat>.Map(new Holder());
+        Flat nothing = Mapper<Flat>.Map(new Holder { Inner = new Doc<Given>() });
 
         Assert.Null(none.InnerSteps);
         Assert.NotNull(nothing.InnerSteps);
@@ -594,7 +594,7 @@ public sealed class CollectionCopiesTests
         Mapper<Source, Model>.Configure(map => map.CopyCollections().EmptyCollectionsForNull());
         Step[] steps = [new Step { Id = "a" }];
 
-        Model model = Mapper<Source, Model>.Map(new Source { Frozen = ImmutableArray.Create(steps) });
+        Model model = Mapper<Model>.Map(new Source { Frozen = ImmutableArray.Create(steps) });
 
         List<Step> list = Assert.IsType<List<Step>>(model.Frozen);
         SameElements(steps, list);
@@ -634,7 +634,7 @@ public sealed class CollectionCopiesTests
             Pack = [rex],
         };
 
-        Shelter shelter = Mapper<Kennel, Shelter>.Map(kennel);
+        Shelter shelter = Mapper<Shelter>.Map(kennel);
 
         Assert.IsType<List<Animal>>(shelter.Dogs);
         Assert.Same(rex, Assert.Single(shelter.Dogs!));
@@ -655,7 +655,7 @@ public sealed class CollectionCopiesTests
         Mapper<Outer<Both>, Outer<Both>>.Configure(map => map.CopyCollections().EmptyCollectionsForNull());
         Outer<Both> outer = new() { Inner = FullDoc<Both>(), Steps = [new Step()] };
 
-        Outer<Both> copy = Mapper<Outer<Both>, Outer<Both>>.Map(outer);
+        Outer<Both> copy = Mapper<Outer<Both>>.Map(outer);
 
         Assert.Same(outer.Inner, copy.Inner);
         Assert.Same(outer.Inner!.Steps, copy.Inner!.Steps);
@@ -682,7 +682,7 @@ public sealed class CollectionCopiesTests
         Mapper<Outer<Both>, OuterModel<Both>>.Configure(map => map.CopyCollections().EmptyCollectionsForNull());
         Outer<Both> outer = new() { Inner = new Doc<Both> { Steps = [new Step()] }, Steps = [new Step()] };
 
-        OuterModel<Both> model = Mapper<Outer<Both>, OuterModel<Both>>.Map(outer);
+        OuterModel<Both> model = Mapper<OuterModel<Both>>.Map(outer);
 
         // The pair of the nested object sets neither switch: a list is passed on, a null stays null.
         Assert.Same(outer.Inner.Steps, model.Inner!.Steps);
@@ -718,7 +718,7 @@ public sealed class CollectionCopiesTests
         Mapper<Unbuildable, Unbuildable>.Configure(map => map.CopyCollections());
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(
-            () => Mapper<Unbuildable, Unbuildable>.Map(new Unbuildable()));
+            () => Mapper<Unbuildable>.Map(new Unbuildable()));
 
         Assert.Equal(
             "Unbuildable.Steps (ImmutableList`1) cannot be copied by CopyCollections: the engine builds no collection of that type. "
@@ -732,7 +732,7 @@ public sealed class CollectionCopiesTests
         Mapper<Needs, Needs>.Configure(map => map.EmptyCollectionsForNull());
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(
-            () => Mapper<Needs, Needs>.Map(new Needs()));
+            () => Mapper<Needs>.Map(new Needs()));
 
         Assert.Equal(
             "Needs.Steps (ImmutableList`1) cannot be made empty for null by EmptyCollectionsForNull: the engine builds no collection of that type. "
@@ -746,7 +746,7 @@ public sealed class CollectionCopiesTests
         Mapper<OwnKind, OwnKind>.Configure(map => map.CopyCollections());
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(
-            () => Mapper<OwnKind, OwnKind>.Map(new OwnKind()));
+            () => Mapper<OwnKind>.Map(new OwnKind()));
 
         Assert.Equal(
             "OwnKind.Steps (Mine) cannot be copied by CopyCollections: the engine builds no collection of that type. "
@@ -763,13 +763,13 @@ public sealed class CollectionCopiesTests
             .Set(target => target.Steps, source => source.Steps));
         ImmutableList<Step> steps = ImmutableList.Create(new Step());
 
-        Unbuildable set = Mapper<Unbuildable, Unbuildable>.Map(new Unbuildable { Steps = steps });
+        Unbuildable set = Mapper<Unbuildable>.Map(new Unbuildable { Steps = steps });
 
         Assert.Equal(steps, set.Steps);
 
         Mapper<Needs, NeedsToo>.Configure(map => map.CopyCollections().Ignore(target => target.Steps));
 
-        Assert.Null(Mapper<Needs, NeedsToo>.Map(new Needs { Steps = steps }).Steps);
+        Assert.Null(Mapper<NeedsToo>.Map(new Needs { Steps = steps }).Steps);
     }
 
     [Fact]
@@ -781,8 +781,8 @@ public sealed class CollectionCopiesTests
             .Set(target => target.Steps, source => source.Steps));
         Doc<Given> doc = FullDoc<Given>();
 
-        Doc<Given> copy = Mapper<Doc<Given>, Doc<Given>>.Map(doc);
-        Doc<Given> empty = Mapper<Doc<Given>, Doc<Given>>.Map(new Doc<Given>());
+        Doc<Given> copy = Mapper<Doc<Given>>.Map(doc);
+        Doc<Given> empty = Mapper<Doc<Given>>.Map(new Doc<Given>());
 
         Assert.Same(doc.Steps, copy.Steps);
         Assert.NotSame(doc.Tags, copy.Tags);
@@ -794,13 +794,13 @@ public sealed class CollectionCopiesTests
     public void ConfigureReplacesTheSwitchesAsItReplacesTheRest()
     {
         Mapper<Doc<Replaced>, Doc<Replaced>>.Configure(map => map.CopyCollections().EmptyCollectionsForNull());
-        Assert.NotNull(Mapper<Doc<Replaced>, Doc<Replaced>>.Map(new Doc<Replaced>()).Steps);
+        Assert.NotNull(Mapper<Doc<Replaced>>.Map(new Doc<Replaced>()).Steps);
 
         Mapper<Doc<Replaced>, Doc<Replaced>>.Configure(map => map.Ignore(target => target.Title));
         Doc<Replaced> doc = FullDoc<Replaced>();
 
-        Assert.Null(Mapper<Doc<Replaced>, Doc<Replaced>>.Map(new Doc<Replaced>()).Steps);
-        Assert.Same(doc.Steps, Mapper<Doc<Replaced>, Doc<Replaced>>.Map(doc).Steps);
+        Assert.Null(Mapper<Doc<Replaced>>.Map(new Doc<Replaced>()).Steps);
+        Assert.Same(doc.Steps, Mapper<Doc<Replaced>>.Map(doc).Steps);
     }
 
     [Fact]
@@ -832,7 +832,7 @@ public sealed class CollectionCopiesTests
         Mapper<ViewHolder, ViewHolder>.Configure(map => map.CopyCollections().EmptyCollectionsForNull());
         int[] items = [1, 2];
 
-        ViewHolder copy = Mapper<ViewHolder, ViewHolder>.Map(new ViewHolder { View = items });
+        ViewHolder copy = Mapper<ViewHolder>.Map(new ViewHolder { View = items });
         copy.View.Span[0] = 9;
 
         Assert.Equal(9, items[0]);

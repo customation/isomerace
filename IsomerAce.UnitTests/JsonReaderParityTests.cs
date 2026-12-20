@@ -7,6 +7,9 @@ using IsomerAce.Json;
 
 namespace IsomerAce.UnitTests;
 
+// Declared here, inside the namespace: the namespace IsomerAce.Json would otherwise be what the name means.
+using Json = IsomerAce.Json.Json;
+
 /// <summary>
 /// Reading JSON from the reader gives what reading the parsed document gives, for every text that a type can be given:
 /// documents made from fixed seeds, each read both ways, with the values and the failures compared, the class and the full
@@ -438,9 +441,9 @@ public sealed class JsonReaderParityTests
     {
         byte[] utf8 = JsonBytes.Of(text);
 
-        Assert.ThrowsAny<JsonException>(() => JsonSource.Default.Read<T>(text));
+        Assert.ThrowsAny<JsonException>(() => Mapper<T>.Map(Json.From(text)));
         Assert.ThrowsAny<JsonException>(() => JsonSource.Default.Read<T>(utf8));
-        Assert.ThrowsAny<JsonException>(() => JsonSource.Default.Read<T>(new MemoryStream(utf8)));
+        Assert.ThrowsAny<JsonException>(() => Mapper<T>.Map(Json.From(new MemoryStream(utf8))));
     }
 
     [Fact]
@@ -541,7 +544,7 @@ public sealed class JsonReaderParityTests
         {
             for (int i = 0; i < 2000; i++)
             {
-                Leaf read = JsonSource.Default.Read<Leaf>(orders[(i + worker) % orders.Length])!;
+                Leaf read = Mapper<Leaf>.Map(Json.From(orders[(i + worker) % orders.Length]))!;
 
                 Assert.Equal(1, read.Id);
                 Assert.Equal("a", read.Name);
@@ -558,7 +561,7 @@ public sealed class JsonReaderParityTests
 
         foreach (string text in texts)
         {
-            JsonOutcome reader = JsonOutcome.Of(() => JsonSource.Default.Read<object>(text));
+            JsonOutcome reader = JsonOutcome.Of(() => Mapper<object>.Map(Json.From(text)));
             JsonOutcome parsed = JsonOutcome.Of(() =>
             {
                 using JsonDocument document = JsonDocument.Parse(text);
@@ -573,11 +576,11 @@ public sealed class JsonReaderParityTests
     public void ARepeatOrAWorseNameWhoseValueCannotBeReadIsReadAsTheDocumentReadsIt()
     {
         // The forward read stops at the value it cannot read; the document reads the one that wins, and the read is its.
-        Assert.Equal(5, JsonSource.Default.Read<Leaf>("{\"id\":\"x\",\"id\":5}")!.Id);
-        Assert.Equal(5, JsonSource.Default.Read<Leaf>("{\"id\":\"oops\",\"Id\":5}")!.Id);
+        Assert.Equal(5, Mapper<Leaf>.Map(Json.From("{\"id\":\"x\",\"id\":5}"))!.Id);
+        Assert.Equal(5, Mapper<Leaf>.Map(Json.From("{\"id\":\"oops\",\"Id\":5}"))!.Id);
         Assert.Equal(5, JsonSource.Default.Read<Leaf>("{\"id\":\"x\",\"Id\":5}"u8)!.Id);
-        Assert.Equal(5, JsonSource.Default.Read<Leaf>(new MemoryStream("{\"id\":\"x\",\"Id\":5}"u8.ToArray()))!.Id);
-        Assert.Equal(5, JsonSource.Default.ReadAll<Leaf>("[{\"id\":\"x\",\"id\":5}]")[0].Id);
+        Assert.Equal(5, Mapper<Leaf>.Map(Json.From(new MemoryStream("{\"id\":\"x\",\"Id\":5}"u8.ToArray())))!.Id);
+        Assert.Equal(5, Mapper<Leaf>.MapAll(Json.From("[{\"id\":\"x\",\"id\":5}]"))[0].Id);
 
         // A value that cannot be read, and is the last one, fails as the document fails.
         foreach (string text in new[] { "{\"id\":5,\"id\":\"x\"}", "{\"Id\":\"x\",\"id\":5}" })
@@ -587,13 +590,13 @@ public sealed class JsonReaderParityTests
 
             Assert.NotNull(parsed.Error);
             Assert.Equal(parsed, JsonParity.Reader<Leaf>(utf8));
-            Assert.Equal(parsed, JsonOutcome.Of(() => JsonSource.Default.Read<Leaf>(text)));
+            Assert.Equal(parsed, JsonOutcome.Of(() => Mapper<Leaf>.Map(Json.From(text))));
         }
 
         // The document reads the one that wins.
         using JsonDocument document = JsonDocument.Parse("{\"id\":\"x\",\"id\":5}");
 
-        Assert.Equal(5, JsonSource.Default.Map<Leaf>(document.RootElement)!.Id);
+        Assert.Equal(5, Mapper<Leaf>.Map(JsonSource.Default.Item(document.RootElement))!.Id);
     }
 
     [Fact]
@@ -605,14 +608,14 @@ public sealed class JsonReaderParityTests
 
         Assert.Equal(typeof(DataException).FullName, parsed.Error);
         Assert.Equal(parsed, JsonParity.Reader<Leaf>(utf8));
-        Assert.Equal(parsed, JsonOutcome.Of(() => JsonSource.Default.Read<Leaf>(Text)));
-        Assert.Equal(parsed, JsonOutcome.Of(() => JsonSource.Default.Read<Leaf>(new MemoryStream(utf8))));
+        Assert.Equal(parsed, JsonOutcome.Of(() => Mapper<Leaf>.Map(Json.From(Text))));
+        Assert.Equal(parsed, JsonOutcome.Of(() => Mapper<Leaf>.Map(Json.From(new MemoryStream(utf8)))));
     }
 
     [Fact]
     public void ARepeatedMemberIsTheLastThatIsNotNull()
     {
-        Leaf last = JsonSource.Default.Read<Leaf>("{\"id\":1,\"name\":\"a\",\"id\":2,\"name\":null,\"id\":null}")!;
+        Leaf last = Mapper<Leaf>.Map(Json.From("{\"id\":1,\"name\":\"a\",\"id\":2,\"name\":null,\"id\":null}"))!;
 
         Assert.Equal(2, last.Id);
         Assert.Equal("a", last.Name);
@@ -624,14 +627,14 @@ public sealed class JsonReaderParityTests
         const string Text = "{\"id\":1,\"name\":\"a\",\"id\":null,\"name\":\"b\",\"name\":null}";
 
         // From the reader a null never replaces a value read earlier.
-        Leaf forward = JsonSource.Default.Read<Leaf>(Text)!;
+        Leaf forward = Mapper<Leaf>.Map(Json.From(Text))!;
 
         Assert.Equal(1, forward.Id);
         Assert.Equal("b", forward.Name);
 
         // In a document the last occurrence decides, and a null there means the member is missing.
         using JsonDocument document = JsonDocument.Parse(Text);
-        Leaf parsed = JsonSource.Default.Map<Leaf>(document.RootElement)!;
+        Leaf parsed = Mapper<Leaf>.Map(JsonSource.Default.Item(document.RootElement))!;
 
         Assert.Equal(0, parsed.Id);
         Assert.Null(parsed.Name);

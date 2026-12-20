@@ -29,6 +29,17 @@ between. A bulk insert turns that round: `ObjectReader<T>` presents objects as
 a reader, and one reader per destination column converts each value to the
 column's type with the same compiled conversions a query uses.
 
+An input (`Json.From`, `Csv.File`, `source.Items`) is one more source kind,
+`InputKind`: `Mapper<T>.Map(input)` calls the member of `IInput` that has the
+same name, through a method made for the input's own type, so that a struct is
+not boxed and nothing is allocated for the call that a direct read would not
+allocate. An output goes the other way round: `Mapper.Write` finds, for the
+type of the item and the shape of the output (its writer, name and result
+types), the calls that write it, made once and kept; the output makes or takes
+the writer, and the item is written to it through the method of the target.
+The loop that hands objects out one at a time (`ItemStream`, `Streams`) is
+one for readers, sequences and inputs.
+
 So a rule is written once and holds for rows, objects, dictionaries and
 queries, and a new source works with everything the engine already does.
 Folding many items into fewer objects is such a rule: written once, it
@@ -198,9 +209,12 @@ call ends, so references and cycles retain their meaning.
 ## The JSON source and the proof project
 
 JSON is a [source](sources.md) and a [target](targets.md) of the library's own
-(`JsonSource` and `JsonTarget`, in `IsomerAce/Json/`), written on the
-public API that is open to a caller and nothing else. Two things hold that to
-account.
+(`JsonSource` and `JsonTarget`, in `IsomerAce/Json/`), and the input and the
+outputs that `Json.From` and `Json.ToText`, `ToUtf8` and `To` give (`JsonInput`
+and `JsonOutputs`, in the same folder), written on the public API that is open
+to a caller and nothing else: the [input](sources.md#an-input-of-your-own) and
+[output](targets.md#an-output-of-your-own) contracts are those a caller uses.
+Two things hold that to account.
 
 **The proof project.** `IsomerAce.PublicApiProof` is a class library
 for .NET 10 that compiles the very same files, linked and not copied, against
@@ -285,6 +299,62 @@ evaluation stack of a value step is not empty), name a failing element by its
 index or key and dispose the enumerator in a `finally`. Writing an item through a
 target asks `IsNull` in `PlanEmitter.EmitNullItem`, after the test for a null
 reference, only for a source that overrides it.
+
+## Deep copies
+
+`Mapper<T>.DeepCopy` ([deep copies](copying.md)) runs on a list, never on the call stack,
+so a graph of any depth is copied in time linear in its number of objects.
+`DeepCopier` is a struct on the stack of the call, passed on by reference, that
+maps each original object to its copy by reference; its entries lie in the order
+they were added, and a cursor walks them. On .NET 8 and later the first 16 entries
+are inline arrays in the copier itself, looked up by comparing references one by
+one; past them, or where a dictionary or set waits to be filled, the entries move
+to a `DeepTable`, written by hand, that hashes (`RuntimeHelpers.GetHashCode` and
+`ReferenceEquals`). A small graph is so copied without hashing and without
+writes to an array on the heap that the collector would track. To copy a
+reference, a copy of it is looked up; an object not met before gets its shell
+and an entry, and nothing is followed then. The shell is the copy before its
+references are followed: the fields that are followed are null in it, or still
+point at the originals where `MemberwiseClone` made it. The loop takes the entries in order and completes each by the compiled
+method of its class, which reads each field that can hold something copied from
+the original, copies it by the same rule and writes it to the copy; a struct with
+references in it is completed where it lies, by address. Where a field's declared
+class is one whose shell is emitted code and the object is of exactly that class,
+the method looks it up and makes its shell in place, with no call through its plan;
+such an object reached from the one being completed is completed in place too, and
+what it refers to gets shells and entries only, so that this goes one level deep. A `Dictionary<,>` or `HashSet<>` is a new empty one,
+sized for the entries of the original, with the original's comparer or, where
+that is not passed on, its copy. It is filled at once where its keys and its
+comparer are passed on, and otherwise when the loop has no entry left, so that a
+key is hashed when its copy and the comparer's copy are complete; these fills run
+from the last noted to the first, so a collection reached through the keys of
+another is filled before it.
+
+A class has one plan, found by its `Type` in the registry: whether its objects
+are passed on, how its shell is made, and its completion. The completion is
+emitted by `DeepEmitter` as a `DynamicMethod` with `skipVisibility`, on first
+use and under the registry's lock; making a plan compiles nothing (the struct
+completion that a dictionary or set needs for its keys or values is compiled on
+first use too), so a class that contains itself takes the plan object it already
+has as a constant. Where a `Mapper.CopyWith` function is registered, its copy can be of
+another class than the original, so each place a copy is written to checks that
+it can hold it. Where a
+field's declared class is sealed the method holds the plan of that class; for any
+other slot it holds a `DeepSite`, which compares the class of the object with the
+classes the slot has held (the first, then up to eight more) before asking the
+registry. A field that holds only numbers, strings or other things passed on is
+not touched. The shell of an object is made without its constructor: by a method
+emitted per class (`GetUninitializedObject` and a copy of the fields that are not
+followed) on .NET 10, by `MemberwiseClone` on .NET 8 and .NET Standard 2.0; a
+one-dimensional array is a new array, with a block copy where its elements are not
+followed.
+
+`Mapper.ShareOnCopy` and `Mapper.CopyWith` make a new `DeepRegistry` with the registration added,
+so the plans of the old one are dropped, and the copy that has begun keeps the
+registry it began with. One `DeepTable` is kept per thread, taken out of the thread's
+slot while a copy runs so that a copy begun by a function of yours or by a key's
+`GetHashCode` has a table of its own, cleared in a `finally`, and not kept when it
+has grown past 32,768 entries.
 
 ## The builds
 

@@ -1,7 +1,7 @@
 namespace IsomerAce;
 
 /// <summary>
-/// The value a mapping call was made with (<c>Mapper&lt;S, T&gt;.With(value)</c>),
+/// The value a mapping call was made with (<c>Mapper&lt;T&gt;.With(value)</c>),
 /// for the functions that ask for one.
 /// </summary>
 /// <remarks>

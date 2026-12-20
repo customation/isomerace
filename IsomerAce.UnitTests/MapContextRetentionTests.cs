@@ -35,21 +35,21 @@ public sealed class MapContextRetentionTests
 
         if (fail)
         {
-            Assert.Throws<IOException>(() => Mapper<Item, Result>.MapAll(Items()));
+            Assert.Throws<IOException>(() => Mapper<Result>.MapAll(Items()));
         }
         else
         {
-            List<Result> result = Mapper<Item, Result>.MapAll(Items());
+            List<Result> result = Mapper<Result>.MapAll(Items());
             Assert.Same(result[0], result[result.Count - 1]);
         }
 
         Assert.Null(Made.GetValue(null));
-        Result next = Mapper<Item, Result>.Map(shared);
+        Result next = Mapper<Result>.Map(shared);
         Assert.Equal(42, next.Id);
         object? small = Made.GetValue(null);
         Assert.NotNull(small);
         Assert.Empty((IDictionary)small!);
-        Assert.NotSame(next, Mapper<Item, Result>.Map(shared));
+        Assert.NotSame(next, Mapper<Result>.Map(shared));
         Assert.Same(small, Made.GetValue(null));
     }
 }

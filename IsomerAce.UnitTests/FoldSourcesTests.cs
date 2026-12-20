@@ -306,7 +306,7 @@ public sealed class FoldSourcesTests
         List<FlatRecordStruct> rows = [.. Raw.Select(raw => new FlatRecordStruct(raw.Id, raw.Customer, raw.LinesId, raw.LinesProduct))];
 
         AssertSample(Mapper<Order>.MapAll(rows));
-        AssertSample(Mapper<FlatRecordStruct, Order>.MapAll(rows));
+        AssertSample(Mapper<Order>.MapAll(rows));
     }
 
     [Fact]
@@ -403,7 +403,7 @@ public sealed class FoldSourcesTests
         List<FlatRow?> list = [null, rows[0], null, rows[1], rows[2], rows[3], null];
 
         AssertSample(Mapper<Order>.MapAll(list));
-        AssertSample(Mapper<FlatRow, Order>.MapAll(list!));
+        AssertSample(Mapper<Order>.MapAll(list!));
     }
 
     [Fact]
@@ -573,8 +573,8 @@ public sealed class FoldSourcesTests
         AssertSample(Mapper<Order>.MapAll(array.ToList()));
         AssertSample(Mapper<Order>.MapAll(Stream()));
         AssertSample(Mapper<Order>.MapAll(array.Where(row => row.Id > 0)));
-        AssertSample(Mapper<FlatRow, Order>.MapAll(array));
-        AssertSample(Mapper<FlatRow, Order>.MapAll(Stream()));
+        AssertSample(Mapper<Order>.MapAll(array));
+        AssertSample(Mapper<Order>.MapAll(Stream()));
         AssertSample(Mapper<Order>.MapAll(new LinkedList<FlatRow>(array)));
     }
 
@@ -622,9 +622,9 @@ public sealed class FoldSourcesTests
         Assert.Equal(["nut"], order.Lines.Select(line => line.Product));
         Assert.Equal(4, order.Lines[0].Quantity);
 
-        Assert.Equal([12], LineIds(Mapper<FlatRow, Order>.Map(rows[1])));
+        Assert.Equal([12], LineIds(Mapper<Order>.Map<FlatRow>(rows[1])));
         Assert.Empty(Mapper<Order>.Map(rows[3]).Lines);
-        Assert.Null(Mapper<FlatRow, Order>.Map(null!));
+        Assert.Null(Mapper<Order>.Map<FlatRow>(null!));
     }
 
     [Fact]
@@ -642,7 +642,7 @@ public sealed class FoldSourcesTests
         Assert.Equal([500], LineIds(existing));
 
         Order empty = new();
-        Mapper<FlatRow, Order>.Map(rows[1], empty);
+        Mapper<Order>.Map<FlatRow>(rows[1], empty);
         Assert.Equal(2, empty.Id);
         Assert.Empty(empty.Lines);
     }
@@ -805,7 +805,7 @@ public sealed class FoldSourcesTests
     [Fact]
     public void TheDictionaryPairThatNamesBothTypesFoldsToo()
     {
-        AssertSample(Mapper<Dictionary<string, object?>, Order>.MapAll(SampleDictionaries()));
+        AssertSample(Mapper<Order>.MapAll(SampleDictionaries()));
         AssertSample(Mapper<Order>.MapAll(SampleDictionaries().ToArray()));
         AssertSample(Mapper<Order>.MapAll(SampleDictionaries().Where(row => row.Count > 0)));
     }
@@ -1004,7 +1004,7 @@ public sealed class FoldSourcesTests
     {
         List<Dictionary<string, object?>?> rows = [null, .. SampleDictionaries().Take(2), null, .. SampleDictionaries().Skip(2)];
 
-        AssertSample(Mapper<Dictionary<string, object?>, Order>.MapAll(rows!));
+        AssertSample(Mapper<Order>.MapAll(rows!));
         AssertSample(Mapper<Order>.MapAll(rows));
     }
 
@@ -1115,7 +1115,7 @@ public sealed class FoldSourcesTests
         Assert.Equal((1, "Ada"), (order.Id, order.Customer));
         Assert.Empty(order.Lines);
 
-        Order same = Mapper<Dictionary<string, object?>, Order>.Map(Row(("Id", 2), ("LinesId", 11)));
+        Order same = Mapper<Order>.Map<Dictionary<string, object?>>(Row(("Id", 2), ("LinesId", 11)));
         Assert.Equal(2, same.Id);
         Assert.Empty(same.Lines);
     }
@@ -1180,7 +1180,7 @@ public sealed class FoldSourcesTests
         Assert.Equal((1, "Ada"), (order.Id, order.Customer));
         Assert.Equal([10], LineIds(order));
         Assert.Equal(["nut"], order.Lines.Select(line => line.Product));
-        Assert.Equal([10], LineIds(Mapper<OrderWithLineDtos, Order>.Map(source)));
+        Assert.Equal([10], LineIds(Mapper<Order>.Map(source)));
     }
 
     [Fact]
@@ -1189,7 +1189,7 @@ public sealed class FoldSourcesTests
         foreach (List<Order> orders in new[]
         {
             Mapper<Order>.MapAll(SameIdTwice()),
-            Mapper<OrderWithLineDtos, Order>.MapAll(SameIdTwice()),
+            Mapper<Order>.MapAll(SameIdTwice()),
             Mapper<Order>.MapAll(SameIdTwice().ToArray()),
         })
         {
@@ -1456,7 +1456,7 @@ public sealed class FoldSourcesTests
     [Fact]
     public void ACollectionMemberWhoseElementsCouldFoldIsStillMappedElementByElement()
     {
-        NOrderDto dto = Mapper<NOrder, NOrderDto>.Map(NestedOrder(1));
+        NOrderDto dto = Mapper<NOrderDto>.Map<NOrder>(NestedOrder(1));
 
         // Three lines, not two: the two with Id 10 are not merged, each holds the one note of its own row.
         Assert.Equal([10, 10, 11], dto.Lines.Select(line => line.Id));

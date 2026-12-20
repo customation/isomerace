@@ -98,10 +98,10 @@ public sealed class JsonTarget : Target<Utf8JsonWriter, JsonEncodedText>
     }
 
     /// <summary>One item as JSON.</summary>
-    public string Json<TSource>(TSource item) => Text(writer => Write(item, writer));
+    public string Json<TSource>(TSource item) => Text(writer => Mapper.Write(item, To(writer)));
 
     /// <summary>Every item of a sequence as JSON.</summary>
-    public string JsonAll<TSource>(TSource items) => Text(writer => WriteAll(items, writer));
+    public string JsonAll<TSource>(TSource items) => Text(writer => Mapper.WriteAll(items, To(writer)));
 }
 
 /// <summary>A line of a file, as the CSV target of the tests writes it.</summary>
@@ -140,7 +140,7 @@ public sealed class CsvTarget : Target<CsvLine, string>
     public string Lines<TSource>(TSource item)
     {
         CsvLine line = new();
-        Write(item, line);
+        Mapper.Write(item, To(line));
         return line.ToString();
     }
 
@@ -148,7 +148,7 @@ public sealed class CsvTarget : Target<CsvLine, string>
     public string LinesOfAll<TSource>(TSource items)
     {
         CsvLine line = new();
-        WriteAll(items, line);
+        Mapper.WriteAll(items, To(line));
         return line.ToString();
     }
 }
@@ -205,7 +205,7 @@ public sealed class DictionaryTarget : Target<Cursor, string>
     public object? Made<TSource>(TSource item)
     {
         Cursor cursor = new();
-        Write(item, cursor);
+        Mapper.Write(item, To(cursor));
         return cursor.Result;
     }
 }
@@ -270,7 +270,7 @@ public sealed class ChosenTarget : Target<StringBuilder, string>
     public string Text<TSource>(TSource item)
     {
         StringBuilder writer = new();
-        Write(item, writer);
+        Mapper.Write(item, To(writer));
         return writer.ToString();
     }
 }

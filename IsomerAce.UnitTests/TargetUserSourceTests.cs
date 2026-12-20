@@ -56,7 +56,7 @@ public sealed class TargetUserSourceTests
         NamedFixedSource source = new(Layout);
         JsonTarget target = new();
 
-        Assert.Equal("{\"Id\":\"42\",\"Name\":\"Ada\",\"Born\":\"1815-12-10\"}", JsonTarget.Text(writer => source.Write(Ada, writer, target)));
+        Assert.Equal("{\"Id\":\"42\",\"Name\":\"Ada\",\"Born\":\"1815-12-10\"}", JsonTarget.Text(writer => Mapper.Write(source.Item(Ada), target.To(writer))));
     }
 
     [Fact]
@@ -65,7 +65,7 @@ public sealed class TargetUserSourceTests
         NamedFixedSource source = new(Layout);
         JsonTarget target = new();
 
-        Assert.Equal("{\"Id\":\"43\",\"Name\":null,\"Born\":\"1900-01-02\"}", JsonTarget.Text(writer => source.Write(Blank, writer, target)));
+        Assert.Equal("{\"Id\":\"43\",\"Name\":null,\"Born\":\"1900-01-02\"}", JsonTarget.Text(writer => Mapper.Write(source.Item(Blank), target.To(writer))));
     }
 
     [Fact]
@@ -75,8 +75,8 @@ public sealed class TargetUserSourceTests
         CsvTarget target = new();
         CsvLine line = new();
 
-        source.Write(Ada, line, target);
-        source.Write(Blank, line, target);
+        Mapper.Write(source.Item(Ada), target.To(line));
+        Mapper.Write(source.Item(Blank), target.To(line));
 
         Assert.Equal("42,Ada,1815-12-10\n43,,1900-01-02\n", line.ToString());
     }
@@ -89,7 +89,7 @@ public sealed class TargetUserSourceTests
 
         Assert.Equal(
             "[{\"Id\":\"42\",\"Name\":\"Ada\",\"Born\":\"1815-12-10\"},{\"Id\":\"43\",\"Name\":null,\"Born\":\"1900-01-02\"}]",
-            JsonTarget.Text(writer => source.WriteAll([Ada, Blank], writer, target)));
+            JsonTarget.Text(writer => Mapper.WriteAll(source.Items([Ada, Blank]), target.To(writer))));
     }
 
     [Fact]
@@ -99,7 +99,7 @@ public sealed class TargetUserSourceTests
         CsvTarget target = new();
         CsvLine line = new();
 
-        source.WriteAll([Ada, Blank], line, target);
+        Mapper.WriteAll(source.Items([Ada, Blank]), target.To(line));
 
         Assert.Equal("42,Ada,1815-12-10\n43,,1900-01-02\n", line.ToString());
     }
@@ -107,7 +107,7 @@ public sealed class TargetUserSourceTests
     [Fact]
     public void ManyItemsAreRefusedWithoutThem()
     {
-        Assert.Throws<ArgumentNullException>(() => new NamedFixedSource(Layout).WriteAll(null!, new CsvLine(), new CsvTarget()));
+        Assert.Throws<ArgumentNullException>(() => Mapper.WriteAll(new NamedFixedSource(Layout).Items(null!), new CsvTarget().To(new CsvLine())));
     }
 
     [Fact]
@@ -185,7 +185,7 @@ public sealed class TargetUserSourceTests
     {
         BrokenSource source = new();
 
-        ArgumentException error = Assert.Throws<ArgumentException>(() => source.Write("x", new CsvLine(), new CsvTarget()));
+        ArgumentException error = Assert.Throws<ArgumentException>(() => Mapper.Write(source.Item("x"), new CsvTarget().To(new CsvLine())));
 
         Assert.Equal("line 7: Field 'Boom' could not be written as 'Boom'", error.Message);
         Assert.IsType<FormatException>(error.InnerException);
@@ -204,7 +204,7 @@ public sealed class TargetUserSourceTests
     public void TheDefaultFailureIsADataException()
     {
         System.Data.DataException error = Assert.Throws<System.Data.DataException>(
-            () => new DefaultFailureSource().Write("x", new CsvLine(), new CsvTarget()));
+            () => Mapper.Write(new DefaultFailureSource().Item("x"), new CsvTarget().To(new CsvLine())));
 
         Assert.Equal("Field 'Boom' could not be written as 'Boom': not readable", error.Message);
     }
@@ -251,7 +251,7 @@ public sealed class TargetUserSourceTests
 
     static TargetUserSourceTests()
     {
-        MapperSources.Add(new EntrySource());
+        Mapper.AddSource(new EntrySource());
     }
 
     [Fact]
@@ -319,7 +319,7 @@ public sealed class TargetUserSourceTests
 
         Assert.Equal(
             "{\"Text\":\"a\",\"Inner\":{\"Text\":\"b\",\"Inner\":{\"Text\":\"c\",\"Inner\":null}}}",
-            JsonTarget.Text(writer => source.Write(cell, writer, target)));
+            JsonTarget.Text(writer => Mapper.Write(source.Item(cell), target.To(writer))));
     }
 
     [Fact]
@@ -329,7 +329,7 @@ public sealed class TargetUserSourceTests
         DictionaryTarget target = new();
         Cursor cursor = new();
 
-        source.Write(Ada, cursor, target);
+        Mapper.Write(source.Item(Ada), target.To(cursor));
 
         Dictionary<string, object?> made = (Dictionary<string, object?>)cursor.Result!;
 
@@ -344,7 +344,7 @@ public sealed class TargetUserSourceTests
         NamedFixedSource source = new(Layout);
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(
-            () => source.Write(Ada, new System.Text.StringBuilder(), new ChosenTarget("int")));
+            () => Mapper.Write(source.Item(Ada), new ChosenTarget("int").To(new System.Text.StringBuilder())));
 
         Assert.Contains("cannot be written by ChosenTarget: it has no Put for String", error.Message);
     }

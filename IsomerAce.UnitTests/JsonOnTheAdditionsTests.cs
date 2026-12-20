@@ -127,10 +127,10 @@ public sealed class JsonOnTheAdditionsTests
     [Fact]
     public void ANullElementOfACollectionOfObjectsIsNull()
     {
-        List<Rec?> list = Json.Read<List<Rec?>>("""[null,{"id":1}]""")!;
-        Rec?[] array = Json.Read<Rec?[]>("""[{"id":2},null]""")!;
-        HashSet<Rec?> set = Json.Read<HashSet<Rec?>>("""[null,{"id":3}]""")!;
-        Holder holder = Json.Read<Holder>("""{"recs":[null,{"id":4}],"array":[null],"set":[null],"map":{"a":null,"b":{"id":5}}}""")!;
+        List<Rec?> list = Mapper<List<Rec?>>.Map(Json.From("""[null,{"id":1}]"""))!;
+        Rec?[] array = Mapper<Rec?[]>.Map(Json.From("""[{"id":2},null]"""))!;
+        HashSet<Rec?> set = Mapper<HashSet<Rec?>>.Map(Json.From("""[null,{"id":3}]"""))!;
+        Holder holder = Mapper<Holder>.Map(Json.From("""{"recs":[null,{"id":4}],"array":[null],"set":[null],"map":{"a":null,"b":{"id":5}}}"""))!;
 
         Assert.Null(list[0]);
         Assert.Equal(1, list[1]!.Id);
@@ -148,29 +148,29 @@ public sealed class JsonOnTheAdditionsTests
     [Fact]
     public void AJsonNullIsNullWhereTheTypeHasOneAndAMemberIsLeftAsItWas()
     {
-        Points points = Json.Read<Points>("""{"maybe":null,"many":[null,{"x":2}]}""")!;
+        Points points = Mapper<Points>.Map(Json.From("""{"maybe":null,"many":[null,{"x":2}]}"""))!;
 
         Assert.Null(points.Maybe);
         Assert.Null(points.Many[0]);
         Assert.Equal(2, points.Many[1]!.Value.X);
-        Assert.Null(Json.Read<Rec>("null"));
-        Assert.Null(Json.ReadAll<Rec?>("[null]")[0]);
+        Assert.Null(Mapper<Rec>.Map(Json.From("null")));
+        Assert.Null(Mapper<Rec?>.MapAll(Json.From("[null]"))[0]);
     }
 
     [Fact]
     public void AValueThatIsNoObjectIsRefusedInTheWordsOfTheSourceAndNamedOnce()
     {
-        Assert.Equal("Rec could not be read: A JSON object is wanted, and this is a JSON number.", Failure(() => Json.Read<Rec>("5")).Message);
-        Assert.Equal("Rec could not be read: A JSON object is wanted, and this is a JSON array.", Failure(() => Json.ReadAll<Rec>("[[1]]")).Message);
+        Assert.Equal("Rec could not be read: A JSON object is wanted, and this is a JSON number.", Failure(() => Mapper<Rec>.Map(Json.From("5"))).Message);
+        Assert.Equal("Rec could not be read: A JSON object is wanted, and this is a JSON array.", Failure(() => Mapper<Rec>.MapAll(Json.From("[[1]]"))).Message);
         Assert.Equal(
             "Property 'rec' could not be read into Holder.Rec (Rec): A JSON object is wanted, and this is a JSON number.",
-            Failure(() => Json.Read<Holder>("""{"rec":5}""")).Message);
+            Failure(() => Mapper<Holder>.Map(Json.From("""{"rec":5}"""))).Message);
         Assert.Equal(
             "Property 'recs' could not be read into Holder.Recs (List`1): The element at index 1 could not be read as Rec: A JSON object is wanted, and this is a JSON string.",
-            Failure(() => Json.Read<Holder>("""{"recs":[{"id":1},"x"]}""")).Message);
+            Failure(() => Mapper<Holder>.Map(Json.From("""{"recs":[{"id":1},"x"]}"""))).Message);
         Assert.Equal(
             "Property 'array' could not be read into Holder.Array (Rec[]): The element at index 0 could not be read as Rec: A JSON object is wanted, and this is a JSON boolean.",
-            Failure(() => Json.Read<Holder>("""{"array":[true]}""")).Message);
+            Failure(() => Mapper<Holder>.Map(Json.From("""{"array":[true]}"""))).Message);
     }
 
     [Fact]
@@ -178,10 +178,10 @@ public sealed class JsonOnTheAdditionsTests
     {
         Assert.Equal(
             "Pt could not be read: A JSON object is wanted, and this is a JSON number.",
-            Failure(() => Json.Read<Pt>("5")).Message);
+            Failure(() => Mapper<Pt>.Map(Json.From("5"))).Message);
         Assert.Equal(
             "Property 'maybe' could not be read into Points.Maybe (Nullable`1): A JSON object is wanted, and this is a JSON string.",
-            Failure(() => Json.Read<Points>("""{"maybe":"x"}""")).Message);
+            Failure(() => Mapper<Points>.Map(Json.From("""{"maybe":"x"}"""))).Message);
     }
 
     [Fact]
@@ -191,17 +191,17 @@ public sealed class JsonOnTheAdditionsTests
 
         Assert.Equal(
             "Rec could not be read: A JSON object is wanted, and this is a JSON array.",
-            Failure(() => JsonSource.Default.Map<Rec>(document.RootElement)).Message);
+            Failure(() => Mapper<Rec>.Map(JsonSource.Default.Item(document.RootElement))).Message);
         Assert.Equal(
             "Rec could not be read: A JSON object is wanted, and this is a JSON number.",
-            Failure(() => JsonSource.Default.MapAll<Rec>(document.RootElement.EnumerateArray()).ToList()).Message);
+            Failure(() => Mapper<Rec>.MapAll(JsonSource.Default.Items(document.RootElement.EnumerateArray())).ToList()).Message);
     }
 
     [Fact]
     public void ARefusedItemIsNotReadFrom()
     {
         // Without the refusal the first property read of a number would throw its own failure, not the source's.
-        DataException failure = Failure(() => Json.Read<Holder>("""{"recs":[5]}"""));
+        DataException failure = Failure(() => Mapper<Holder>.Map(Json.From("""{"recs":[5]}""")));
 
         Assert.DoesNotContain("The requested operation", failure.Message);
     }
@@ -211,17 +211,17 @@ public sealed class JsonOnTheAdditionsTests
     {
         Assert.Equal(
             "Property 'recs' could not be read into Holder.Recs (List`1): A JSON array is wanted, and this is a JSON object.",
-            Failure(() => Json.Read<Holder>("""{"recs":{"id":1}}""")).Message);
+            Failure(() => Mapper<Holder>.Map(Json.From("""{"recs":{"id":1}}"""))).Message);
         Assert.Equal(
             "Property 'map' could not be read into Holder.Map (Dictionary`2): A JSON object is wanted, and this is a JSON array.",
-            Failure(() => Json.Read<Holder>("""{"map":[]}""")).Message);
+            Failure(() => Mapper<Holder>.Map(Json.From("""{"map":[]}"""))).Message);
     }
 
     [Fact]
     public void ElementsOfAnArrayReadAsASequenceOutliveTheirDocument()
     {
-        Dictionary<string, IEnumerable<JsonElement>> entries = Json.Read<Dictionary<string, IEnumerable<JsonElement>>>("""{"a":[{"x":1},{"x":2}],"b":[]}""")!;
-        List<IEnumerable<JsonElement>> nested = Json.Read<List<IEnumerable<JsonElement>>>("""[[1,2],[3]]""")!;
+        Dictionary<string, IEnumerable<JsonElement>> entries = Mapper<Dictionary<string, IEnumerable<JsonElement>>>.Map(Json.From("""{"a":[{"x":1},{"x":2}],"b":[]}"""))!;
+        List<IEnumerable<JsonElement>> nested = Mapper<List<IEnumerable<JsonElement>>>.Map(Json.From("""[[1,2],[3]]"""))!;
 
         GC.Collect();
 
@@ -236,10 +236,10 @@ public sealed class JsonOnTheAdditionsTests
     {
         Assert.Equal(
             "The JSON could not be read into IEnumerable`1: A JSON array is wanted, and this is a JSON object.",
-            Failure(() => Json.Read<IEnumerable<JsonElement>>("""{"a":1}""")).Message);
+            Failure(() => Mapper<IEnumerable<JsonElement>>.Map(Json.From("""{"a":1}"""))).Message);
         Assert.StartsWith(
             "Property 'e' could not be read into ",
-            Failure(() => Json.Read<Views>("""{"e":5}""")).Message);
+            Failure(() => Mapper<Views>.Map(Json.From("""{"e":5}"""))).Message);
     }
 
     public sealed class Views
@@ -282,14 +282,14 @@ public sealed class JsonOnTheAdditionsTests
 
         foreach (Enums model in models)
         {
-            Assert.Equal(JsonSerializer.Serialize(model, EnumNames), names.Text(model));
+            Assert.Equal(JsonSerializer.Serialize(model, EnumNames), Mapper.Write(model, Json.ToText(names)));
         }
 
-        Assert.Equal(JsonSerializer.Serialize((Color)99, EnumNames), names.Text((Color)99));
-        Assert.Equal(JsonSerializer.Serialize(Rights.Read | Rights.Write, EnumNames), names.Text(Rights.Read | Rights.Write));
-        Assert.Equal(JsonSerializer.Serialize(new[] { (Rights)9, Rights.Write }, EnumNames), names.Text(new[] { (Rights)9, Rights.Write }));
-        Assert.Equal(JsonSerializer.Serialize(new Color?[] { null, (Color)3 }, EnumNames), names.Text(new Color?[] { null, (Color)3 }));
-        Assert.Equal("""{"Color":99}""", names.Text(new { Color = (Color)99 }));
+        Assert.Equal(JsonSerializer.Serialize((Color)99, EnumNames), Mapper.Write((Color)99, Json.ToText(names)));
+        Assert.Equal(JsonSerializer.Serialize(Rights.Read | Rights.Write, EnumNames), Mapper.Write(Rights.Read | Rights.Write, Json.ToText(names)));
+        Assert.Equal(JsonSerializer.Serialize(new[] { (Rights)9, Rights.Write }, EnumNames), Mapper.Write(new[] { (Rights)9, Rights.Write }, Json.ToText(names)));
+        Assert.Equal(JsonSerializer.Serialize(new Color?[] { null, (Color)3 }, EnumNames), Mapper.Write(new Color?[] { null, (Color)3 }, Json.ToText(names)));
+        Assert.Equal("""{"Color":99}""", Mapper.Write(new { Color = (Color)99 }, Json.ToText(names)));
     }
 
     [Fact]
@@ -298,7 +298,7 @@ public sealed class JsonOnTheAdditionsTests
         Writing names = new(null, enumNames: true);
         Enums model = new() { Color = Color.Green, Rights = Rights.Read | Rights.Write, Signed = Signed.Low, List = [Rights.Write] };
 
-        Enums back = Json.Read<Enums>(names.Text(model))!;
+        Enums back = Mapper<Enums>.Map(Json.From(Mapper.Write(model, Json.ToText(names))))!;
 
         Assert.Equal(model.Color, back.Color);
         Assert.Equal(model.Rights, back.Rights);
@@ -313,7 +313,7 @@ public sealed class JsonOnTheAdditionsTests
         Writing omit = new(null, omitNulls: true);
         Dictionary<string, object?> model = new() { ["a"] = null, ["b"] = new Dictionary<string, string?> { ["c"] = null }, ["d"] = new[] { 1 } };
 
-        Assert.Equal(JsonSerializer.Serialize(model, whenWritingNull), omit.Text(model));
+        Assert.Equal(JsonSerializer.Serialize(model, whenWritingNull), Mapper.Write(model, Json.ToText(omit)));
     }
 
     [Fact]
@@ -321,7 +321,7 @@ public sealed class JsonOnTheAdditionsTests
     {
         using MemoryStream stream = new();
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Json.WriteAllAsync(Items(new DataTable()), stream));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Mapper.WriteAllAsync(Items(new DataTable()), Json.To(stream)));
 
         Assert.Equal(0, stream.Length);
     }
@@ -332,8 +332,8 @@ public sealed class JsonOnTheAdditionsTests
         using MemoryStream empty = new();
         using MemoryStream objects = new();
 
-        await Json.WriteAllAsync(Items<Rec>(), empty);
-        await Json.WriteAllAsync(Items<object>(new Rec { Id = 1 }, new Holder()), objects);
+        await Mapper.WriteAllAsync(Items<Rec>(), Json.To(empty));
+        await Mapper.WriteAllAsync(Items<object>(new Rec { Id = 1 }, new Holder()), Json.To(objects));
 
         Assert.Equal("[]", System.Text.Encoding.UTF8.GetString(empty.ToArray()));
         Assert.Equal("""[{"Id":1},{"Rec":null,"Recs":[],"Array":[],"Set":[],"Map":null}]""", System.Text.Encoding.UTF8.GetString(objects.ToArray()));
@@ -368,22 +368,22 @@ public sealed class JsonOnTheAdditionsTests
 
         foreach (Rare model in models)
         {
-            Assert.Equal(JsonSerializer.Serialize(model), Writing.Default.Text(model));
-            Assert.Equal(JsonSerializer.Serialize(model, new JsonSerializerOptions(JsonSerializerDefaults.Web)), Writing.Web.Text(model));
+            Assert.Equal(JsonSerializer.Serialize(model), Mapper.Write(model, Json.ToText(Writing.Default)));
+            Assert.Equal(JsonSerializer.Serialize(model, new JsonSerializerOptions(JsonSerializerDefaults.Web)), Mapper.Write(model, Json.ToText(Writing.Web)));
         }
 
-        Assert.Equal(JsonSerializer.Serialize((Half)2.25), Json.Text((Half)2.25));
-        Assert.Equal(JsonSerializer.Serialize(Int128.MaxValue), Json.Text(Int128.MaxValue));
-        Assert.Equal(JsonSerializer.Serialize(UInt128.MaxValue), Json.Text(UInt128.MaxValue));
-        Assert.Equal(JsonSerializer.Serialize(new Half?[] { null, (Half)1 }), Json.Text(new Half?[] { null, (Half)1 }));
+        Assert.Equal(JsonSerializer.Serialize((Half)2.25), Mapper.Write((Half)2.25, Json.ToText()));
+        Assert.Equal(JsonSerializer.Serialize(Int128.MaxValue), Mapper.Write(Int128.MaxValue, Json.ToText()));
+        Assert.Equal(JsonSerializer.Serialize(UInt128.MaxValue), Mapper.Write(UInt128.MaxValue, Json.ToText()));
+        Assert.Equal(JsonSerializer.Serialize(new Half?[] { null, (Half)1 }), Mapper.Write(new Half?[] { null, (Half)1 }, Json.ToText()));
     }
 
     [Fact]
     public void AHalfThatIsNotANumberCannotBeWritten()
     {
-        Assert.Throws<ArgumentException>(() => Json.Text(Half.NaN));
-        Assert.Throws<ArgumentException>(() => Json.Text(new Rare { Half = Half.PositiveInfinity }));
-        Assert.Throws<ArgumentException>(() => Json.Text(new[] { Half.NegativeInfinity }));
+        Assert.Throws<ArgumentException>(() => Mapper.Write(Half.NaN, Json.ToText()));
+        Assert.Throws<ArgumentException>(() => Mapper.Write(new Rare { Half = Half.PositiveInfinity }, Json.ToText()));
+        Assert.Throws<ArgumentException>(() => Mapper.Write(new[] { Half.NegativeInfinity }, Json.ToText()));
     }
 
     [Fact]
@@ -398,7 +398,7 @@ public sealed class JsonOnTheAdditionsTests
             Wides = new Dictionary<string, Int128> { ["a"] = 7 },
         };
 
-        Rare back = Json.Read<Rare>(Json.Text(model))!;
+        Rare back = Mapper<Rare>.Map(Json.From(Mapper.Write(model, Json.ToText())))!;
 
         Assert.Equal(model.Half, back.Half);
         Assert.Equal(model.Wide, back.Wide);

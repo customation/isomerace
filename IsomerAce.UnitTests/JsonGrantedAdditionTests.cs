@@ -105,7 +105,7 @@ public sealed class JsonGrantedAdditionTests
     {
         LineSource source = new(new Log(), Levels);
 
-        Settings settings = source.Map<Settings>("level=high;maybe=low")!;
+        Settings settings = Mapper<Settings>.Map(source.Item("level=high;maybe=low"))!;
 
         Assert.Equal(Level.High, settings.Level);
         Assert.Equal(Level.Low, settings.Maybe);
@@ -117,7 +117,7 @@ public sealed class JsonGrantedAdditionTests
     {
         Log log = new();
 
-        new LineSource(log, Levels).Map<Settings>("maybe=low");
+        Mapper<Settings>.Map(new LineSource(log, Levels).Item("maybe=low"));
 
         // The target itself is asked too, whether the source converts an item to it; a nullable member is asked as its value type only.
         Assert.Equal([typeof(Settings), typeof(Level)], log.Asked.Distinct());
@@ -141,7 +141,7 @@ public sealed class JsonGrantedAdditionTests
             map("level=low;maybe=high;other=low");
         }
 
-        source.Map<Settings>("level=high");
+        Mapper<Settings>.Map(source.Item("level=high"));
         Assert.Equal(asked, log.Asked.Count);
     }
 
@@ -151,7 +151,7 @@ public sealed class JsonGrantedAdditionTests
         Log log = new();
         LineSource source = new(log, Levels);
 
-        Assert.Equal("x", source.Map<string>("x"));
+        Assert.Equal("x", Mapper<string>.Map(source.Item("x")));
         Assert.Empty(log.Asked);
     }
 
@@ -162,7 +162,7 @@ public sealed class JsonGrantedAdditionTests
 
         ExactSource source = new(log);
 
-        Assert.Equal(Level.Low, source.Map<Settings>("level=high")!.Level);
+        Assert.Equal(Level.Low, Mapper<Settings>.Map(source.Item("level=high"))!.Level);
         Assert.DoesNotContain(typeof(Level), log.Asked);
     }
 
@@ -187,7 +187,7 @@ public sealed class JsonGrantedAdditionTests
             : wanted == typeof(Level) ? new Func<string, Level>(static text => Enum.Parse<Level>(text, false))
             : null);
 
-        Holder holder = source.Map<Holder>("where=oslo;levels=Low,High;level=High")!;
+        Holder holder = Mapper<Holder>.Map(source.Item("where=oslo;levels=Low,High;level=High"))!;
 
         Assert.Equal("OSLO", holder.Where!.City);
         Assert.Equal([Level.Low, Level.High], holder.Levels);
@@ -201,11 +201,11 @@ public sealed class JsonGrantedAdditionTests
         LineSource source = new(log, static _ => null);
 
         // A number is read from the text by the engine, as a type it has a conversion from text for.
-        Assert.Equal(12L, source.Map<NumberHolder>("number=12")!.Number);
+        Assert.Equal(12L, Mapper<NumberHolder>.Map(source.Item("number=12"))!.Number);
         Assert.Contains(typeof(long), log.Asked);
 
         // A nested object is mapped by the source's own method (rule 4): the item is the line again, with no value of its own.
-        Assert.NotNull(source.Map<PlaceHolder>("where=city")!.Where);
+        Assert.NotNull(Mapper<PlaceHolder>.Map(source.Item("where=city"))!.Where);
     }
 
     [Fact]
@@ -246,7 +246,7 @@ public sealed class JsonGrantedAdditionTests
         List<string> order = [];
         TwoSource source = new(order);
 
-        NumberHolder holder = source.Map<NumberHolder>("number=5")!;
+        NumberHolder holder = Mapper<NumberHolder>.Map(source.Item("number=5"))!;
 
         Assert.Equal(1005L, holder.Number);
         Assert.Equal(["first int64", "second int64"], order.Where(entry => entry.EndsWith("int64", StringComparison.Ordinal)));
@@ -283,7 +283,7 @@ public sealed class JsonGrantedAdditionTests
         Log log = new();
         IntSource source = new(log);
 
-        Assert.Equal(7, source.Map<Counter>("count=7")!.Count);
+        Assert.Equal(7, Mapper<Counter>.Map(source.Item("count=7"))!.Count);
         Assert.Empty(log.Asked);
     }
 
@@ -358,7 +358,7 @@ public sealed class JsonGrantedAdditionTests
     [Fact]
     public void ARegisteredSourceUsesItsOpenConversionsToo()
     {
-        MapperSources.Add(new NoteSource());
+        Mapper.AddSource(new NoteSource());
 
         Settings settings = Mapper<Settings>.Map(new Note("high"))!;
 
@@ -366,7 +366,7 @@ public sealed class JsonGrantedAdditionTests
         Assert.Equal(Level.High, settings.Level);
         Assert.Equal(Level.High, settings.Maybe);
         Assert.Equal("high", Mapper<NoteSummary>.Map(new Note("high"))!.Words);
-        Assert.Equal(Level.High, new NoteSource().Map<LevelOfText>(new Note("high"))!.Text);
+        Assert.Equal(Level.High, Mapper<LevelOfText>.Map(new NoteSource().Item(new Note("high")))!.Text);
     }
 
     public sealed class LevelOfText
@@ -377,7 +377,7 @@ public sealed class JsonGrantedAdditionTests
     [Fact]
     public void ARegisteredSourceMapsAnEnumByNameThroughMapper()
     {
-        MapperSources.Add(new NoteSource());
+        Mapper.AddSource(new NoteSource());
 
         Assert.Equal(Level.Low, Mapper<LevelOfText>.Map(new Note("low"))!.Text);
         Assert.Equal([Level.Low, Level.High], Mapper<LevelOfText>.MapAll(new List<Note> { new("low"), new("high") }).Select(item => item.Text));
@@ -391,11 +391,11 @@ public sealed class JsonGrantedAdditionTests
             ? Delegate.CreateDelegate(typeof(Func<string, Level>), typeof(JsonGrantedAdditionTests).GetMethod(nameof(Parse), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!)
             : null);
 
-        LevelHolder holder = source.Map<LevelHolder>("level=high;inner=x")!;
+        LevelHolder holder = Mapper<LevelHolder>.Map(source.Item("level=high;inner=x"))!;
 
         Assert.Equal(Level.High, holder.Level);
         Assert.NotNull(holder.Inner);
-        Assert.Equal(Level.Low, source.Map<Settings>("level=low")!.Level);
+        Assert.Equal(Level.Low, Mapper<Settings>.Map(source.Item("level=low"))!.Level);
     }
 
     private static Level Parse(string text) => Enum.Parse<Level>(text, ignoreCase: true);
@@ -425,11 +425,11 @@ public sealed class JsonGrantedAdditionTests
         Dictionary<string, int> keys = Keys(5000);
 
         List<string> first = [];
-        target.Write(keys, first);
+        Mapper.Write(keys, target.To(first));
         int afterFirst = calls;
 
         List<string> second = [];
-        target.Write(keys, second);
+        Mapper.Write(keys, target.To(second));
 
         Assert.Equal(Enumerable.Range(0, 5000).Select(number => $"key{number}={number}"), first);
         Assert.Equal(first, second);
@@ -448,7 +448,7 @@ public sealed class JsonGrantedAdditionTests
 
         for (int i = 0; i < 3; i++)
         {
-            target.Write(keys, []);
+            Mapper.Write(keys, target.To([]));
         }
 
         Assert.Equal(100, calls);
@@ -460,8 +460,8 @@ public sealed class JsonGrantedAdditionTests
         CountingTarget target = new(() => { });
         List<string> writer = [];
 
-        target.Write(Keys(1024), writer);
-        target.Write(new Dictionary<string, int> { ["late"] = 1, ["key3"] = 2 }, writer);
+        Mapper.Write(Keys(1024), target.To(writer));
+        Mapper.Write(new Dictionary<string, int> { ["late"] = 1, ["key3"] = 2 }, target.To(writer));
 
         Assert.Equal(["late=1", "key3=2"], writer.Skip(1024));
     }
@@ -476,7 +476,7 @@ public sealed class JsonGrantedAdditionTests
         string[] results = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() =>
         {
             List<string> writer = [];
-            target.Write(keys, writer);
+            Mapper.Write(keys, target.To(writer));
             return string.Join(",", writer);
         })));
 

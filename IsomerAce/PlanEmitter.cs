@@ -755,12 +755,12 @@ internal static partial class PlanEmitter
                 {
                     _il.Emit(OpCodes.Ldarg_2);
                     _il.Emit(OpCodes.Castclass, derivedTarget);
-                    _il.Emit(OpCodes.Call, pair.GetMethod("Map", [derivedSource, derivedTarget])!);
+                    _il.Emit(OpCodes.Call, pair.GetMethod("Map", BindingFlags.NonPublic | BindingFlags.Static, null, [derivedSource, derivedTarget], null)!);
                     _il.Emit(OpCodes.Pop);
                 }
                 else
                 {
-                    _il.Emit(OpCodes.Call, pair.GetMethod("Map", [derivedSource])!);
+                    _il.Emit(OpCodes.Call, pair.GetMethod("Map", BindingFlags.NonPublic | BindingFlags.Static, null, [derivedSource], null)!);
                 }
 
                 _il.Emit(OpCodes.Ret);

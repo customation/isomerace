@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 
 namespace IsomerAce;
@@ -206,38 +207,38 @@ internal sealed class WriteTable<TWriter, TName>
 
     /// <summary>
     /// The method that writes every item a <typeparamref name="TSource"/>
-    /// holds, as a collection without a name: made once, and kept.
+    /// holds, as a collection without a name, and gives how many there were: made once, and kept.
     /// </summary>
     /// <exception cref="InvalidOperationException">The source is one item.</exception>
-    public Action<TSource, TWriter> Many<TSource>()
+    public Func<TSource, TWriter, long> Many<TSource>()
     {
         if (_many.TryGetValue(typeof(TSource), out Delegate? made))
         {
-            return (Action<TSource, TWriter>)made;
+            return (Func<TSource, TWriter, long>)made;
         }
 
         lock (_gate)
         {
             if (_many.TryGetValue(typeof(TSource), out made))
             {
-                return (Action<TSource, TWriter>)made;
+                return (Func<TSource, TWriter, long>)made;
             }
 
             Writes.Fix();
-            Action<TSource, TWriter> many = MakeMany<TSource>();
+            Func<TSource, TWriter, long> many = MakeMany<TSource>();
             _many[typeof(TSource)] = many;
             return many;
         }
     }
 
-    private Action<TSource, TWriter> MakeMany<TSource>()
+    private Func<TSource, TWriter, long> MakeMany<TSource>()
     {
         Type type = typeof(TSource);
 
         if (type == typeof(object))
         {
-            Action<object, TWriter> byClass = (value, writer) => Runtime(ClassOf(value)).All(value, writer);
-            return (Action<TSource, TWriter>)(object)byClass;
+            Func<object, TWriter, long> byClass = (value, writer) => Runtime(ClassOf(value)).All(value, writer);
+            return (Func<TSource, TWriter, long>)(object)byClass;
         }
 
         if (!IsSource(type) && SourceKinds.Find(type) is { } kind)
@@ -253,34 +254,74 @@ internal sealed class WriteTable<TWriter, TName>
         if (CollectionMaps.ElementType(type) is not { } element)
         {
             // A sequence that does not say what it holds: each element as the class it is.
-            Action<IEnumerable, TWriter> each = (items, writer) =>
+            Func<IEnumerable, TWriter, long> each = (items, writer) =>
             {
                 BeginItems(writer);
+                long count = 0;
 
                 foreach (object? item in items)
                 {
                     WriteElement(item, writer);
+                    count++;
                 }
 
                 EndItems(writer);
+                return count;
             };
 
-            return (Action<TSource, TWriter>)(object)each;
+            return (Func<TSource, TWriter, long>)(object)each;
         }
 
         // Elements of a kind are usually of one shape; the kind remembers it for the length of the call.
-        return element != typeof(object) && !IsSource(element) && SourceKinds.Find(element) is { } elementKind
-            ? (Action<TSource, TWriter>)typeof(WriteTable<TWriter, TName>).GetMethod(nameof(OfKind), BindingFlags.NonPublic | BindingFlags.Instance)!
-                .MakeGenericMethod(type, element).Invoke(this, [elementKind])!
-            : ((WriterMethod<Action<TSource, TWriter>>)Method(type, named: false)).Method!;
+        string method = element != typeof(object) && !IsSource(element) && SourceKinds.Find(element) is not null ? nameof(OfKind) : nameof(Counted);
+
+        try
+        {
+            return (Func<TSource, TWriter, long>)typeof(WriteTable<TWriter, TName>).GetMethod(method, BindingFlags.NonPublic | BindingFlags.Instance)!
+                .MakeGenericMethod(type, element).Invoke(this, null)!;
+        }
+        catch (TargetInvocationException wrapped) when (wrapped.InnerException != null)
+        {
+            // What the planning of the type refuses is let through as it is, not as the wrapper of a reflected call.
+            ExceptionDispatchInfo.Capture(wrapped.InnerException).Throw();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// A sequence through the method compiled for its type, and how many elements it held: counted
+    /// without a second enumeration where the sequence knows its count, else as its elements pass.
+    /// </summary>
+    private Func<TSource, TWriter, long> Counted<TSource, TElement>() where TSource : IEnumerable<TElement>
+    {
+        Action<TSource, TWriter> write = ((WriterMethod<Action<TSource, TWriter>>)Method(typeof(TSource), named: false)).Method!;
+        Action<IEnumerable<TElement>, TWriter>? passing = null;
+
+        return (items, writer) =>
+        {
+            if (items.TryGetNonEnumeratedCount(out int count))
+            {
+                write(items, writer);
+                return count;
+            }
+
+            passing ??= ((WriterMethod<Action<IEnumerable<TElement>, TWriter>>)Method(typeof(IEnumerable<TElement>), named: false)).Method!;
+            CountingSequence<TElement> counted = new(items);
+            passing(counted, writer);
+            return counted.Count;
+        };
     }
 
     /// <summary>Every element of a sequence whose elements are of a kind, each written by the kind's method for the call.</summary>
-    private Action<TSource, TWriter> OfKind<TSource, TElement>(SourceKind kind)
-        => (items, writer) =>
+    private Func<TSource, TWriter, long> OfKind<TSource, TElement>() where TSource : IEnumerable<TElement>
+    {
+        SourceKind kind = SourceKinds.Find(typeof(TElement))!;
+
+        return (items, writer) =>
         {
             Action<TElement, TWriter> write = kind.WriteSession<TElement, TWriter, TName>(this) ?? throw WriteKinds.HoldsMany(kind.Name);
             BeginItems(writer);
+            long count = 0;
 
             switch (items)
             {
@@ -290,6 +331,7 @@ internal sealed class WriteTable<TWriter, TName>
                         write(item, writer);
                     }
 
+                    count = list.Count;
                     break;
 
                 case TElement[] array:
@@ -298,19 +340,32 @@ internal sealed class WriteTable<TWriter, TName>
                         write(item, writer);
                     }
 
+                    count = array.Length;
                     break;
 
                 default:
-                    foreach (TElement item in (IEnumerable<TElement>)items!)
+                    foreach (TElement item in items)
                     {
                         write(item, writer);
+                        count++;
                     }
 
                     break;
             }
 
             EndItems(writer);
+            return count;
         };
+    }
+
+    /// <summary>
+    /// For items of a kind (rows, records), the kind's method for the length of one call, which remembers
+    /// the last shape; null for any other type.
+    /// </summary>
+    public Action<T, TWriter>? Session<T>()
+        => typeof(T) != typeof(object) && !IsSource(typeof(T)) && SourceKinds.Find(typeof(T)) is { } kind
+            ? kind.WriteSession<T, TWriter, TName>(this)
+            : null;
 
     /// <summary>
     /// The method for the shape <paramref name="sample"/> has, looked up once.

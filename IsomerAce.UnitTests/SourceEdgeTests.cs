@@ -117,10 +117,10 @@ public sealed class SourceEdgeTests
     {
         NamedSource source = new();
 
-        Assert.Equal(0, source.Map<int>(null!));
+        Assert.Equal(0, Mapper<int>.Map(source.Item(null!)));
         Assert.Equal(0, source.For<int>()(null!));
-        Assert.Equal(0, source.Map<(int, int)>(null!).Item1);
-        Assert.Equal(5, source.Map<int>("57"));
+        Assert.Equal(0, Mapper<(int, int)>.Map(source.Item(null!)).Item1);
+        Assert.Equal(5, Mapper<int>.Map(source.Item("57")));
     }
 
     [Fact]
@@ -128,8 +128,8 @@ public sealed class SourceEdgeTests
     {
         ItemSource source = new();
 
-        Assert.Equal(0, source.Map<int>(null!));
-        Assert.Equal(12, source.Map<int>("12"));
+        Assert.Equal(0, Mapper<int>.Map(source.Item(null!)));
+        Assert.Equal(12, Mapper<int>.Map(source.Item("12")));
     }
 
     [Fact]
@@ -137,8 +137,8 @@ public sealed class SourceEdgeTests
     {
         LengthSource source = new();
 
-        Assert.Equal("unnamed", source.Map<Cell>("").Name);
-        Assert.Equal("3", source.Map<Cell>("abc").Name);
+        Assert.Equal("unnamed", Mapper<Cell>.Map(source.Item("")).Name);
+        Assert.Equal("3", Mapper<Cell>.Map(source.Item("abc")).Name);
     }
 
     [Fact]
@@ -146,7 +146,7 @@ public sealed class SourceEdgeTests
     {
         NullTryingSource source = new();
 
-        Cell cell = source.Map<Cell>("x");
+        Cell cell = Mapper<Cell>.Map(source.Item("x"));
 
         Assert.Equal(3, cell.Count);
         Assert.Equal("t", cell.Text);
@@ -171,5 +171,19 @@ public sealed class SourceEdgeTests
 
         Assert.Contains("Bag.Items", error.Message, StringComparison.Ordinal);
         Assert.Contains("has no usable source", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnItemOrItemsMadeWithoutASourceSaySo()
+    {
+        Assert.Equal(
+            "This SourceItem holds no source. Make one with source.Item(item).",
+            Assert.Throws<InvalidOperationException>(() => Mapper<Cell>.Map(default(SourceItem<string>))).Message);
+        Assert.Equal(
+            "This SourceItems holds no source. Make one with source.Items(items).",
+            Assert.Throws<InvalidOperationException>(() => Mapper<Cell>.MapAll(default(SourceItems<string>))).Message);
+        Assert.Equal(
+            "This SourceItems holds no source. Make one with source.Items(items).",
+            Assert.Throws<InvalidOperationException>(() => Mapper.WriteAll(default(SourceItems<string>), Json.Json.ToText())).Message);
     }
 }

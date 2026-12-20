@@ -36,6 +36,25 @@ internal abstract class SourceKind
     public virtual Func<TSource, List<TTarget>>? Many<TSource, TTarget>() => null;
 
     /// <summary>
+    /// As <see cref="Many"/>, reading without blocking. Null for a source that
+    /// holds its items in memory, which <see cref="Many"/> maps.
+    /// </summary>
+    public virtual Func<TSource, CancellationToken, Task<List<TTarget>>>? ManyAsync<TSource, TTarget>() => null;
+
+    /// <summary>
+    /// Maps every item the source holds as it is read, handing each target out
+    /// as soon as the items that belong to it have passed. Null for a source that
+    /// is one item, and for one whose items <see cref="Many"/> maps all at once.
+    /// </summary>
+    public virtual Func<TSource, IEnumerable<TTarget>>? Stream<TSource, TTarget>() => null;
+
+    /// <summary>
+    /// As <see cref="Stream"/>, reading without blocking. Null for a source that
+    /// holds its items in memory, which <see cref="Stream"/> hands out.
+    /// </summary>
+    public virtual Func<TSource, CancellationToken, IAsyncEnumerable<TTarget>>? StreamAsync<TSource, TTarget>() => null;
+
+    /// <summary>
     /// The method for the shape <paramref name="sample"/> has, for callers
     /// that map many items of one shape and want to look it up once.
     /// </summary>
@@ -58,6 +77,13 @@ internal abstract class SourceKind
     public virtual List<TTarget>? Together<TSource, TTarget>(IEnumerable<TSource> sources) => null;
 
     /// <summary>
+    /// As <see cref="Together"/>, handing the targets out as the sources are read, for a
+    /// target that may collect from several of them; null to have each mapped on its own.
+    /// A sequence declared as objects is looked at first, as for <see cref="Together"/>.
+    /// </summary>
+    public virtual IEnumerable<TTarget>? StreamTogether<TSource, TTarget>(IEnumerable<TSource> sources) => null;
+
+    /// <summary>
     /// Writes the one item the source is, or is on, to a target's writer. The
     /// shape is looked up on each call, in what the target keeps for its
     /// shapes. Null for a source that only holds many items.
@@ -65,10 +91,10 @@ internal abstract class SourceKind
     public abstract Action<TSource, TWriter>? WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table);
 
     /// <summary>
-    /// Writes every item the source holds, as a collection without a name.
-    /// Null for a source that is one item.
+    /// Writes every item the source holds, as a collection without a name,
+    /// and gives how many there were. Null for a source that is one item.
     /// </summary>
-    public virtual Action<TSource, TWriter>? WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table) => null;
+    public virtual Func<TSource, TWriter, long>? WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table) => null;
 
     /// <summary>The method that writes sources of the shape <paramref name="sample"/> has, to look up once.</summary>
     public abstract Action<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample);
@@ -89,7 +115,8 @@ internal abstract class SourceKind
 internal static class SourceKinds
 {
     private static readonly Lock Gate = new();
-    private static volatile SourceKind[] _kinds = [];
+    // The kinds of the engine's own: inputs, and the items of a source that is not registered.
+    private static volatile SourceKind[] _kinds = [new InputKind(), new SourceItemKind(), new SourceItemsKind()];
 
     public static void Add(SourceKind kind)
     {

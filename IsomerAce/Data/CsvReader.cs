@@ -10,8 +10,8 @@ namespace IsomerAce.Data;
 /// <summary>
 /// Reads the rows of a CSV file, forward only, as a <see cref="DbDataReader"/>:
 /// so a file can be mapped as a query result is, or copied into a table.
-/// Open one with <see cref="Csv.Read(string, CsvOptions)"/>; the format is
-/// described there.
+/// Open one with <see cref="CsvInput.Open"/>; the format is
+/// described at <see cref="Csv"/>.
 /// </summary>
 /// <remarks>
 /// <para>

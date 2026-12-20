@@ -73,7 +73,7 @@ and a doubled quote) into objects, from memory:
 | | Time | Memory |
 |---|---:|---:|
 | Hand-written: `ReadLine` and a split that knows quotes | 51 ms | 96 MB |
-| **This library**, `Csv.Read<T>` | 17 ms | 12 MB |
+| **This library**, `Mapper<T>.Stream(Csv.File(path))` | 17 ms | 12 MB |
 | **This library**, the reader and its typed getters | 16 ms | 12 MB |
 | Sylvan.Data.Csv 1.4 | 16 ms | 12 MB |
 | CsvHelper 34.1 | 21 ms | 12 MB |
@@ -171,6 +171,39 @@ small-after-large cases run once per iteration. Their short samples can be
 noisy; use more iterations for throughput conclusions. The unit regressions
 also check delivery before enumeration ends, shared compiled delegates,
 surviving cache entries, and reference-table cleanup on success and failure.
+
+## Deep copies
+
+A copy of a whole object graph, on the same machine and runtime as above
+(BenchmarkDotNet short runs, .NET 10). The four cases: one order with an address
+and five lines in a `List<T>`; a list of 1,000 such orders; a team of five
+members that each point back at it; an object with a `Dictionary<string, T>` of
+100 entries. Each case first checks that every contender gives a graph equal to
+the original's and that no object that can change is shared with it.
+`dotnet run -c Release --project IsomerAce.Benchmarks -- --job short --filter *DeepCopy*`
+
+| Case | Hand-written | `Mapper<T>.DeepCopy` | DeepCloner 0.10.4 | Mapster 10.0.15 | `JsonSerializer` |
+|---|---:|---:|---:|---:|---:|
+| One order, an address and 5 lines | 60 ns, 456 B | 132 ns, 424 B | 526 ns, 1,344 B | 74 ns, 456 B | 3.0 µs, 2.3 KB |
+| 1,000 such orders in a list | 83 µs, 453 KB | 213 µs, 422 KB | 1.68 ms, 1,163 KB | 85 µs, 453 KB | 2.57 ms, 1,584 KB |
+| A team and 5 members that point back at it | 53 ns, 320 B | 120 ns, 312 B | 481 ns, 968 B | 439 ns, 968 B | 3.5 µs, 3.3 KB |
+| A dictionary of 100 entries | 1.61 µs, 7.9 KB | 3.88 µs, 7.8 KB | 7.63 µs, 16.0 KB | 3.61 µs, 14.8 KB | 43.5 µs, 36.3 KB |
+
+The hand-written code copies the order, its address and its lines by their
+public members, with no table: for the team it builds the members with the new
+team as their parent, and for the dictionary it fills a new one. Mapster is
+`Adapt` to the same class, with `PreserveReference` set for the team and its
+members; `JsonSerializer` is a serialize and a deserialize, with
+`ReferenceHandler.Preserve` for the team. DeepCloner is its `DeepClone()`.
+
+`Mapper<T>.DeepCopy` is 2.2 times the hand-written time for the one order, 2.6 times for
+the list, 2.3 times for the team and 2.4 times for the dictionary; it is
+2.0 to 7.9 times faster than DeepCloner, and ahead of Mapster on the team. Mapster is
+ahead of it on the one order (74 ns against 132 ns) and level with the
+hand-written code on the list: it compiles a mapping that knows its two classes
+and keeps no table of what it has copied, which `Mapper<T>.DeepCopy` does to keep sharing
+and cycles for any class it meets. These are short runs of three measurements each, so a
+difference under about 15 % is not a result.
 
 ## JSON
 

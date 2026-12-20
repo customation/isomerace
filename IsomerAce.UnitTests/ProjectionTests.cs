@@ -123,7 +123,7 @@ public sealed class ProjectionTests : IDisposable
     [Fact]
     public void AQueryIsMappedByTheDatabase()
     {
-        IQueryable<OrderDto> query = _shop.Orders.OrderBy(order => order.Id).MapTo<Order, OrderDto>();
+        IQueryable<OrderDto> query = Mapper<OrderDto>.Project(_shop.Orders.OrderBy(order => order.Id));
 
         AssertOrders(query.ToList());
         AssertOrders(_shop.Orders.OrderBy(order => order.Id).Select(Mapper<Order, OrderDto>.Projection).ToList());
@@ -132,7 +132,7 @@ public sealed class ProjectionTests : IDisposable
     [Fact]
     public void TheQueryFetchesOnlyWhatTheTargetNeeds()
     {
-        string sql = _shop.Orders.MapTo<OrderDto>().ToQueryString();
+        string sql = Mapper<OrderDto>.Project(_shop.Orders).ToQueryString();
 
         Assert.Contains("\"Name\"", sql);
         Assert.Contains("\"Product\"", sql);

@@ -103,9 +103,9 @@ public sealed class TargetObjectTests
 
     static TargetObjectTests()
     {
-        MapperConversions.Add<Weight, string>(weight => weight.Grams.ToString(CultureInfo.InvariantCulture) + "g");
-        MapperConversions.Add<Mass, string>(mass => mass.Kilos.ToString(CultureInfo.InvariantCulture) + " kg");
-        MapperConversions.Add<Mass, double>(mass => mass.Kilos);
+        Mapper.AddConversion<Weight, string>(weight => weight.Grams.ToString(CultureInfo.InvariantCulture) + "g");
+        Mapper.AddConversion<Mass, string>(mass => mass.Kilos.ToString(CultureInfo.InvariantCulture) + " kg");
+        Mapper.AddConversion<Mass, double>(mass => mass.Kilos);
     }
 
     [Fact]
@@ -426,7 +426,7 @@ public sealed class TargetObjectTests
         public string Text<T>(T item)
         {
             System.Text.StringBuilder writer = new();
-            Write(item, writer);
+            Mapper.Write(item, To(writer));
             return writer.ToString();
         }
     }

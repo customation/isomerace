@@ -5,6 +5,9 @@ using IsomerAce.Json;
 
 namespace IsomerAce.UnitTests;
 
+// Declared here, inside the namespace: the namespace IsomerAce.Json would otherwise be what the name means.
+using Json = IsomerAce.Json.Json;
+
 /// <summary>
 /// What a read of JSON gave or threw: the value written out, or the exception's class, its full message, and the
 /// class of the exception inside it.
@@ -129,11 +132,11 @@ internal static class JsonParity
 
     /// <summary>What reading the elements of an array from a stream that gives <paramref name="block"/> bytes at a time gives.</summary>
     public static JsonOutcome Streamed<T>(byte[] utf8, int block)
-        => JsonOutcome.Of(() => JsonSource.Default.ReadAll<T>(new Blocks(utf8, block)).ToList());
+        => JsonOutcome.Of(() => Mapper<T>.Stream(Json.From(new Blocks(utf8, block))).ToList());
 
     /// <summary>The same, without blocking.</summary>
     public static JsonOutcome StreamedAsync<T>(byte[] utf8, int block)
-        => JsonOutcome.Of(() => Collect(JsonSource.Default.ReadAllAsync<T>(new Blocks(utf8, block))).GetAwaiter().GetResult());
+        => JsonOutcome.Of(() => Collect(Mapper<T>.StreamAsync(Json.From(new Blocks(utf8, block)))).GetAwaiter().GetResult());
 
     private static async Task<List<T>> Collect<T>(IAsyncEnumerable<T> items)
     {

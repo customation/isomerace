@@ -42,10 +42,10 @@ public sealed class SourceItemKindTests
     {
         CellSource source = new();
 
-        Assert.Null(source.Map<CellNode>(Cell.Null));
-        Assert.Null(source.Map<string>(Cell.Null));
-        Assert.Null(source.Map<int?>(Cell.Null));
-        Assert.Null(source.Map<List<CellNode>>(Cell.Null));
+        Assert.Null(Mapper<CellNode>.Map(source.Item(Cell.Null)));
+        Assert.Null(Mapper<string>.Map(source.Item(Cell.Null)));
+        Assert.Null(Mapper<int?>.Map(source.Item(Cell.Null)));
+        Assert.Null(Mapper<List<CellNode>>.Map(source.Item(Cell.Null)));
     }
 
     [Fact]
@@ -53,7 +53,7 @@ public sealed class SourceItemKindTests
     {
         PlainCellSource source = new();
 
-        CellNode node = source.Map<CellNode>(Cell.Null);
+        CellNode node = Mapper<CellNode>.Map(source.Item(Cell.Null));
 
         Assert.NotNull(node);
         Assert.Null(node.Name);
@@ -64,7 +64,7 @@ public sealed class SourceItemKindTests
     {
         CellSource source = new();
 
-        DataException error = Assert.Throws<DataException>(() => source.Map<int>(Cell.Null));
+        DataException error = Assert.Throws<DataException>(() => Mapper<int>.Map(source.Item(Cell.Null)));
 
         Assert.EndsWith("A number is wanted, and this is a Null.", error.Message);
         Assert.IsType<FormatException>(error.InnerException);
@@ -75,7 +75,7 @@ public sealed class SourceItemKindTests
     {
         CellSource source = new();
 
-        DataException error = Assert.Throws<DataException>(() => source.Map<CellHollow>(Cell.Null));
+        DataException error = Assert.Throws<DataException>(() => Mapper<CellHollow>.Map(source.Item(Cell.Null)));
 
         Assert.Equal("CellHollow could not be read: A record is wanted, and this is a Null.", error.Message);
     }
@@ -85,7 +85,7 @@ public sealed class SourceItemKindTests
     {
         CellSource source = new();
 
-        CellHolder holder = source.Map<CellHolder>(Record(("inner", Cell.Null), ("numbers", Cell.Null)));
+        CellHolder holder = Mapper<CellHolder>.Map(source.Item(Record(("inner", Cell.Null), ("numbers", Cell.Null))));
 
         Assert.Equal("made", holder.Inner.Name);
         Assert.Equal([7], holder.Numbers);
@@ -96,7 +96,7 @@ public sealed class SourceItemKindTests
     {
         CellSource source = new();
 
-        CellNode node = source.Map<CellNode>(Record(("name", Cell.Text("a")), ("next", Cell.Null)));
+        CellNode node = Mapper<CellNode>.Map(source.Item(Record(("name", Cell.Text("a")), ("next", Cell.Null))));
 
         Assert.Equal("a", node.Name);
         Assert.Null(node.Next);
@@ -111,7 +111,7 @@ public sealed class SourceItemKindTests
             ("nodeArray", Cell.List(Cell.Null, Record(("name", Cell.Text("b"))))),
             ("nodeSet", Cell.List(Cell.Null, Record(("name", Cell.Text("c"))))));
 
-        CellCollections result = source.Map<CellCollections>(item);
+        CellCollections result = Mapper<CellCollections>.Map(source.Item(item));
 
         Assert.Equal(2, result.NodeList.Count);
         Assert.Equal("a", result.NodeList[0]!.Name);
@@ -128,7 +128,7 @@ public sealed class SourceItemKindTests
         CellSource source = new();
         Cell list = Cell.List(Cell.Number(1), Cell.Null, Cell.Number(3));
 
-        CellCollections result = source.Map<CellCollections>(Record(("maybeList", list), ("maybeArray", list), ("maybeSet", list)));
+        CellCollections result = Mapper<CellCollections>.Map(source.Item(Record(("maybeList", list), ("maybeArray", list), ("maybeSet", list))));
 
         Assert.Equal([1, null, 3], result.MaybeList);
         Assert.Equal([1, null, 3], result.MaybeArray);
@@ -141,7 +141,7 @@ public sealed class SourceItemKindTests
         CellSource source = new();
         Cell list = Cell.List(Cell.Text("a"), Cell.Null);
 
-        CellCollections result = source.Map<CellCollections>(Record(("wordList", list), ("wordArray", list), ("wordSet", list)));
+        CellCollections result = Mapper<CellCollections>.Map(source.Item(Record(("wordList", list), ("wordArray", list), ("wordSet", list))));
 
         Assert.Equal(["a", null], result.WordList);
         Assert.Equal(new string?[] { "a", null }, result.WordArray);
@@ -154,16 +154,16 @@ public sealed class SourceItemKindTests
         CellSource source = new();
         Cell list = Cell.List(Cell.Number(1), Cell.Null);
 
-        DataException error = Assert.Throws<DataException>(() => source.Map<CellCollections>(Record(("numberList", list))));
+        DataException error = Assert.Throws<DataException>(() => Mapper<CellCollections>.Map(source.Item(Record(("numberList", list)))));
 
         Assert.Equal(
             "Property 'numberList' could not be read into CellCollections.NumberList (List`1): The element at index 1 could not be read as Int32: A number is wanted, and this is a Null.",
             error.Message);
 
-        error = Assert.Throws<DataException>(() => source.Map<CellCollections>(Record(("numberArray", list))));
+        error = Assert.Throws<DataException>(() => Mapper<CellCollections>.Map(source.Item(Record(("numberArray", list)))));
         Assert.EndsWith("The element at index 1 could not be read as Int32: A number is wanted, and this is a Null.", error.Message);
 
-        error = Assert.Throws<DataException>(() => source.Map<CellCollections>(Record(("numberSet", list))));
+        error = Assert.Throws<DataException>(() => Mapper<CellCollections>.Map(source.Item(Record(("numberSet", list)))));
         Assert.EndsWith("The element at index 1 could not be read as Int32: A number is wanted, and this is a Null.", error.Message);
     }
 
@@ -173,7 +173,7 @@ public sealed class SourceItemKindTests
         CellSource source = new();
         CellNode target = new() { Name = "kept", Size = 3 };
 
-        CellNode result = source.Map(Cell.Null, target);
+        CellNode result = Mapper<CellNode>.Map(source.Item(Cell.Null), target);
 
         Assert.Same(target, result);
         Assert.Equal("kept", target.Name);
@@ -186,7 +186,7 @@ public sealed class SourceItemKindTests
         CellSource source = new();
         CellNode target = new() { Name = "kept", Size = 3 };
 
-        source.Map(Record(("size", Cell.Number(9))), target);
+        Mapper<CellNode>.Map(source.Item(Record(("size", Cell.Number(9)))), target);
 
         Assert.Equal("kept", target.Name);
         Assert.Equal(9, target.Size);
@@ -198,8 +198,8 @@ public sealed class SourceItemKindTests
         CellSource source = new();
         Cell[] items = [Record(("name", Cell.Text("a"))), Cell.Null, Record(("name", Cell.Text("b")))];
 
-        List<CellNode> all = source.MapAll<CellNode>(items);
-        List<CellNode> streamed = [.. source.Stream<CellNode>(items)];
+        List<CellNode> all = Mapper<CellNode>.MapAll(source.Items(items));
+        List<CellNode> streamed = [.. Mapper<CellNode>.Stream(source.Items(items))];
 
         foreach (List<CellNode> result in new[] { all, streamed })
         {
@@ -215,16 +215,16 @@ public sealed class SourceItemKindTests
     {
         TokenSource source = new();
 
-        Assert.Null(source.Map<Label>(Token.None));
-        Assert.Null(source.Map<Label>(null!));
-        Assert.Equal("x", source.Map<Label>(new Token("x"))!.Text);
+        Assert.Null(Mapper<Label>.Map(source.Item(Token.None)));
+        Assert.Null(Mapper<Label>.Map(source.Item(null!)));
+        Assert.Equal("x", Mapper<Label>.Map(source.Item(new Token("x")))!.Text);
 
         Label label = new() { Text = "kept" };
-        source.Map(Token.None, label);
-        source.Map(null!, label);
+        Mapper<Label>.Map(source.Item(Token.None), label);
+        Mapper<Label>.Map(source.Item(null!), label);
         Assert.Equal("kept", label.Text);
 
-        List<Label> all = source.MapAll<Label>([new Token("a"), Token.None, null!]);
+        List<Label> all = Mapper<Label>.MapAll(source.Items([new Token("a"), Token.None, null!]));
         Assert.Equal(3, all.Count);
         Assert.Null(all[1]);
         Assert.Null(all[2]);
@@ -235,7 +235,7 @@ public sealed class SourceItemKindTests
     {
         CellSource source = new();
 
-        source.Map<CellNode>(Record(("name", Cell.Text("a")), ("next", Record(("name", Cell.Text("b"))))));
+        Mapper<CellNode>.Map(source.Item(Record(("name", Cell.Text("a")), ("next", Record(("name", Cell.Text("b")))))));
 
         // The root, the text of its name, the nested object, and the text of its name.
         Assert.Equal(4, source.NullTests);
@@ -248,7 +248,7 @@ public sealed class SourceItemKindTests
     {
         CellSource source = new();
 
-        DataException error = Assert.Throws<DataException>(() => source.Map<CellNode>(Cell.Number(5)));
+        DataException error = Assert.Throws<DataException>(() => Mapper<CellNode>.Map(source.Item(Cell.Number(5))));
 
         Assert.Equal("CellNode could not be read: A record is wanted, and this is a Number.", error.Message);
         Assert.IsAssignableFrom<InvalidOperationException>(error.InnerException);
@@ -264,10 +264,10 @@ public sealed class SourceItemKindTests
         Assert.Equal("CellNode could not be read: A record is wanted, and this is a Text.", Assert.Throws<DataException>(() => map(Cell.Text("x"))).Message);
         Assert.Equal(
             "CellNode could not be read: A record is wanted, and this is a Number.",
-            Assert.Throws<DataException>(() => source.MapAll<CellNode>([Record(), Cell.Number(1)])).Message);
+            Assert.Throws<DataException>(() => Mapper<CellNode>.MapAll(source.Items([Record(), Cell.Number(1)]))).Message);
         Assert.Equal(
             "CellNode could not be read: A record is wanted, and this is a Number.",
-            Assert.Throws<DataException>(() => source.Stream<CellNode>([Cell.Number(1)]).ToList()).Message);
+            Assert.Throws<DataException>(() => Mapper<CellNode>.Stream(source.Items([Cell.Number(1)])).ToList()).Message);
     }
 
     [Fact]
@@ -275,7 +275,7 @@ public sealed class SourceItemKindTests
     {
         CellSource source = new();
 
-        Assert.Throws<DataException>(() => source.Map<CellNode>(Cell.Number(5)));
+        Assert.Throws<DataException>(() => Mapper<CellNode>.Map(source.Item(Cell.Number(5))));
 
         Assert.Empty(source.Looked);
     }
@@ -286,7 +286,7 @@ public sealed class SourceItemKindTests
         CellSource source = new();
 
         DataException error = Assert.Throws<DataException>(
-            () => source.Map<CellNode>(Record(("name", Cell.Text("a")), ("next", Cell.Number(5)))));
+            () => Mapper<CellNode>.Map(source.Item(Record(("name", Cell.Text("a")), ("next", Cell.Number(5))))));
 
         Assert.Equal(
             "Property 'next' could not be read into CellNode.Next (CellNode): A record is wanted, and this is a Number.",
@@ -302,7 +302,7 @@ public sealed class SourceItemKindTests
         CellSource source = new();
         Cell item = Record(("next", Record(("next", Record(("next", Cell.Text("deep")))))));
 
-        DataException error = Assert.Throws<DataException>(() => source.Map<CellNode>(item));
+        DataException error = Assert.Throws<DataException>(() => Mapper<CellNode>.Map(source.Item(item)));
 
         Assert.Equal(
             "Property 'next' could not be read into CellNode.Next (CellNode): A record is wanted, and this is a Text.",
@@ -317,7 +317,7 @@ public sealed class SourceItemKindTests
         CellSource source = new();
         Cell item = Record(("kids", Cell.List(Record(("name", Cell.Text("a"))), Cell.Number(5))));
 
-        DataException error = Assert.Throws<DataException>(() => source.Map<CellNode>(item));
+        DataException error = Assert.Throws<DataException>(() => Mapper<CellNode>.Map(source.Item(item)));
 
         Assert.Equal(
             "Property 'kids' could not be read into CellNode.Kids (List`1): The element at index 1 could not be read as CellNode: A record is wanted, and this is a Number.",
@@ -332,13 +332,13 @@ public sealed class SourceItemKindTests
         CellSource source = new();
 
         DataException error = Assert.Throws<DataException>(
-            () => source.Map<CellCollections>(Record(("nodeArray", Cell.List(Cell.Text("t"))))));
+            () => Mapper<CellCollections>.Map(source.Item(Record(("nodeArray", Cell.List(Cell.Text("t")))))));
         Assert.Equal(
             "Property 'nodeArray' could not be read into CellCollections.NodeArray (CellNode[]): The element at index 0 could not be read as CellNode: A record is wanted, and this is a Text.",
             error.Message);
 
         error = Assert.Throws<DataException>(
-            () => source.Map<CellCollections>(Record(("nodeSet", Cell.List(Record(), Cell.Text("t"))))));
+            () => Mapper<CellCollections>.Map(source.Item(Record(("nodeSet", Cell.List(Record(), Cell.Text("t")))))));
         Assert.EndsWith("The element at index 1 could not be read as CellNode: A record is wanted, and this is a Text.", error.Message);
     }
 
@@ -347,15 +347,15 @@ public sealed class SourceItemKindTests
     {
         CellSource source = new();
 
-        DataException error = Assert.Throws<DataException>(() => source.Map<CellHollow>(Cell.Number(1)));
+        DataException error = Assert.Throws<DataException>(() => Mapper<CellHollow>.Map(source.Item(Cell.Number(1))));
         Assert.Equal("CellHollow could not be read: A record is wanted, and this is a Number.", error.Message);
 
-        error = Assert.Throws<DataException>(() => source.Map<CellHollowHolder>(Record(("hollow", Cell.Text("x")))));
+        error = Assert.Throws<DataException>(() => Mapper<CellHollowHolder>.Map(source.Item(Record(("hollow", Cell.Text("x"))))));
         Assert.Equal(
             "Property 'hollow' could not be read into CellHollowHolder.Hollow (CellHollow): A record is wanted, and this is a Text.",
             error.Message);
 
-        Assert.Equal(default(CellHollow), source.Map<CellHollow>(Record()));
+        Assert.Equal(default(CellHollow), Mapper<CellHollow>.Map(source.Item(Record())));
     }
 
     [Fact]
@@ -363,11 +363,11 @@ public sealed class SourceItemKindTests
     {
         CellSource source = new();
 
-        Assert.Equal(5, source.Map<int>(Cell.Number(5)));
-        Assert.Equal("t", source.Map<string>(Cell.Text("t")));
+        Assert.Equal(5, Mapper<int>.Map(source.Item(Cell.Number(5))));
+        Assert.Equal("t", Mapper<string>.Map(source.Item(Cell.Text("t"))));
         Assert.Equal(0, source.Refusals);
 
-        source.Map<CellNode>(Record());
+        Mapper<CellNode>.Map(source.Item(Record()));
 
         Assert.Equal(1, source.Refusals);
     }
@@ -378,7 +378,7 @@ public sealed class SourceItemKindTests
         CellSource source = new();
         CellNode target = new() { Name = "kept" };
 
-        DataException error = Assert.Throws<DataException>(() => source.Map(Cell.Number(2), target));
+        DataException error = Assert.Throws<DataException>(() => Mapper<CellNode>.Map(source.Item(Cell.Number(2)), target));
 
         Assert.Equal("CellNode could not be read: A record is wanted, and this is a Number.", error.Message);
         Assert.Equal("kept", target.Name);
@@ -389,22 +389,22 @@ public sealed class SourceItemKindTests
     {
         LoudCellSource source = new();
 
-        CellException root = Assert.Throws<CellException>(() => source.Map<CellNode>(Cell.Number(5)));
+        CellException root = Assert.Throws<CellException>(() => Mapper<CellNode>.Map(source.Item(Cell.Number(5))));
         Assert.Equal("cell: CellNode could not be read: A record is wanted, and this is a Number.", root.Message);
 
-        CellException member = Assert.Throws<CellException>(() => source.Map<CellNode>(Record(("next", Cell.Number(5)))));
+        CellException member = Assert.Throws<CellException>(() => Mapper<CellNode>.Map(source.Item(Record(("next", Cell.Number(5))))));
         Assert.Equal(
             "cell: Property 'next' could not be read into CellNode.Next (CellNode): A record is wanted, and this is a Number.",
             member.Message);
 
-        CellException element = Assert.Throws<CellException>(() => source.Map<CellNode>(Record(("kids", Cell.List(Cell.Number(5))))));
+        CellException element = Assert.Throws<CellException>(() => Mapper<CellNode>.Map(source.Item(Record(("kids", Cell.List(Cell.Number(5)))))));
         Assert.StartsWith("cell: Property 'kids' could not be read into CellNode.Kids (List`1): The element at index 0", element.Message);
         Assert.Equal(1, CountOf(element.Message, "cell:"));
 
-        CellException fill = Assert.Throws<CellException>(() => source.Map(Cell.Number(5), new CellNode()));
+        CellException fill = Assert.Throws<CellException>(() => Mapper<CellNode>.Map(source.Item(Cell.Number(5)), new CellNode()));
         Assert.Equal("cell: CellNode could not be read: A record is wanted, and this is a Number.", fill.Message);
 
-        CellException all = Assert.Throws<CellException>(() => source.MapAll<CellNode>([Cell.Text("t")]));
+        CellException all = Assert.Throws<CellException>(() => Mapper<CellNode>.MapAll(source.Items([Cell.Text("t")])));
         Assert.Equal("cell: CellNode could not be read: A record is wanted, and this is a Text.", all.Message);
     }
 
@@ -415,7 +415,7 @@ public sealed class SourceItemKindTests
 
         // The size cannot be read; the failure of the next property is the one the record reports first.
         CellException error = Assert.Throws<CellException>(
-            () => source.Map<CellNode>(Record(("size", Cell.Text("x")), ("next", Cell.Number(1)))));
+            () => Mapper<CellNode>.Map(source.Item(Record(("size", Cell.Text("x")), ("next", Cell.Number(1))))));
 
         Assert.Equal(1, CountOf(error.Message, "cell:"));
     }

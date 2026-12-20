@@ -45,7 +45,7 @@ internal sealed class JsonArrayReader : IDisposable
     private bool _escaped;
 
     /// <summary>What <see cref="Next()"/> found.</summary>
-    public enum Step
+    internal enum Step
     {
         /// <summary>An element, in the document given.</summary>
         Element,
@@ -159,7 +159,7 @@ internal sealed class JsonArrayReader : IDisposable
             if (reader.TokenType != JsonTokenType.StartArray)
             {
                 throw new InvalidOperationException(
-                    $"ReadAll reads the elements of a JSON array, and the document starts with a JSON {Kind(reader.TokenType)}. Use Read for a single value.");
+                    $"MapAll and Stream read the elements of a JSON array, and the document starts with a JSON {Kind(reader.TokenType)}. Use Map for a single value.");
             }
 
             _opened = true;

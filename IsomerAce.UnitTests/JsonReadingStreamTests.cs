@@ -175,7 +175,7 @@ public sealed class JsonReadingStreamTests
         {
             using Blocks stream = new(bytes, size);
 
-            Assert.Equal(expected, Text(Source.ReadAll<Item>(stream)));
+            Assert.Equal(expected, Text(Mapper<Item>.Stream(Json.From(stream, Source))));
         }
     }
 
@@ -194,7 +194,7 @@ public sealed class JsonReadingStreamTests
         {
             using Blocks stream = new(bytes, size);
 
-            Assert.Equal(expected, Text(await Collect(Source.ReadAllAsync<Item>(stream))));
+            Assert.Equal(expected, Text(await Collect(Mapper<Item>.StreamAsync(Json.From(stream, Source)))));
         }
     }
 
@@ -209,7 +209,7 @@ public sealed class JsonReadingStreamTests
         {
             using SplitStream stream = new(bytes, first);
 
-            Assert.Equal(expected, Text(Source.ReadAll<Item>(stream)));
+            Assert.Equal(expected, Text(Mapper<Item>.Stream(Json.From(stream, Source))));
         }
     }
 
@@ -264,7 +264,7 @@ public sealed class JsonReadingStreamTests
         {
             using Blocks stream = new(bytes, size);
 
-            Assert.Equal(expected, JsonSerializer.Serialize(Source.ReadAll<JsonElement>(stream)));
+            Assert.Equal(expected, JsonSerializer.Serialize(Mapper<JsonElement>.Stream(Json.From(stream, Source))));
         }
     }
 
@@ -278,7 +278,7 @@ public sealed class JsonReadingStreamTests
         {
             using Blocks stream = new(bytes, size);
 
-            Assert.Equal(expected, Text(Source.ReadAll<Item>(stream)));
+            Assert.Equal(expected, Text(Mapper<Item>.Stream(Json.From(stream, Source))));
         }
     }
 
@@ -291,7 +291,7 @@ public sealed class JsonReadingStreamTests
         {
             using Blocks stream = new(bytes, size);
 
-            Assert.Equal(Text(Items(10)), Text(await Collect(Source.ReadAllAsync<Item>(stream))));
+            Assert.Equal(Text(Items(10)), Text(await Collect(Mapper<Item>.StreamAsync(Json.From(stream, Source)))));
         }
     }
 
@@ -306,7 +306,7 @@ public sealed class JsonReadingStreamTests
         foreach (int size in new[] { 1000, 4096, 100_000 })
         {
             using Blocks stream = new(bytes, size);
-            List<Item> read = [.. Source.ReadAll<Item>(stream)];
+            List<Item> read = [.. Mapper<Item>.Stream(Json.From(stream, Source))];
 
             Assert.Equal(Text(items), Text(read));
         }
@@ -320,7 +320,7 @@ public sealed class JsonReadingStreamTests
         byte[] bytes = Document(items, false, relaxed: true);
         using Blocks stream = new(bytes, 4096);
 
-        Assert.Equal(Text(items), Text(await Collect(Source.ReadAllAsync<Item>(stream))));
+        Assert.Equal(Text(items), Text(await Collect(Mapper<Item>.StreamAsync(Json.From(stream, Source)))));
     }
 
     [Fact]
@@ -332,7 +332,7 @@ public sealed class JsonReadingStreamTests
         int count = 0;
         long last = -1;
 
-        foreach (Item item in Source.ReadAll<Item>(stream))
+        foreach (Item item in Mapper<Item>.Stream(Json.From(stream, Source)))
         {
             // What the stream has given is never far ahead of what has been handed out.
             Assert.True(stream.BytesRead - last < 4 * 16 * 1024 + 4096);
@@ -353,11 +353,11 @@ public sealed class JsonReadingStreamTests
             {
                 using Blocks stream = new(Encoding.UTF8.GetBytes(json), size);
 
-                Assert.Empty(Source.ReadAll<Item>(stream));
+                Assert.Empty(Mapper<Item>.Stream(Json.From(stream, Source)));
             }
         }
 
-        Assert.Empty(Source.ReadAll<Item>("[]"));
+        Assert.Empty(Mapper<Item>.MapAll(Json.From("[]", Source)));
         Assert.Empty(Source.ReadAll<Item>("[]"u8));
     }
 
@@ -368,7 +368,7 @@ public sealed class JsonReadingStreamTests
         {
             using Blocks stream = new("[1,2]  \r\n\t   \n"u8.ToArray(), size);
 
-            Assert.Equal([1, 2], Source.ReadAll<int>(stream));
+            Assert.Equal([1, 2], Mapper<int>.Stream(Json.From(stream, Source)));
         }
     }
 
@@ -381,18 +381,18 @@ public sealed class JsonReadingStreamTests
             {
                 using Blocks stream = new(Encoding.UTF8.GetBytes(json), size);
 
-                InvalidOperationException failure = Assert.Throws<InvalidOperationException>(() => Source.ReadAll<int>(stream).ToList());
+                InvalidOperationException failure = Assert.Throws<InvalidOperationException>(() => Mapper<int>.Stream(Json.From(stream, Source)).ToList());
 
-                Assert.StartsWith("ReadAll reads the elements of a JSON array, and the document starts with a JSON ", failure.Message);
-                Assert.EndsWith(" Use Read for a single value.", failure.Message);
+                Assert.StartsWith("MapAll and Stream read the elements of a JSON array, and the document starts with a JSON ", failure.Message);
+                Assert.EndsWith(" Use Map for a single value.", failure.Message);
             }
         }
 
         Assert.Equal(
-            "ReadAll reads the elements of a JSON array, and the document holds a JSON object. Use Read for a single value.",
-            Assert.Throws<InvalidOperationException>(() => Source.ReadAll<int>("{}")).Message);
+            "MapAll and Stream read the elements of a JSON array, and the document holds a JSON object. Use Map for a single value.",
+            Assert.Throws<InvalidOperationException>(() => Mapper<int>.MapAll(Json.From("{}", Source))).Message);
         Assert.Equal(
-            "ReadAll reads the elements of a JSON array, and the document holds a JSON null. Use Read for a single value.",
+            "MapAll and Stream read the elements of a JSON array, and the document holds a JSON null. Use Map for a single value.",
             Assert.Throws<InvalidOperationException>(() => Source.ReadAll<int>("null"u8)).Message);
     }
 
@@ -408,7 +408,7 @@ public sealed class JsonReadingStreamTests
 
                 Assert.ThrowsAny<JsonException>(() =>
                 {
-                    foreach (int number in Source.ReadAll<int>(stream))
+                    foreach (int number in Mapper<int>.Stream(Json.From(stream, Source)))
                     {
                         handedOut.Add(number);
                     }
@@ -417,7 +417,7 @@ public sealed class JsonReadingStreamTests
                 Assert.Equal([1], handedOut);
             }
 
-            Assert.ThrowsAny<JsonException>(() => Source.ReadAll<int>(json));
+            Assert.ThrowsAny<JsonException>(() => Mapper<int>.MapAll(Json.From(json, Source)));
             Assert.ThrowsAny<JsonException>(() => Source.ReadAll<int>(Encoding.UTF8.GetBytes(json)));
         }
     }
@@ -434,7 +434,7 @@ public sealed class JsonReadingStreamTests
 
                 Assert.ThrowsAny<JsonException>(() =>
                 {
-                    foreach (Item item in Source.ReadAll<Item>(stream))
+                    foreach (Item item in Mapper<Item>.Stream(Json.From(stream, Source)))
                     {
                         handedOut.Add(item.Id);
                     }
@@ -448,9 +448,9 @@ public sealed class JsonReadingStreamTests
     [Fact]
     public void AnEmptyStreamIsAJsonException()
     {
-        Assert.ThrowsAny<JsonException>(() => Source.ReadAll<int>(new MemoryStream()).ToList());
-        Assert.ThrowsAny<JsonException>(() => Source.ReadAll<int>(new MemoryStream([0xEF, 0xBB, 0xBF])).ToList());
-        Assert.ThrowsAny<JsonException>(() => Source.ReadAll<int>(new MemoryStream("   "u8.ToArray())).ToList());
+        Assert.ThrowsAny<JsonException>(() => Mapper<int>.Stream(Json.From(new MemoryStream(), Source)).ToList());
+        Assert.ThrowsAny<JsonException>(() => Mapper<int>.Stream(Json.From(new MemoryStream([0xEF, 0xBB, 0xBF]), Source)).ToList());
+        Assert.ThrowsAny<JsonException>(() => Mapper<int>.Stream(Json.From(new MemoryStream("   "u8.ToArray()), Source)).ToList());
     }
 
     [Fact]
@@ -461,7 +461,7 @@ public sealed class JsonReadingStreamTests
 
         Assert.ThrowsAny<JsonException>(() =>
         {
-            foreach (int number in Source.ReadAll<int>(new MemoryStream("[1,2,3,"u8.ToArray())))
+            foreach (int number in Mapper<int>.Stream(Json.From(new MemoryStream("[1,2,3,"u8.ToArray()), Source)))
             {
                 handedOut.Add(number);
             }
@@ -475,7 +475,7 @@ public sealed class JsonReadingStreamTests
     {
         using Blocks stream = new(Document(Items(10), false, relaxed: true), 100);
 
-        IEnumerable<Item> items = Source.ReadAll<Item>(stream);
+        IEnumerable<Item> items = Mapper<Item>.Stream(Json.From(stream, Source));
 
         Assert.Equal(0, stream.Reads);
 
@@ -492,7 +492,7 @@ public sealed class JsonReadingStreamTests
     {
         using Blocks stream = new(Document(Items(10), false, relaxed: true), 100);
 
-        IAsyncEnumerable<Item> items = Source.ReadAllAsync<Item>(stream);
+        IAsyncEnumerable<Item> items = Mapper<Item>.StreamAsync(Json.From(stream, Source));
 
         Assert.Equal(0, stream.Reads);
 
@@ -509,7 +509,7 @@ public sealed class JsonReadingStreamTests
         byte[] bytes = Document(Items(20_000), false, relaxed: true);
         using Blocks stream = new(bytes, 4096);
 
-        Assert.Equal(0, Source.ReadAll<Item>(stream).First().Id);
+        Assert.Equal(0, Mapper<Item>.Stream(Json.From(stream, Source)).First().Id);
         Assert.True(stream.BytesRead < 32 * 1024);
     }
 
@@ -519,14 +519,14 @@ public sealed class JsonReadingStreamTests
         using Blocks whole = new(Document(Items(5), false, relaxed: true), 50);
         using Blocks partial = new(Document(Items(5), false, relaxed: true), 50);
 
-        Assert.Equal(5, Source.ReadAll<Item>(whole).Count());
-        _ = Source.ReadAll<Item>(partial).First();
+        Assert.Equal(5, Mapper<Item>.Stream(Json.From(whole, Source)).Count());
+        _ = Mapper<Item>.Stream(Json.From(partial, Source)).First();
         Assert.False(whole.Disposed);
         Assert.False(partial.Disposed);
         Assert.True(whole.CanRead);
 
         using MemoryStream single = new("""{"id":1}"""u8.ToArray());
-        Assert.Equal(1, Source.Read<Item>(single)!.Id);
+        Assert.Equal(1, Mapper<Item>.Map(Json.From(single, Source))!.Id);
         Assert.True(single.CanRead);
     }
 
@@ -535,7 +535,7 @@ public sealed class JsonReadingStreamTests
     {
         using Blocks stream = new(Document(Items(5), false, relaxed: true), 50);
 
-        Assert.Equal(5, (await Collect(Source.ReadAllAsync<Item>(stream))).Count);
+        Assert.Equal(5, (await Collect(Mapper<Item>.StreamAsync(Json.From(stream, Source)))).Count);
         Assert.False(stream.Disposed);
     }
 
@@ -546,7 +546,7 @@ public sealed class JsonReadingStreamTests
         using CancellationTokenSource cancellation = new();
         cancellation.Cancel();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await Collect(Source.ReadAllAsync<Item>(stream, cancellation.Token)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await Collect(Mapper<Item>.StreamAsync(Json.From(stream, Source), cancellation.Token)));
         Assert.False(stream.Disposed);
     }
 
@@ -559,7 +559,7 @@ public sealed class JsonReadingStreamTests
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
         {
-            await foreach (Item item in Source.ReadAllAsync<Item>(stream, cancellation.Token))
+            await foreach (Item item in Mapper<Item>.StreamAsync(Json.From(stream, Source), cancellation.Token))
             {
                 if (++count == 3)
                 {
@@ -580,7 +580,7 @@ public sealed class JsonReadingStreamTests
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
         {
-            await foreach (Item item in Source.ReadAllAsync<Item>(stream).WithCancellation(cancellation.Token))
+            await foreach (Item item in Mapper<Item>.StreamAsync(Json.From(stream, Source)).WithCancellation(cancellation.Token))
             {
                 Assert.Fail("nothing should be handed out");
             }
@@ -594,7 +594,7 @@ public sealed class JsonReadingStreamTests
 
         await Assert.ThrowsAnyAsync<JsonException>(async () =>
         {
-            await foreach (Item item in Source.ReadAllAsync<Item>(new MemoryStream("""[{"id":1},{"id":2},{"id":"""u8.ToArray())))
+            await foreach (Item item in Mapper<Item>.StreamAsync(Json.From(new MemoryStream("""[{"id":1},{"id":2},{"id":"""u8.ToArray()), Source)))
             {
                 handedOut.Add(item.Id);
             }
@@ -602,7 +602,7 @@ public sealed class JsonReadingStreamTests
 
         Assert.Equal([1, 2], handedOut);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(async () => await Collect(Source.ReadAllAsync<int>(new MemoryStream("{}"u8.ToArray()))));
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await Collect(Mapper<int>.StreamAsync(Json.From(new MemoryStream("{}"u8.ToArray()), Source))));
     }
 
     [Fact]
@@ -612,7 +612,7 @@ public sealed class JsonReadingStreamTests
 
         Assert.Throws<System.Data.DataException>(() =>
         {
-            foreach (Item item in Source.ReadAll<Item>(new MemoryStream("""[{"id":1},{"id":"x"},{"id":3}]"""u8.ToArray())))
+            foreach (Item item in Mapper<Item>.Stream(Json.From(new MemoryStream("""[{"id":1},{"id":"x"},{"id":3}]"""u8.ToArray()), Source)))
             {
                 handedOut.Add(item.Id);
             }
@@ -629,12 +629,12 @@ public sealed class JsonReadingStreamTests
         string text = Encoding.UTF8.GetString(bytes);
         string expected = Text(JsonSerializer.Deserialize<List<Item>>(bytes)!);
 
-        Assert.Equal(expected, Text(Source.ReadAll<Item>(text)));
+        Assert.Equal(expected, Text(Mapper<Item>.MapAll(Json.From(text, Source))));
         Assert.Equal(expected, Text(Source.ReadAll<Item>(bytes)));
-        Assert.Equal(expected, Text(Source.ReadAll<Item>(new MemoryStream(bytes))));
-        Assert.Equal(expected, Text(Json.ReadAll<Item>(text)));
-        Assert.Equal(expected, Text(Json.ReadAll<Item>(bytes)));
-        Assert.Equal(expected, Text(Json.ReadAll<Item>(new MemoryStream(bytes))));
+        Assert.Equal(expected, Text(Mapper<Item>.Stream(Json.From(new MemoryStream(bytes), Source))));
+        Assert.Equal(expected, Text(Mapper<Item>.MapAll(Json.From(text))));
+        Assert.Equal(expected, Text(Mapper<Item>.MapAll(Json.From(bytes))));
+        Assert.Equal(expected, Text(Mapper<Item>.Stream(Json.From(new MemoryStream(bytes)))));
     }
 
     [Fact]
@@ -642,11 +642,11 @@ public sealed class JsonReadingStreamTests
     {
         byte[] bytes = Document(Items(12), false, relaxed: true);
 
-        Assert.Equal(Text(Items(12)), Text(await Collect(Json.ReadAllAsync<Item>(new MemoryStream(bytes)))));
-        Assert.Equal(12, Json.Read<List<Item>>(bytes)!.Count);
-        Assert.Equal(12, Json.Read<List<Item>>(new MemoryStream(bytes))!.Count);
-        Assert.Equal(12, Json.Read<List<Item>>(Encoding.UTF8.GetString(bytes))!.Count);
-        Assert.Equal(7, Json.Read<int>("7"));
+        Assert.Equal(Text(Items(12)), Text(await Collect(Mapper<Item>.StreamAsync(Json.From(new MemoryStream(bytes))))));
+        Assert.Equal(12, Mapper<List<Item>>.Map(Json.From(bytes))!.Count);
+        Assert.Equal(12, Mapper<List<Item>>.Map(Json.From(new MemoryStream(bytes)))!.Count);
+        Assert.Equal(12, Mapper<List<Item>>.Map(Json.From(Encoding.UTF8.GetString(bytes)))!.Count);
+        Assert.Equal(7, Mapper<int>.Map(Json.From("7")));
     }
 
     [Fact]
@@ -655,7 +655,7 @@ public sealed class JsonReadingStreamTests
         byte[] bytes = [0xEF, 0xBB, 0xBF, .. """{"id":4,"name":"é"}"""u8.ToArray()];
 
         Assert.Equal(4, Source.Read<Item>(bytes)!.Id);
-        Assert.Equal(4, Source.Read<Item>(new MemoryStream(bytes))!.Id);
+        Assert.Equal(4, Mapper<Item>.Map(Json.From(new MemoryStream(bytes), Source))!.Id);
         Assert.Equal(1, Source.ReadAll<int>([0xEF, 0xBB, 0xBF, .. "[1]"u8.ToArray()]).Single());
     }
 
@@ -665,7 +665,7 @@ public sealed class JsonReadingStreamTests
         const string json = """{"id":3,"name":"é 😀","tags":["a"],"inner":{"id":4}}""";
         byte[] bytes = Encoding.UTF8.GetBytes(json);
 
-        foreach (Item item in new[] { Source.Read<Item>(json)!, Source.Read<Item>(bytes)!, Source.Read<Item>(new MemoryStream(bytes))! })
+        foreach (Item item in new[] { Mapper<Item>.Map(Json.From(json, Source))!, Source.Read<Item>(bytes)!, Mapper<Item>.Map(Json.From(new MemoryStream(bytes), Source))! })
         {
             Assert.Equal(3, item.Id);
             Assert.Equal("é \U0001F600", item.Name);
@@ -677,16 +677,16 @@ public sealed class JsonReadingStreamTests
     [Fact]
     public void AListOrAnArrayAsTheRootIsReadWithReadToo()
     {
-        Assert.Equal(3, Source.Read<List<Item>>("""[{"id":1},{"id":2},{"id":3}]""")!.Count);
-        Assert.Equal([1, 2, 3], Source.Read<Item[]>("""[{"id":1},{"id":2},{"id":3}]""")!.Select(item => item.Id));
-        Assert.Equal([1, 2], Source.ReadAll<List<int>>("[[1],[2]]").Select(list => list.Single()));
+        Assert.Equal(3, Mapper<List<Item>>.Map(Json.From("""[{"id":1},{"id":2},{"id":3}]""", Source))!.Count);
+        Assert.Equal([1, 2, 3], Mapper<Item[]>.Map(Json.From("""[{"id":1},{"id":2},{"id":3}]""", Source))!.Select(item => item.Id));
+        Assert.Equal([1, 2], Mapper<List<int>>.MapAll(Json.From("[[1],[2]]", Source)).Select(list => list.Single()));
     }
 
     [Fact]
     public void ANullElementOfAnArrayIsNullWhereTheTypeHasANullAndAFailureWhereItHasNone()
     {
-        Assert.Null(Source.ReadAll<Item>("[null]").Single());
-        Assert.Throws<System.Data.DataException>(() => Source.ReadAll<int>("[1,null]"));
-        Assert.Equal([1, null], Source.ReadAll<string>("""["1",null]""").Select(text => text == null ? (int?)null : int.Parse(text)));
+        Assert.Null(Mapper<Item>.MapAll(Json.From("[null]", Source)).Single());
+        Assert.Throws<System.Data.DataException>(() => Mapper<int>.MapAll(Json.From("[1,null]", Source)));
+        Assert.Equal([1, null], Mapper<string>.MapAll(Json.From("""["1",null]""", Source)).Select(text => text == null ? (int?)null : int.Parse(text)));
     }
 }

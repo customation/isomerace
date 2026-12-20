@@ -103,7 +103,7 @@ public sealed class SourceFailureTests
     [Fact]
     public void AValueThatFailsIsReportedWithItsDescriptionAndTheMemberItWasFor()
     {
-        DataException error = Assert.Throws<DataException>(() => new BrokenSource().Map<Gadget>("5"));
+        DataException error = Assert.Throws<DataException>(() => Mapper<Gadget>.Map(new BrokenSource().Item("5")));
 
         Assert.Equal("Value 'Size' could not be read into Gadget.Size (Int32): not a number", error.Message);
         Assert.IsType<FormatException>(error.InnerException);
@@ -112,7 +112,7 @@ public sealed class SourceFailureTests
     [Fact]
     public void ASourceSaysWhatToThrow()
     {
-        ArgumentException error = Assert.Throws<ArgumentException>(() => new LoudSource().Map<Gadget>("5"));
+        ArgumentException error = Assert.Throws<ArgumentException>(() => Mapper<Gadget>.Map(new LoudSource().Item("5")));
 
         Assert.Equal("line 7: Value 'Size' could not be read into Gadget.Size (Int32)", error.Message);
         Assert.IsType<FormatException>(error.InnerException);
@@ -121,7 +121,7 @@ public sealed class SourceFailureTests
     [Fact]
     public void AFailureWhileFillingAnExistingObjectIsReportedTheSameWay()
     {
-        DataException error = Assert.Throws<DataException>(() => new BrokenSource().Map("5", new Gadget()));
+        DataException error = Assert.Throws<DataException>(() => Mapper<Gadget>.Map(new BrokenSource().Item("5"), new Gadget()));
 
         Assert.Equal("Value 'Size' could not be read into Gadget.Size (Int32): not a number", error.Message);
     }
@@ -129,7 +129,7 @@ public sealed class SourceFailureTests
     [Fact]
     public void AFailureOfARegisteredConversionIsReported()
     {
-        DataException error = Assert.Throws<DataException>(() => new ConvertingSource().Map<Dated>("2020-01-01"));
+        DataException error = Assert.Throws<DataException>(() => Mapper<Dated>.Map(new ConvertingSource().Item("2020-01-01")));
 
         Assert.Equal("Value 'When' could not be read into Dated.When (DateTime): bad date", error.Message);
     }
@@ -137,7 +137,7 @@ public sealed class SourceFailureTests
     [Fact]
     public void AFailureOfTheEnginesOwnConversionIsReported()
     {
-        DataException error = Assert.Throws<DataException>(() => new EchoSource().Map<Counted>("many"));
+        DataException error = Assert.Throws<DataException>(() => Mapper<Counted>.Map(new EchoSource().Item("many")));
 
         Assert.StartsWith("The line could not be read into Counted.Size (Int32): ", error.Message);
         Assert.EndsWith(error.InnerException!.Message, error.Message);
@@ -146,7 +146,7 @@ public sealed class SourceFailureTests
     [Fact]
     public void AFailureOfACheckThatSaysAValueIsMissingIsReported()
     {
-        DataException error = Assert.Throws<DataException>(() => new UnlessSource().Map<Counted>("5"));
+        DataException error = Assert.Throws<DataException>(() => Mapper<Counted>.Map(new UnlessSource().Item("5")));
 
         Assert.Equal("Value 'size' could not be read into Counted.Size (Int32): cannot tell", error.Message);
     }
@@ -154,7 +154,7 @@ public sealed class SourceFailureTests
     [Fact]
     public void AConstructorThatThrowsIsReportedAsSuch()
     {
-        DataException error = Assert.Throws<DataException>(() => new EchoSource().Map<Stubborn>("5"));
+        DataException error = Assert.Throws<DataException>(() => Mapper<Stubborn>.Map(new EchoSource().Item("5")));
 
         Assert.Equal("The object could not be constructed: constructor says no", error.Message);
     }
@@ -171,7 +171,7 @@ public sealed class SourceFailureTests
             error.Message);
 
         // Nothing was kept of the failed attempt.
-        Assert.Equal(error.Message, Assert.Throws<InvalidOperationException>(() => source.Map<Bundle>("1")).Message);
+        Assert.Equal(error.Message, Assert.Throws<InvalidOperationException>(() => Mapper<Bundle>.Map(source.Item("1"))).Message);
     }
 
     [Fact]
@@ -199,6 +199,6 @@ public sealed class SourceFailureTests
 
         Assert.Throws<InvalidOperationException>(() => source.For<Parcel>());
 
-        Assert.Equal(5, source.Map<Counted>("5").Size);
+        Assert.Equal(5, Mapper<Counted>.Map(source.Item("5")).Size);
     }
 }

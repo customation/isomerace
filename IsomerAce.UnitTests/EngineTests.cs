@@ -351,8 +351,8 @@ public sealed class EngineTests : IDisposable
             ["Unknown"] = 1,
         };
 
-        Person person = Mapper<Dictionary<string, object?>, Person>.Map(values);
-        Person viaInterface = Mapper<IReadOnlyDictionary<string, object?>, Person>.Map(values);
+        Person person = Mapper<Person>.Map(values);
+        Person viaInterface = Mapper<Person>.Map<IReadOnlyDictionary<string, object?>>(values);
         Person atRunTime = Mapper<Person>.Map((object)values);
 
         foreach (Person mapped in new[] { person, viaInterface, atRunTime })
@@ -363,21 +363,21 @@ public sealed class EngineTests : IDisposable
             Assert.Equal(-1, mapped.Visits);
         }
 
-        Person empty = Mapper<Dictionary<string, object?>, Person>.Map([]);
+        Person empty = Mapper<Person>.Map<Dictionary<string, object?>>([]);
         Assert.Equal((0, "unnamed", -1L), (empty.Id, empty.Name, empty.Visits));
-        Assert.Null(Mapper<Dictionary<string, object?>, Person>.Map(null!));
+        Assert.Null(Mapper<Person>.Map<Dictionary<string, object?>>(null!));
     }
 
     [Fact]
     public void ADictionaryFillsRecordsAndExistingObjects()
     {
-        PersonRecord record = Mapper<Dictionary<string, object?>, PersonRecord>.Map(
+        PersonRecord record = Mapper<PersonRecord>.Map(
             new Dictionary<string, object?> { ["Id"] = 3, ["Name"] = "Byron" });
 
         Assert.Equal(new PersonRecord(3, "Byron", 5), record);
 
         Person existing = new() { Id = 1, Name = "Ada", Visits = 4 };
-        Mapper<Dictionary<string, int>, Person>.Map(new Dictionary<string, int> { ["Visits"] = 9 }, existing);
+        Mapper<Person>.Map(new Dictionary<string, int> { ["Visits"] = 9 }, existing);
 
         Assert.Equal((1, "Ada", 9L), (existing.Id, existing.Name, existing.Visits));
     }
@@ -391,7 +391,7 @@ public sealed class EngineTests : IDisposable
         Dictionary<string, object?> row = Assert.Single(Mapper<Dictionary<string, object?>>.MapAll(asDictionary));
         ExpandoObject expando = (ExpandoObject)Assert.Single(Mapper<dynamic>.MapAll(asDynamic));
 
-        Item fromDictionary = Mapper<Dictionary<string, object?>, Item>.Map(row);
+        Item fromDictionary = Mapper<Item>.Map(row);
         Item fromDynamic = Mapper<Item>.Map((object)expando);
 
         foreach (Item item in new[] { fromDictionary, fromDynamic })
@@ -418,10 +418,10 @@ public sealed class EngineTests : IDisposable
     [Fact]
     public void AMemberTypedAsObjectIsConvertedByWhatItHolds()
     {
-        Strict strict = Mapper<Loose, Strict>.Map(new Loose { Value = 12L, Text = "book" });
+        Strict strict = Mapper<Strict>.Map(new Loose { Value = 12L, Text = "book" });
 
         Assert.Equal((12, Kind.Book), (strict.Value, strict.Text));
-        Assert.Equal(0, Mapper<Loose, Strict>.Map(new Loose()).Value);
+        Assert.Equal(0, Mapper<Strict>.Map(new Loose()).Value);
     }
 
     /// <summary>A reader that is only an <see cref="IDataReader"/>, so nothing can bind to its class.</summary>

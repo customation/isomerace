@@ -116,7 +116,7 @@ public class BulkSqlServerBenchmarks
     {
         Empty();
         using MemoryStream stream = new(_csv, writable: false);
-        using IsomerAce.Data.CsvReader reader = Csv.Read(stream);
+        using IsomerAce.Data.CsvReader reader = Csv.From(stream).Open();
         return _connection.BulkInsert("#Product", reader);
     }
 
@@ -226,7 +226,7 @@ public class BulkPostgresBenchmarks
     {
         Empty();
         using MemoryStream stream = new(_csv, writable: false);
-        using IsomerAce.Data.CsvReader reader = Csv.Read(stream);
+        using IsomerAce.Data.CsvReader reader = Csv.From(stream).Open();
         return _connection.BulkInsert("product_bench", reader);
     }
 

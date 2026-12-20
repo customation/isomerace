@@ -131,7 +131,7 @@ public sealed class JsonReadingKindTests
     [InlineData("""{"id":"a","next":false}""", "boolean")]
     public void AnObjectIsRefusedWhereAnotherKindOfValueIsFound(string json, string kind)
     {
-        DataException failure = Failure(() => Source.Read<Cyc>(json));
+        DataException failure = Failure(() => Mapper<Cyc>.Map(Json.From(json, Source)));
 
         Assert.Contains($"A JSON object is wanted, and this is a JSON {kind}.", failure.Message);
         Assert.StartsWith("Property '", failure.Message);
@@ -141,32 +141,32 @@ public sealed class JsonReadingKindTests
     [Fact]
     public void AStructMemberOfTheWrongKindIsRefused()
     {
-        Assert.Contains("A JSON object is wanted", Failure(() => Source.Read<Holder>("""{"pt":5}""")).Message);
-        Assert.Contains("A JSON object is wanted", Failure(() => Source.Read<Holder>("""{"maybePt":"x"}""")).Message);
-        Assert.Contains("A JSON object is wanted", Failure(() => Source.Read<Holder>("""{"rec":[1]}""")).Message);
-        Assert.Equal(3, Source.Read<Holder>("""{"pt":{"x":3},"maybePt":{"y":4},"rec":{"id":1}}""")!.Pt.X);
+        Assert.Contains("A JSON object is wanted", Failure(() => Mapper<Holder>.Map(Json.From("""{"pt":5}""", Source))).Message);
+        Assert.Contains("A JSON object is wanted", Failure(() => Mapper<Holder>.Map(Json.From("""{"maybePt":"x"}""", Source))).Message);
+        Assert.Contains("A JSON object is wanted", Failure(() => Mapper<Holder>.Map(Json.From("""{"rec":[1]}""", Source))).Message);
+        Assert.Equal(3, Mapper<Holder>.Map(Json.From("""{"pt":{"x":3},"maybePt":{"y":4},"rec":{"id":1}}""", Source))!.Pt.X);
     }
 
     [Fact]
     public void ARootThatIsNotAnObjectIsRefused()
     {
-        Assert.Contains("A JSON object is wanted, and this is a JSON number.", Failure(() => Source.Read<Rec>("5")).Message);
-        Assert.Contains("A JSON object is wanted, and this is a JSON array.", Failure(() => Source.Read<Rec>("[1]")).Message);
-        Assert.Contains("A JSON object is wanted, and this is a JSON string.", Failure(() => Source.Read<Rec>("\"x\"")).Message);
+        Assert.Contains("A JSON object is wanted, and this is a JSON number.", Failure(() => Mapper<Rec>.Map(Json.From("5", Source))).Message);
+        Assert.Contains("A JSON object is wanted, and this is a JSON array.", Failure(() => Mapper<Rec>.Map(Json.From("[1]", Source))).Message);
+        Assert.Contains("A JSON object is wanted, and this is a JSON string.", Failure(() => Mapper<Rec>.Map(Json.From("\"x\"", Source))).Message);
         Assert.Contains("A JSON object is wanted", Failure(() => Source.Read<Rec>("true"u8)).Message);
-        Assert.Contains("A JSON object is wanted", Failure(() => Source.Read<Pt>(new MemoryStream("5"u8.ToArray()))).Message);
+        Assert.Contains("A JSON object is wanted", Failure(() => Mapper<Pt>.Map(Json.From(new MemoryStream("5"u8.ToArray()), Source))).Message);
     }
 
     [Fact]
-    public void ElementsOfTheWrongKindAreRefusedByReadAllToo()
+    public void ElementsOfTheWrongKindAreRefusedByStreamToo()
     {
-        Assert.Contains("A JSON object is wanted", Failure(() => Source.ReadAll<Rec>("[1,2,3]")).Message);
+        Assert.Contains("A JSON object is wanted", Failure(() => Mapper<Rec>.MapAll(Json.From("[1,2,3]", Source))).Message);
         Assert.Contains("A JSON object is wanted", Failure(() => Source.ReadAll<Rec>("[{\"id\":1},\"x\"]"u8)).Message);
 
         List<Rec> good = [];
         DataException failure = Failure(() =>
         {
-            foreach (Rec rec in Source.ReadAll<Rec>(new MemoryStream("""[{"id":1},{"id":2},3]"""u8.ToArray())))
+            foreach (Rec rec in Mapper<Rec>.Stream(Json.From(new MemoryStream("""[{"id":1},{"id":2},3]"""u8.ToArray()), Source)))
             {
                 good.Add(rec);
             }
@@ -177,13 +177,13 @@ public sealed class JsonReadingKindTests
     }
 
     [Fact]
-    public async Task ElementsOfTheWrongKindAreRefusedByReadAllAsyncToo()
+    public async Task ElementsOfTheWrongKindAreRefusedByStreamAsyncToo()
     {
         List<Rec> good = [];
 
         DataException failure = await Assert.ThrowsAsync<DataException>(async () =>
         {
-            await foreach (Rec rec in Source.ReadAllAsync<Rec>(new MemoryStream("""[{"id":1},[2]]"""u8.ToArray())))
+            await foreach (Rec rec in Mapper<Rec>.StreamAsync(Json.From(new MemoryStream("""[{"id":1},[2]]"""u8.ToArray()), Source)))
             {
                 good.Add(rec);
             }
@@ -198,24 +198,24 @@ public sealed class JsonReadingKindTests
     {
         using JsonDocument document = JsonDocument.Parse("[1,2]");
 
-        Assert.Contains("A JSON object is wanted, and this is a JSON array.", Failure(() => Source.Map<Rec>(document.RootElement)).Message);
-        Assert.Contains("A JSON object is wanted", Failure(() => Source.MapAll<Rec>(document.RootElement.EnumerateArray())).Message);
+        Assert.Contains("A JSON object is wanted, and this is a JSON array.", Failure(() => Mapper<Rec>.Map(Source.Item(document.RootElement))).Message);
+        Assert.Contains("A JSON object is wanted", Failure(() => Mapper<Rec>.MapAll(Source.Items(document.RootElement.EnumerateArray()))).Message);
     }
 
     [Fact]
     public void ANullElementOfAnArrayOfClassesIsNull()
     {
-        List<Rec?> list = Source.Read<List<Rec?>>("""[null,{"id":1}]""")!;
+        List<Rec?> list = Mapper<List<Rec?>>.Map(Json.From("""[null,{"id":1}]""", Source))!;
 
         Assert.Null(list[0]);
         Assert.Equal(1, list[1]!.Id);
 
-        Rec?[] array = Source.Read<Rec?[]>("""[{"id":1},null]""")!;
+        Rec?[] array = Mapper<Rec?[]>.Map(Json.From("""[{"id":1},null]""", Source))!;
 
         Assert.Equal(1, array[0]!.Id);
         Assert.Null(array[1]);
 
-        Lists lists = Source.Read<Lists>("""{"recs":[null,{"id":3}],"recArray":[null],"rows":[null,[1]],"maps":[null,{"a":1}]}""")!;
+        Lists lists = Mapper<Lists>.Map(Json.From("""{"recs":[null,{"id":3}],"recArray":[null],"rows":[null,[1]],"maps":[null,{"a":1}]}""", Source))!;
 
         Assert.Null(lists.Recs[0]);
         Assert.Equal(3, lists.Recs[1].Id);
@@ -225,7 +225,7 @@ public sealed class JsonReadingKindTests
         Assert.Null(lists.Maps[0]);
         Assert.Equal(1, lists.Maps[1]["a"]);
 
-        Cyc cyc = Source.Read<Cyc>("""{"many":[null,{"id":"x","many":[null]}]}""")!;
+        Cyc cyc = Mapper<Cyc>.Map(Json.From("""{"many":[null,{"id":"x","many":[null]}]}""", Source))!;
 
         Assert.Null(cyc.Many[0]);
         Assert.Null(cyc.Many[1].Many.Single());
@@ -234,13 +234,13 @@ public sealed class JsonReadingKindTests
     [Fact]
     public void ANullElementIsNullWhereTheRootIsTheArrayToo()
     {
-        Assert.Equal([null, 1], Source.ReadAll<Rec?>("""[null,{"id":1}]""").Select(rec => rec?.Id));
+        Assert.Equal([null, 1], Mapper<Rec?>.MapAll(Json.From("""[null,{"id":1}]""", Source)).Select(rec => rec?.Id));
         Assert.Equal([null, 1], Source.ReadAll<Rec?>("""[null,{"id":1}]"""u8).Select(rec => rec?.Id));
-        Assert.Equal([null, 1], Source.ReadAll<Rec?>(new MemoryStream("""[null,{"id":1}]"""u8.ToArray())).Select(rec => rec?.Id));
-        Assert.Equal([null, 5], Source.ReadAll<int?>("[null,5]"));
-        Assert.Equal([null, "a"], Source.ReadAll<string?>("""[null,"a"]"""));
-        Assert.Throws<DataException>(() => Source.ReadAll<int>("[1,null]"));
-        Assert.Throws<DataException>(() => Source.ReadAll<Pt>("[null]"));
+        Assert.Equal([null, 1], Mapper<Rec?>.Stream(Json.From(new MemoryStream("""[null,{"id":1}]"""u8.ToArray()), Source)).Select(rec => rec?.Id));
+        Assert.Equal([null, 5], Mapper<int?>.MapAll(Json.From("[null,5]", Source)));
+        Assert.Equal([null, "a"], Mapper<string?>.MapAll(Json.From("""[null,"a"]""", Source)));
+        Assert.Throws<DataException>(() => Mapper<int>.MapAll(Json.From("[1,null]", Source)));
+        Assert.Throws<DataException>(() => Mapper<Pt>.MapAll(Json.From("[null]", Source)));
     }
 
     [Fact]
@@ -248,7 +248,7 @@ public sealed class JsonReadingKindTests
     {
         List<Rec?> read = [];
 
-        await foreach (Rec? rec in Source.ReadAllAsync<Rec?>(new MemoryStream("""[null,{"id":1},null]"""u8.ToArray())))
+        await foreach (Rec? rec in Mapper<Rec?>.StreamAsync(Json.From(new MemoryStream("""[null,{"id":1},null]"""u8.ToArray()), Source)))
         {
             read.Add(rec);
         }
@@ -259,61 +259,61 @@ public sealed class JsonReadingKindTests
     [Fact]
     public async Task ANullElementOfAnArrayOfObjectsIsNull()
     {
-        Assert.Null(Source.ReadAll<object>("[null,1]")[0]);
+        Assert.Null(Mapper<object>.MapAll(Json.From("[null,1]", Source))[0]);
         Assert.Null(Source.ReadAll<object>("[null]"u8)[0]);
-        Assert.Null(Source.ReadAll<object>(new MemoryStream("[null,1]"u8.ToArray())).First());
-        Assert.Null(Source.Read<List<object>>("[null,1]")![0]);
+        Assert.Null(Mapper<object>.Stream(Json.From(new MemoryStream("[null,1]"u8.ToArray()), Source)).First());
+        Assert.Null(Mapper<List<object>>.Map(Json.From("[null,1]", Source))![0]);
 
-        await foreach (object? item in Source.ReadAllAsync<object>(new MemoryStream("[null]"u8.ToArray())))
+        await foreach (object? item in Mapper<object>.StreamAsync(Json.From(new MemoryStream("[null]"u8.ToArray()), Source)))
         {
             Assert.Null(item);
         }
 
-        Assert.Equal(JsonValueKind.Number, ((JsonElement)Source.ReadAll<object>("[1]")[0]).ValueKind);
+        Assert.Equal(JsonValueKind.Number, ((JsonElement)Mapper<object>.MapAll(Json.From("[1]", Source))[0]).ValueKind);
     }
 
     [Fact]
     public void AFailureInAnElementOfAListNamesThePropertyTheMemberAndTheElement()
     {
-        DataException failure = Failure(() => Source.Read<Lists>("""{"l":[1,"x"]}"""));
+        DataException failure = Failure(() => Mapper<Lists>.Map(Json.From("""{"l":[1,"x"]}""", Source)));
 
         Assert.StartsWith("Property 'l' could not be read into Lists.L (List`1): The element at index 1 could not be read as Int32: ", failure.Message);
         Assert.Contains("'Number'", failure.Message);
 
-        failure = Failure(() => Source.Read<Lists>("""{"l":[1,null]}"""));
+        failure = Failure(() => Mapper<Lists>.Map(Json.From("""{"l":[1,null]}""", Source)));
         Assert.StartsWith("Property 'l' could not be read into Lists.L (List`1): The element at index 1 could not be read as Int32: ", failure.Message);
 
-        failure = Failure(() => Source.Read<Lists>("""{"a":[1,2,3.5]}"""));
+        failure = Failure(() => Mapper<Lists>.Map(Json.From("""{"a":[1,2,3.5]}""", Source)));
         Assert.StartsWith("Property 'a' could not be read into Lists.A (Int32[]): The element at index 2 could not be read as Int32: ", failure.Message);
 
-        failure = Failure(() => Source.Read<Lists>("""{"s":["a",5]}"""));
+        failure = Failure(() => Mapper<Lists>.Map(Json.From("""{"s":["a",5]}""", Source)));
         Assert.StartsWith("Property 's' could not be read into Lists.S (HashSet`1): The element at index 1 could not be read as String: ", failure.Message);
 
-        failure = Failure(() => Source.Read<Lists>("""{"rows":[[1],[2,"x"]]}"""));
+        failure = Failure(() => Mapper<Lists>.Map(Json.From("""{"rows":[[1],[2,"x"]]}""", Source)));
         Assert.StartsWith("Property 'rows' could not be read into Lists.Rows (List`1): The element at index 1 could not be read as List`1: The element at index 1 could not be read as Int32: ", failure.Message);
     }
 
     [Fact]
-    public void AFailureInARootArrayAndInReadAllNamesTheElement()
+    public void AFailureInARootArrayAndInMapAllNamesTheElement()
     {
-        DataException failure = Failure(() => Source.Read<List<int>>("""[1,"x"]"""));
+        DataException failure = Failure(() => Mapper<List<int>>.Map(Json.From("""[1,"x"]""", Source)));
 
         Assert.StartsWith("The JSON could not be read into List`1: The element at index 1 could not be read as Int32: ", failure.Message);
 
-        failure = Failure(() => Source.ReadAll<int>("""[1,"x"]"""));
+        failure = Failure(() => Mapper<int>.MapAll(Json.From("""[1,"x"]""", Source)));
         Assert.StartsWith("Element 1 of the JSON array could not be read into Int32: ", failure.Message);
 
-        failure = Failure(() => Source.ReadAll<int>(new MemoryStream("""[1,2,"x"]"""u8.ToArray())).ToList());
+        failure = Failure(() => Mapper<int>.Stream(Json.From(new MemoryStream("""[1,2,"x"]"""u8.ToArray()), Source)).ToList());
         Assert.StartsWith("Element 2 of the JSON array could not be read into Int32: ", failure.Message);
 
-        failure = Failure(() => Source.Read<int>("\"x\""));
+        failure = Failure(() => Mapper<int>.Map(Json.From("\"x\"", Source)));
         Assert.StartsWith("The JSON could not be read into Int32: ", failure.Message);
     }
 
     [Fact]
     public void AFailureInAnElementThatIsAnObjectNamesItsOwnPropertyOnce()
     {
-        DataException failure = Failure(() => Source.Read<Lists>("""{"recs":[{"id":1},{"id":"x"}]}"""));
+        DataException failure = Failure(() => Mapper<Lists>.Map(Json.From("""{"recs":[{"id":1},{"id":"x"}]}""", Source)));
 
         Assert.StartsWith("Property 'id' could not be read into Rec.Id (Int32): ", failure.Message);
     }
@@ -321,11 +321,11 @@ public sealed class JsonReadingKindTests
     [Fact]
     public void AnEntryOfADictionaryThatCannotBeReadNamesTheEntry()
     {
-        Dictionary<string, int> good = Source.Read<Dictionary<string, int>>("""{"a":1}""")!;
+        Dictionary<string, int> good = Mapper<Dictionary<string, int>>.Map(Json.From("""{"a":1}""", Source))!;
 
         Assert.Equal(1, good["a"]);
 
-        DataException failure = Failure(() => Source.Read<Dictionary<string, int>>("""{"a":1,"b":"x"}"""));
+        DataException failure = Failure(() => Mapper<Dictionary<string, int>>.Map(Json.From("""{"a":1,"b":"x"}""", Source)));
 
         Assert.StartsWith("The JSON could not be read into Dictionary`2: The entry 'b' could not be read as Int32: ", failure.Message);
     }
@@ -333,8 +333,7 @@ public sealed class JsonReadingKindTests
     [Fact]
     public void AnElementsMemberOfTheViewTypesOutlivesTheDocument()
     {
-        Views views = Source.Read<Views>(
-            """{"e":[1,{"a":2}],"h":[1,2],"ho":[1,"two",null],"maybes":[1,null,{}],"one":[3],"read":[4,5],"set":[6]}""")!;
+        Views views = Mapper<Views>.Map(Json.From("""{"e":[1,{"a":2}],"h":[1,2],"ho":[1,"two",null],"maybes":[1,null,{}],"one":[3],"read":[4,5],"set":[6]}""", Source))!;
 
         Assert.Equal(["1", """{"a":2}"""], views.E!.Select(element => element.GetRawText()));
         Assert.Equal(["1", "2"], views.H!.Select(element => element.GetRawText()).OrderBy(text => text));
@@ -357,48 +356,47 @@ public sealed class JsonReadingKindTests
     [Fact]
     public void ARootThatIsAViewOfElementsOutlivesTheDocument()
     {
-        IEnumerable<JsonElement> elements = Source.Read<IEnumerable<JsonElement>>("""[{"a":1}]""")!;
+        IEnumerable<JsonElement> elements = Mapper<IEnumerable<JsonElement>>.Map(Json.From("""[{"a":1}]""", Source))!;
 
         Assert.Equal(["""{"a":1}"""], elements.Select(element => element.GetRawText()));
 
-        JsonElement? nullable = Source.Read<JsonElement?>("""{"a":[1]}""");
+        JsonElement? nullable = Mapper<JsonElement?>.Map(Json.From("""{"a":[1]}""", Source));
 
         Assert.Equal("""{"a":[1]}""", nullable!.Value.ToString());
 
-        List<JsonElement?> list = Source.Read<List<JsonElement?>>("""[1,null,{}]""")!;
+        List<JsonElement?> list = Mapper<List<JsonElement?>>.Map(Json.From("""[1,null,{}]""", Source))!;
 
         Assert.Equal("1", list[0]!.Value.ToString());
         Assert.Null(list[1]);
         Assert.Equal("{}", list[2]!.Value.ToString());
-        Assert.Equal("[1]", Source.ReadAll<JsonElement?>("[[1]]")[0]!.Value.ToString());
-        Assert.Null(Source.Read<JsonElement?>("null"));
+        Assert.Equal("[1]", Mapper<JsonElement?>.MapAll(Json.From("[[1]]", Source))[0]!.Value.ToString());
+        Assert.Null(Mapper<JsonElement?>.Map(Json.From("null", Source)));
     }
 
     [Fact]
     public void ATypeWithoutAConversionOfItsOwnIsReadAsTheRootAnElementAndAValue()
     {
-        Assert.Equal(new Uri("http://a/b"), Json.Read<Uri>("\"http://a/b\""));
-        Assert.Equal(new Version(1, 2, 3), Json.Read<Version>("\"1.2.3\""));
-        Assert.Equal(new BigInteger(5), Json.Read<BigInteger>("5"));
-        Assert.Equal(BigInteger.Parse("123456789012345678901234567890"), Json.Read<BigInteger>("123456789012345678901234567890"));
-        Assert.Equal([new Version(1, 2)], Json.Read<List<Version>>("""["1.2"]"""));
-        Assert.Equal([new Uri("http://a/")], Json.ReadAll<Uri>("""["http://a/"]"""));
-        Assert.Equal([new Version(1, 0), new Version(2, 1)], Json.ReadAll<Version>(new MemoryStream("""["1.0","2.1"]"""u8.ToArray())));
-        Assert.Equal(new Version(1, 2), Json.Read<Dictionary<string, Version>>("""{"v":"1.2"}""")!["v"]);
-        Assert.Equal(new Uri("http://a/b"), Json.Read<Dictionary<string, Uri>>("""{"u":"http://a/b"}""")!["u"]);
-        Assert.Equal([new BigInteger(1), new BigInteger(2)], Json.Read<BigInteger[]>("[1,2]")!);
-        Assert.Null(Json.Read<Version?>("null"));
-        Assert.Throws<DataException>(() => Json.Read<Version>("\"x\""));
-        Assert.Throws<DataException>(() => Json.Read<Version>("5"));
-        Assert.Throws<DataException>(() => Json.Read<BigInteger>("\"5\""));
-        Assert.Throws<DataException>(() => Json.Read<BigInteger>("1.5"));
+        Assert.Equal(new Uri("http://a/b"), Mapper<Uri>.Map(Json.From("\"http://a/b\"")));
+        Assert.Equal(new Version(1, 2, 3), Mapper<Version>.Map(Json.From("\"1.2.3\"")));
+        Assert.Equal(new BigInteger(5), Mapper<BigInteger>.Map(Json.From("5")));
+        Assert.Equal(BigInteger.Parse("123456789012345678901234567890"), Mapper<BigInteger>.Map(Json.From("123456789012345678901234567890")));
+        Assert.Equal([new Version(1, 2)], Mapper<List<Version>>.Map(Json.From("""["1.2"]""")));
+        Assert.Equal([new Uri("http://a/")], Mapper<Uri>.MapAll(Json.From("""["http://a/"]""")));
+        Assert.Equal([new Version(1, 0), new Version(2, 1)], Mapper<Version>.Stream(Json.From(new MemoryStream("""["1.0","2.1"]"""u8.ToArray()))));
+        Assert.Equal(new Version(1, 2), Mapper<Dictionary<string, Version>>.Map(Json.From("""{"v":"1.2"}"""))!["v"]);
+        Assert.Equal(new Uri("http://a/b"), Mapper<Dictionary<string, Uri>>.Map(Json.From("""{"u":"http://a/b"}"""))!["u"]);
+        Assert.Equal([new BigInteger(1), new BigInteger(2)], Mapper<BigInteger[]>.Map(Json.From("[1,2]"))!);
+        Assert.Null(Mapper<Version?>.Map(Json.From("null")));
+        Assert.Throws<DataException>(() => Mapper<Version>.Map(Json.From("\"x\"")));
+        Assert.Throws<DataException>(() => Mapper<Version>.Map(Json.From("5")));
+        Assert.Throws<DataException>(() => Mapper<BigInteger>.Map(Json.From("\"5\"")));
+        Assert.Throws<DataException>(() => Mapper<BigInteger>.Map(Json.From("1.5")));
     }
 
     [Fact]
     public void ATypeWithoutAConversionOfItsOwnIsReadAsAMemberOfEveryShape()
     {
-        Rare rare = Json.Read<Rare>(
-            """{"address":"http://a/b","release":"1.2","big":12345678901234567890123,"addresses":["http://x/","http://y/"],"releases":{"a":"1.0","b":"2.0"},"bigs":[1,22222222222222222222222]}""")!;
+        Rare rare = Mapper<Rare>.Map(Json.From("""{"address":"http://a/b","release":"1.2","big":12345678901234567890123,"addresses":["http://x/","http://y/"],"releases":{"a":"1.0","b":"2.0"},"bigs":[1,22222222222222222222222]}"""))!;
 
         Assert.Equal(new Uri("http://a/b"), rare.Address);
         Assert.Equal(new Version(1, 2), rare.Release);
@@ -412,13 +410,13 @@ public sealed class JsonReadingKindTests
     [Fact]
     public void TheHalfAndTheWideIntegersAreReadAsTheRootAnElementAndAValue()
     {
-        Assert.Equal((Half)1.5, Json.Read<Half>("1.5"));
-        Assert.Equal((Int128)5, Json.Read<Int128>("5"));
-        Assert.Equal((UInt128)7, Json.Read<UInt128>("7"));
-        Assert.Equal([(Half)1.5, (Half)2], Json.Read<Half[]>("[1.5,2]")!);
-        Assert.Equal((Half)0.5, Json.Read<Dictionary<string, Half>>("""{"h":0.5}""")!["h"]);
-        Assert.Equal([(Int128)1], Json.ReadAll<Int128>("[1]"));
-        Assert.Equal([(Half)1.5, (Half)2], Json.Read<Rare2>("""{"halves":[1.5,2]}""")!.Halves!);
+        Assert.Equal((Half)1.5, Mapper<Half>.Map(Json.From("1.5")));
+        Assert.Equal((Int128)5, Mapper<Int128>.Map(Json.From("5")));
+        Assert.Equal((UInt128)7, Mapper<UInt128>.Map(Json.From("7")));
+        Assert.Equal([(Half)1.5, (Half)2], Mapper<Half[]>.Map(Json.From("[1.5,2]"))!);
+        Assert.Equal((Half)0.5, Mapper<Dictionary<string, Half>>.Map(Json.From("""{"h":0.5}"""))!["h"]);
+        Assert.Equal([(Int128)1], Mapper<Int128>.MapAll(Json.From("[1]")));
+        Assert.Equal([(Half)1.5, (Half)2], Mapper<Rare2>.Map(Json.From("""{"halves":[1.5,2]}"""))!.Halves!);
     }
 
     public sealed class Rare2
@@ -431,14 +429,14 @@ public sealed class JsonReadingKindTests
     [Fact]
     public void AHalfThatIsOutOfRangeIsAFailure()
     {
-        DataException failure = Failure(() => Json.Read<Rare2>("""{"one":1e10}"""));
+        DataException failure = Failure(() => Mapper<Rare2>.Map(Json.From("""{"one":1e10}""")));
 
         Assert.StartsWith("Property 'one' could not be read into Rare2.One (Half): ", failure.Message);
         Assert.Contains("out of the range", failure.Message);
-        Assert.Throws<DataException>(() => Json.Read<Half>("-1e10"));
-        Assert.Throws<DataException>(() => Json.Read<Half[]>("[1e10]"));
-        Assert.Equal((Half)65504, Json.Read<Half>("65504"));
-        Assert.Equal((Half)0, Json.Read<Half>("1e-10"));
+        Assert.Throws<DataException>(() => Mapper<Half>.Map(Json.From("-1e10")));
+        Assert.Throws<DataException>(() => Mapper<Half[]>.Map(Json.From("[1e10]")));
+        Assert.Equal((Half)65504, Mapper<Half>.Map(Json.From("65504")));
+        Assert.Equal((Half)0, Mapper<Half>.Map(Json.From("1e-10")));
     }
 
     [Theory]
@@ -480,11 +478,11 @@ public sealed class JsonReadingKindTests
 
         if (expected is { } time)
         {
-            Assert.Equal(time, Json.Read<TimeOnly>(json));
+            Assert.Equal(time, Mapper<TimeOnly>.Map(Json.From(json)));
         }
         else
         {
-            Assert.Throws<DataException>(() => Json.Read<TimeOnly>(json));
+            Assert.Throws<DataException>(() => Mapper<TimeOnly>.Map(Json.From(json)));
         }
     }
 #endif
@@ -520,11 +518,11 @@ public sealed class JsonReadingKindTests
 
         if (expected is { } span)
         {
-            Assert.Equal(span, Json.Read<TimeSpan>(json));
+            Assert.Equal(span, Mapper<TimeSpan>.Map(Json.From(json)));
         }
         else
         {
-            Assert.Throws<DataException>(() => Json.Read<TimeSpan>(json));
+            Assert.Throws<DataException>(() => Mapper<TimeSpan>.Map(Json.From(json)));
         }
     }
 
@@ -532,15 +530,15 @@ public sealed class JsonReadingKindTests
     public void AFailureNamesThePropertyAsTheNamingPolicySpellsIt()
     {
         // The name is made when the value is described, before any document is seen, so it is the policy's form of the member's name.
-        Assert.StartsWith("Property 'v' could not be read into Box`1.V (Int32): ", Failure(() => Source.Read<Box<int>>("""{"V":"x"}""")).Message);
-        Assert.StartsWith("Property 'v' could not be read into Box`1.V (Int32): ", Failure(() => Source.Read<Box<int>>("""{"v":"x"}""")).Message);
-        Assert.StartsWith("Property 'V' could not be read into Box`1.V (Int32): ", Failure(() => new JsonSource(null).Read<Box<int>>("""{"V":"x"}""")).Message);
+        Assert.StartsWith("Property 'v' could not be read into Box`1.V (Int32): ", Failure(() => Mapper<Box<int>>.Map(Json.From("""{"V":"x"}""", Source))).Message);
+        Assert.StartsWith("Property 'v' could not be read into Box`1.V (Int32): ", Failure(() => Mapper<Box<int>>.Map(Json.From("""{"v":"x"}""", Source))).Message);
+        Assert.StartsWith("Property 'V' could not be read into Box`1.V (Int32): ", Failure(() => Mapper<Box<int>>.Map(Json.From("""{"V":"x"}""", new JsonSource(null)))).Message);
     }
 
     [Fact]
     public void AMissingConstructorArgumentGetsTheDefaultItDeclaresAsForEverySource()
     {
-        Constructed constructed = Source.Read<Constructed>("""{"a":1}""")!;
+        Constructed constructed = Mapper<Constructed>.Map(Json.From("""{"a":1}""", Source))!;
 
         Assert.Equal(1, constructed.A);
         Assert.Equal("dflt", constructed.B);
@@ -561,7 +559,7 @@ public sealed class JsonReadingKindTests
 
         foreach (int block in new[] { 1000, 8192 })
         {
-            List<Rec> recs = [.. Source.ReadAll<Rec>(new BlockStream(json, block))];
+            List<Rec> recs = [.. Mapper<Rec>.Stream(Json.From(new BlockStream(json, block), Source))];
 
             Assert.Equal(2, recs.Count);
             Assert.Equal(big, recs[0].Name);
@@ -577,7 +575,7 @@ public sealed class JsonReadingKindTests
 
         foreach (int block in new[] { 1, 2, 3, 5, 7, 11 })
         {
-            List<JsonElement> elements = [.. Source.ReadAll<JsonElement>(new BlockStream(bytes, block))];
+            List<JsonElement> elements = [.. Mapper<JsonElement>.Stream(Json.From(new BlockStream(bytes, block), Source))];
 
             Assert.Equal(5, elements.Count);
             Assert.Equal("} ] \" \\ { [", elements[0].GetProperty("name").GetString());

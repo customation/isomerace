@@ -213,7 +213,7 @@ public sealed class CopyAndFillTests : IDisposable
     {
         List<Parcel> sources = [MakeParcel(1), MakeParcel(2)];
 
-        List<Parcel> copies = Mapper<Parcel, Parcel>.MapAll(sources);
+        List<Parcel> copies = Mapper<Parcel>.MapAll(sources);
 
         Assert.Equal(2, copies.Count);
         AssertCopy(sources[0], copies[0]);
@@ -267,7 +267,7 @@ public sealed class CopyAndFillTests : IDisposable
         Parcel parcel = MakeParcel(4);
         parcel.Kids.Add(new Child { Id = 5, Label = "second" });
 
-        Shipment shipment = Mapper<Parcel, Shipment>.MapAll([parcel])[0];
+        Shipment shipment = Mapper<Shipment>.MapAll(new[] { parcel })[0];
 
         Assert.Equal(4, shipment.Id);
         Assert.Equal(2, shipment.Kids!.Length);
@@ -793,7 +793,7 @@ public sealed class CopyAndFillTests : IDisposable
         Gadget named = new();
         Gadget inferred = new();
 
-        Gadget returned = Mapper<DataRow, Gadget>.Map(table.Rows[0], named);
+        Gadget returned = Mapper<Gadget>.Map<DataRow>(table.Rows[0], named);
         Mapper<Gadget>.Map(table.Rows[0], inferred);
 
         Assert.Same(named, returned);
@@ -807,7 +807,7 @@ public sealed class CopyAndFillTests : IDisposable
         DataTable table = GadgetTable();
         table.Rows.Add(1, "a", 2.5, "x");
 
-        Assert.Throws<InvalidOperationException>(() => Mapper<DataTable, Gadget>.Map(table, new Gadget()));
+        Assert.Throws<InvalidOperationException>(() => Mapper<Gadget>.Map(table, new Gadget()));
     }
 
     [Fact]

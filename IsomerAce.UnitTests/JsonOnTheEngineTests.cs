@@ -39,19 +39,19 @@ public sealed class JsonOnTheEngineTests
     [Fact]
     public void ANullInADictionaryOfNumbersNamesTheEntry()
     {
-        DataException failure = Assert.Throws<DataException>(() => Json.Read<Counts>("""{"numbers":{"a":1,"b":null}}"""));
+        DataException failure = Assert.Throws<DataException>(() => Mapper<Counts>.Map(Json.From("""{"numbers":{"a":1,"b":null}}""")));
 
         Assert.StartsWith("Property 'numbers' could not be read into Counts.Numbers (Dictionary`2): ", failure.Message);
         Assert.Contains("The entry 'b' could not be read as Int32", failure.Message);
 
-        DataException root = Refused(() => Json.Read<Dictionary<string, int>>("""{"a":null}"""));
+        DataException root = Refused(() => Mapper<Dictionary<string, int>>.Map(Json.From("""{"a":null}""")));
         Assert.StartsWith("The JSON could not be read into Dictionary`2: The entry 'a' could not be read as Int32: ", root.Message);
     }
 
     [Fact]
     public void ANullInADictionaryOfAValueThatHasANullStaysNull()
     {
-        Optional read = Json.Read<Optional>("""{"numbers":{"a":1,"b":null},"names":{"x":null,"y":"s"},"raw":{"k":null,"m":[1]}}""")!;
+        Optional read = Mapper<Optional>.Map(Json.From("""{"numbers":{"a":1,"b":null},"names":{"x":null,"y":"s"},"raw":{"k":null,"m":[1]}}"""))!;
 
         Assert.Equal(1, read.Numbers!["a"]);
         Assert.Null(read.Numbers["b"]);
@@ -64,7 +64,7 @@ public sealed class JsonOnTheEngineTests
     [Fact]
     public void ASequenceOfElementsIsAListThatOutlivesTheDocument()
     {
-        Views read = Json.Read<Views>("""{"items":[{"x":1},{"x":2}],"listed":[3,4]}""")!;
+        Views read = Mapper<Views>.Map(Json.From("""{"items":[{"x":1},{"x":2}],"listed":[3,4]}"""))!;
 
         GC.Collect();
 
@@ -77,24 +77,24 @@ public sealed class JsonOnTheEngineTests
     [Fact]
     public void ASequenceOfElementsWhereNoArrayIsGivenIsRefused()
     {
-        Assert.Contains("A JSON array is wanted, and this is a JSON object.", Assert.Throws<DataException>(() => Json.Read<Views>("""{"items":{"a":1}}""")).Message);
-        Assert.Contains("A JSON array is wanted, and this is a JSON number.", Assert.Throws<DataException>(() => Json.Read<IEnumerable<JsonElement>>("5")).Message);
+        Assert.Contains("A JSON array is wanted, and this is a JSON object.", Assert.Throws<DataException>(() => Mapper<Views>.Map(Json.From("""{"items":{"a":1}}"""))).Message);
+        Assert.Contains("A JSON array is wanted, and this is a JSON number.", Assert.Throws<DataException>(() => Mapper<IEnumerable<JsonElement>>.Map(Json.From("5"))).Message);
     }
 
     [Fact]
     public void ADictionaryOfAddressesIsReadFromAnObject()
     {
-        Dictionary<string, Uri>? read = Json.Read<Dictionary<string, Uri>>("""{"a":"http://x.test/a","b":"/rel"}""");
+        Dictionary<string, Uri>? read = Mapper<Dictionary<string, Uri>>.Map(Json.From("""{"a":"http://x.test/a","b":"/rel"}"""));
 
         Assert.Equal(new Uri("http://x.test/a"), read!["a"]);
         Assert.Equal(new Uri("/rel", UriKind.Relative), read["b"]);
-        Assert.Null(Json.Read<Dictionary<string, Uri>>("""{"a":null}""")!["a"]);
+        Assert.Null(Mapper<Dictionary<string, Uri>>.Map(Json.From("""{"a":null}"""))!["a"]);
     }
 
     [Fact]
     public void AListOfOptionalVersionsKeepsItsNulls()
     {
-        List<Version?>? read = Json.Read<List<Version?>>("""["1.2.3",null,"4.5"]""");
+        List<Version?>? read = Mapper<List<Version?>>.Map(Json.From("""["1.2.3",null,"4.5"]"""));
 
         Assert.Equal([new Version(1, 2, 3), null, new Version(4, 5)], read);
     }
@@ -102,15 +102,15 @@ public sealed class JsonOnTheEngineTests
     [Fact]
     public void AnAddressIsReadAsTheRootAndAsEachElementOfAnArray()
     {
-        Assert.Equal(new Uri("http://x.test/"), Json.Read<Uri>("\"http://x.test/\""));
-        Assert.Equal([new Uri("http://a.test/"), new Uri("http://b.test/")], Json.ReadAll<Uri>("""["http://a.test/","http://b.test/"]"""));
-        Assert.Null(Json.Read<Uri>("null"));
+        Assert.Equal(new Uri("http://x.test/"), Mapper<Uri>.Map(Json.From("\"http://x.test/\"")));
+        Assert.Equal([new Uri("http://a.test/"), new Uri("http://b.test/")], Mapper<Uri>.MapAll(Json.From("""["http://a.test/","http://b.test/"]""")));
+        Assert.Null(Mapper<Uri>.Map(Json.From("null")));
     }
 
     [Fact]
     public void AnEntryThatCannotBeReadIsNamedByItsKey()
     {
-        DataException failure = Refused(() => Json.Read<Dictionary<string, Version>>("""{"a":"1.2","b":"x"}"""));
+        DataException failure = Refused(() => Mapper<Dictionary<string, Version>>.Map(Json.From("""{"a":"1.2","b":"x"}""")));
 
         Assert.StartsWith("The JSON could not be read into Dictionary`2: The entry 'b' could not be read as Version: ", failure.Message);
     }
@@ -118,7 +118,7 @@ public sealed class JsonOnTheEngineTests
     [Fact]
     public void AnElementThatCannotBeReadIsNamedByItsPlace()
     {
-        DataException failure = Refused(() => Json.Read<List<Version>>("""["1.2","x"]"""));
+        DataException failure = Refused(() => Mapper<List<Version>>.Map(Json.From("""["1.2","x"]""")));
 
         Assert.StartsWith("The JSON could not be read into List`1: The element at index 1 could not be read as Version: ", failure.Message);
     }
@@ -127,11 +127,11 @@ public sealed class JsonOnTheEngineTests
     [Fact]
     public void ADictionaryOfHalfNumbersIsReadAsTheRoot()
     {
-        Dictionary<string, Half>? read = Json.Read<Dictionary<string, Half>>("""{"a":1.5,"b":-2}""");
+        Dictionary<string, Half>? read = Mapper<Dictionary<string, Half>>.Map(Json.From("""{"a":1.5,"b":-2}"""));
 
         Assert.Equal((Half)1.5, read!["a"]);
         Assert.Equal((Half)(-2), read["b"]);
-        Assert.Equal([(Half)1, (Half)2], Json.Read<Half[]>("[1,2]")!);
+        Assert.Equal([(Half)1, (Half)2], Mapper<Half[]>.Map(Json.From("[1,2]"))!);
     }
 #endif
 }

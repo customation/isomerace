@@ -316,7 +316,7 @@ public sealed class TargetCollectionTests
         public string Text<T>(T item)
         {
             System.Text.StringBuilder writer = new();
-            Write(item, writer);
+            Mapper.Write(item, To(writer));
             return writer.ToString();
         }
     }

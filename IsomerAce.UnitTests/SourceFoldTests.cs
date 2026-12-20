@@ -91,7 +91,7 @@ public sealed class SourceFoldTests
     [Fact]
     public void LinesWithTheSameKeyAreOneObjectWhetherTheyComeTogetherOrNot()
     {
-        List<Order> orders = Source.MapAll<Order>(Export);
+        List<Order> orders = Mapper<Order>.MapAll(Source.Items(Export));
 
         Assert.Equal([1, 2, 3], orders.Select(order => order.Id));
         Assert.Equal(["Ada", "Bob", "Cy"], orders.Select(order => order.Customer));
@@ -103,7 +103,7 @@ public sealed class SourceFoldTests
     [Fact]
     public void AnObjectWhoseLineNumberIsBlankHasNoLines()
     {
-        List<Order> orders = Source.MapAll<Order>(Export);
+        List<Order> orders = Mapper<Order>.MapAll(Source.Items(Export));
 
         Assert.Empty(orders[1].Lines);
         Assert.Equal([12], orders[2].Lines.Select(line => line.Id));
@@ -112,7 +112,7 @@ public sealed class SourceFoldTests
     [Fact]
     public void OneLineOnItsOwnGivesTheObjectWithTheOneLineItHolds()
     {
-        Order order = Source.Map<Order>(Export[1]);
+        Order order = Mapper<Order>.Map(Source.Item(Export[1]));
 
         Assert.Equal(1, order.Id);
         Assert.Equal([11], order.Lines.Select(line => line.Id));
@@ -121,7 +121,7 @@ public sealed class SourceFoldTests
     [Fact]
     public void ATargetThatCollectsNothingIsMappedLineByLine()
     {
-        List<Customer> customers = Source.MapAll<Customer>(Export);
+        List<Customer> customers = Mapper<Customer>.MapAll(Source.Items(Export));
 
         Assert.Equal([1, 1, 2, 3, 1], customers.Select(customer => customer.Id));
     }
@@ -129,7 +129,7 @@ public sealed class SourceFoldTests
     [Fact]
     public void ASourceThatDoesNotFoldMapsEveryLineOnItsOwn()
     {
-        List<Order> orders = new ExportSource(folds: false).MapAll<Order>(Export);
+        List<Order> orders = Mapper<Order>.MapAll(new ExportSource(folds: false).Items(Export));
 
         // Nothing is collected: a line is an order, and Lines is left as the constructor made it.
         Assert.Equal([1, 1, 2, 3, 1], orders.Select(order => order.Id));
@@ -139,14 +139,14 @@ public sealed class SourceFoldTests
     [Fact]
     public void NoLinesGiveNoObjects()
     {
-        Assert.Empty(Source.MapAll<Order>([]));
-        Assert.Empty(Source.Stream<Order>([]));
+        Assert.Empty(Mapper<Order>.MapAll(Source.Items([])));
+        Assert.Empty(Mapper<Order>.Stream(Source.Items([])));
     }
 
     [Fact]
     public void ANullLineIsPassedOverWhenTheLinesFold()
     {
-        List<Order> orders = Source.MapAll<Order>([Export[0], null!, Export[1]]);
+        List<Order> orders = Mapper<Order>.MapAll(Source.Items([Export[0], null!, Export[1]]));
 
         Assert.Single(orders);
         Assert.Equal(2, orders[0].Lines.Count);
@@ -177,7 +177,7 @@ public sealed class SourceFoldTests
     public void AnObjectIsHandedOutBeforeTheLinesAreAllTaken()
     {
         List<int> taken = [];
-        using IEnumerator<Order> orders = Source.Stream<Order>(Counting(Together, taken)).GetEnumerator();
+        using IEnumerator<Order> orders = Mapper<Order>.Stream(Source.Items(Counting(Together, taken))).GetEnumerator();
 
         Assert.Empty(taken);
         Assert.True(orders.MoveNext());
@@ -200,8 +200,8 @@ public sealed class SourceFoldTests
     [Fact]
     public void StreamingGivesWhatMapAllGivesWhenTheLinesComeTogether()
     {
-        List<Order> streamed = [.. Source.Stream<Order>(Together)];
-        List<Order> all = Source.MapAll<Order>(Together);
+        List<Order> streamed = [.. Mapper<Order>.Stream(Source.Items(Together))];
+        List<Order> all = Mapper<Order>.MapAll(Source.Items(Together));
 
         Assert.Equal(all.Select(order => order.Id), streamed.Select(order => order.Id));
         Assert.Equal(all.Select(order => order.Lines.Count), streamed.Select(order => order.Lines.Count));
@@ -214,7 +214,7 @@ public sealed class SourceFoldTests
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(() =>
         {
-            foreach (Order order in Source.Stream<Order>(Export))
+            foreach (Order order in Mapper<Order>.Stream(Source.Items(Export)))
             {
                 handedOut.Add(order);
             }
@@ -236,7 +236,7 @@ public sealed class SourceFoldTests
 
         DataException error = Assert.Throws<DataException>(() =>
         {
-            foreach (Order order in Source.Stream<Order>(lines))
+            foreach (Order order in Mapper<Order>.Stream(Source.Items(lines)))
             {
                 handedOut.Add(order);
             }
@@ -254,7 +254,7 @@ public sealed class SourceFoldTests
 
         Assert.Throws<DataException>(() =>
         {
-            foreach (Order order in Source.Stream<Order>(lines))
+            foreach (Order order in Mapper<Order>.Stream(Source.Items(lines)))
             {
                 handedOut.Add(order);
             }
@@ -267,7 +267,7 @@ public sealed class SourceFoldTests
     public void ATargetThatCollectsNothingIsStreamedLineByLine()
     {
         List<int> taken = [];
-        using IEnumerator<Customer> customers = Source.Stream<Customer>(Counting(Together, taken)).GetEnumerator();
+        using IEnumerator<Customer> customers = Mapper<Customer>.Stream(Source.Items(Counting(Together, taken))).GetEnumerator();
 
         Assert.True(customers.MoveNext());
         Assert.Equal([1], taken);
@@ -280,14 +280,14 @@ public sealed class SourceFoldTests
     [Fact]
     public void StreamingNeedsItems()
     {
-        Assert.Throws<ArgumentNullException>(() => Source.Stream<Order>(null!));
+        Assert.Throws<ArgumentNullException>(() => Mapper<Order>.Stream(Source.Items(null!)));
     }
 
     [Fact]
     public void ATargetThatCannotBeBuiltIsAnErrorWhenStreamingIsAskedFor()
     {
         // The method is made when Stream is called, not when its result is first read.
-        InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => new ExportSource().Stream<Stubborn>([]));
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => Mapper<Stubborn>.Stream(new ExportSource().Items([])));
 
         Assert.Equal(
             "IsomerAce.UnitTests.SourceFoldTests+Stubborn cannot be built: it has no parameterless constructor, and no constructor whose parameters can all be filled from the export line's fields.",

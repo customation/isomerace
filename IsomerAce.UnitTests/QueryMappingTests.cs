@@ -4,7 +4,7 @@ using System.Linq.Expressions;
 namespace IsomerAce.UnitTests;
 
 /// <summary>
-/// The two branches of <see cref="QueryableExtensions.MapTo{TSource, TTarget}"/> that need no database: a query over
+/// The two branches of <see cref="Mapper{TTarget}.Project{TSource}"/> that need no database: a query over
 /// objects in memory is mapped by the compiled mapper, and a query whose provider translates refuses a member
 /// that is set by a function.
 /// </summary>
@@ -107,17 +107,17 @@ public sealed class QueryMappingTests
     {
         List<Order> orders = Orders();
 
-        AssertOrders(orders.AsQueryable().MapTo<Order, OrderDto>().ToList());
-        AssertOrders(orders.AsQueryable().Where(order => order.Id > 0).MapTo<OrderDto>().ToList());
+        AssertOrders(Mapper<OrderDto>.Project(orders.AsQueryable()).ToList());
+        AssertOrders(Mapper<OrderDto>.Project(orders.AsQueryable().Where(order => order.Id > 0)).ToList());
     }
 
     [Fact]
     public void AMemberSetByAFunctionCannotGoIntoAQuery()
     {
-        Assert.Equal("#1", Mapper<Order, OrderSummary>.Map(new Order { Id = 1 }).Label);
+        Assert.Equal("#1", Mapper<OrderSummary>.Map(new Order { Id = 1 }).Label);
 
         NotSupportedException exception = Assert.Throws<NotSupportedException>(
-            () => new TranslatingQuery<Order>().MapTo<Order, OrderSummary>());
+            () => Mapper<OrderSummary>.Project(new TranslatingQuery<Order>()));
 
         Assert.Contains("OrderSummary.Label", exception.Message);
         Assert.Contains("SetExpression", exception.Message);

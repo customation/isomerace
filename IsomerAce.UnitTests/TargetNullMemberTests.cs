@@ -267,7 +267,7 @@ public sealed class TargetNullMemberTests
         public string Text<TSource>(TSource item)
         {
             System.Text.StringBuilder writer = new();
-            Write(item, writer);
+            Mapper.Write(item, To(writer));
             return writer.ToString();
         }
     }

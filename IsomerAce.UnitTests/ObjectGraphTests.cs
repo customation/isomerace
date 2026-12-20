@@ -44,8 +44,8 @@ public class ObjectGraphTests
             Customer = new Customer { Id = 3, Name = "Ada", Address = new Address { City = "Oslo", Street = "1 Main St" } },
         };
 
-        FlatOrder flat = Mapper<Order, FlatOrder>.Map(order);
-        Order back = Mapper<FlatOrder, Order>.Map(flat);
+        FlatOrder flat = Mapper<FlatOrder>.Map(order);
+        Order back = Mapper<Order>.Map(flat);
 
         Assert.Equal((7, 3, "Ada", "Oslo"), (flat.Id, flat.CustomerId, flat.CustomerName, flat.CustomerAddressCity));
         Assert.Equal(7, back.Id);
@@ -92,7 +92,7 @@ public class ObjectGraphTests
             Sites = { [1] = new Address { City = "Oslo" }, [2] = new Address { City = "Bergen" } },
         };
 
-        StockDto dto = Mapper<Stock, StockDto>.Map(stock);
+        StockDto dto = Mapper<StockDto>.Map(stock);
 
         Assert.Equal(new Dictionary<string, long> { ["anvil"] = 2, ["hammer"] = 5 }, dto.Counts);
         Assert.Equal(new AddressDto("Oslo", null), dto.Sites!["1"]);
@@ -178,7 +178,7 @@ public class ObjectGraphTests
             ],
         };
 
-        DrawingDto dto = Mapper<Drawing, DrawingDto>.Map(drawing);
+        DrawingDto dto = Mapper<DrawingDto>.Map(drawing);
 
         CircleDto main = Assert.IsType<CircleDto>(dto.Main);
         Assert.Equal(("sun", 2.0), (main.Name, main.Radius));
@@ -191,7 +191,7 @@ public class ObjectGraphTests
     public void AnUnregisteredDerivedSourceOfAnAbstractTargetIsAnError()
     {
         InvalidOperationException exception = Assert.Throws<InvalidOperationException>(
-            () => Mapper<Shape, ShapeDto>.Map(new Triangle()));
+            () => Mapper<ShapeDto>.Map<Shape>(new Triangle()));
 
         Assert.Contains("Triangle", exception.Message);
     }
@@ -201,7 +201,7 @@ public class ObjectGraphTests
     {
         ShapeDto existing = new CircleDto { Name = "old", Radius = 1 };
 
-        Mapper<Shape, ShapeDto>.Map(new Circle { Name = "new", Radius = 9 }, existing);
+        Mapper<ShapeDto>.Map<Shape>(new Circle { Name = "new", Radius = 9 }, existing);
 
         Assert.Equal(("new", 9.0), (existing.Name, ((CircleDto)existing).Radius));
     }
@@ -240,9 +240,9 @@ public class ObjectGraphTests
         parent.Children.Add(new Child { Name = "Anne", Parent = parent });
         parent.Favourite = parent.Children[1];
 
-        ParentDto dto = Mapper<Parent, ParentDto>.Map(parent);
-        ParentDto again = Mapper<Parent, ParentDto>.Map(parent);
-        ChildDto fromChild = Mapper<Child, ChildDto>.Map(parent.Children[0]);
+        ParentDto dto = Mapper<ParentDto>.Map(parent);
+        ParentDto again = Mapper<ParentDto>.Map(parent);
+        ChildDto fromChild = Mapper<ChildDto>.Map<Child>(parent.Children[0]);
 
         Assert.Equal(["Byron", "Anne"], dto.Children!.Select(child => child.Name));
         Assert.All(dto.Children!, child => Assert.Same(dto, child.Parent));

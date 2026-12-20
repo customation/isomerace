@@ -104,7 +104,7 @@ public sealed class InterfaceSourceTests
     [Fact]
     public void TheMembersOfEveryInheritedInterfaceAreMapped()
     {
-        AssertBlueprint(Mapper<IBlueprint, BlueprintModel>.Map(new ClassBlueprint()), "b1", "first", 3, "a", "b");
+        AssertBlueprint(Mapper<BlueprintModel>.Map<IBlueprint>(new ClassBlueprint()), "b1", "first", 3, "a", "b");
     }
 
     [Fact]
@@ -112,20 +112,20 @@ public sealed class InterfaceSourceTests
     {
         IBlueprint boxed = new StructBlueprint();
 
-        AssertBlueprint(Mapper<IBlueprint, BlueprintModel>.Map(boxed), "s1", "struct", 4, "c");
+        AssertBlueprint(Mapper<BlueprintModel>.Map(boxed), "s1", "struct", 4, "c");
     }
 
     [Fact]
     public void AnExplicitImplementationIsMapped()
     {
-        AssertBlueprint(Mapper<IBlueprint, BlueprintModel>.Map(new ExplicitBlueprint()), "e1", "explicit", 5);
+        AssertBlueprint(Mapper<BlueprintModel>.Map<IBlueprint>(new ExplicitBlueprint()), "e1", "explicit", 5);
     }
 
     [Fact]
     public void TheMembersOfAnInheritedInterfaceCanBeAskedForOnTheMiddleInterface()
     {
         INamed named = new ClassBlueprint();
-        NamedModel model = Mapper<INamed, NamedModel>.Map(named);
+        NamedModel model = Mapper<NamedModel>.Map(named);
 
         Assert.Equal("b1", model.Id);
         Assert.Equal("first", model.Name);
@@ -185,7 +185,7 @@ public sealed class InterfaceSourceTests
     [Fact]
     public void ADiamondGivesEachMemberOnce()
     {
-        DiamondModel model = Mapper<IBottom, DiamondModel>.Map(new Diamond());
+        DiamondModel model = Mapper<DiamondModel>.Map<IBottom>(new Diamond());
 
         Assert.Equal(7, model.Root);
         Assert.Equal("l", model.Left);
@@ -259,11 +259,11 @@ public sealed class InterfaceSourceTests
     [Fact]
     public void ANameDeclaredAgainWithNewIsTheNearestOne()
     {
-        CodeModel model = Mapper<IRecoded, CodeModel>.Map(new Recoded());
+        CodeModel model = Mapper<CodeModel>.Map<IRecoded>(new Recoded());
 
         Assert.Equal("text", model.Code);
         Assert.Equal("k", model.Kind);
-        Assert.Equal(99, Mapper<IRecodedAgain, LongCodeModel>.Map(new RecodedAgain()).Code);
+        Assert.Equal(99, Mapper<LongCodeModel>.Map<IRecodedAgain>(new RecodedAgain()).Code);
         Assert.Equal(["Code", "Kind"], Names(typeof(IRecodedAgain)).OrderBy(name => name, StringComparer.Ordinal));
     }
 
@@ -308,9 +308,9 @@ public sealed class InterfaceSourceTests
     public void TwoUnrelatedInterfacesWithOneNameGiveTheOneWhoseNameIsFirstInOrdinalOrder()
     {
         // The order the interfaces are listed in does not decide: IAlpha sorts before IBeta.
-        Assert.Equal("alpha", Mapper<IBothOrdered, TagModel>.Map(new Both()).Tag);
-        Assert.Equal("alpha", Mapper<IBothOther, TagModel>.Map(new Both()).Tag);
-        Assert.Equal("alpha", Mapper<IBothDeeper, TagModel>.Map(new Both()).Tag);
+        Assert.Equal("alpha", Mapper<TagModel>.Map<IBothOrdered>(new Both()).Tag);
+        Assert.Equal("alpha", Mapper<TagModel>.Map<IBothOther>(new Both()).Tag);
+        Assert.Equal("alpha", Mapper<TagModel>.Map<IBothDeeper>(new Both()).Tag);
     }
 
     public interface IMoreSpecific : IBeta
@@ -328,7 +328,7 @@ public sealed class InterfaceSourceTests
     [Fact]
     public void ARedeclarationBeatsTheInheritedNameWhateverTheOrder()
     {
-        Assert.Equal("specific", Mapper<IMoreSpecific, TagModel>.Map(new MoreSpecific()).Tag);
+        Assert.Equal("specific", Mapper<TagModel>.Map<IMoreSpecific>(new MoreSpecific()).Tag);
     }
 
     // ---- flattened names, nested members, elements -----------------------------------------
@@ -427,7 +427,7 @@ public sealed class InterfaceSourceTests
     [Fact]
     public void FlattenedNamesReachMembersInheritedByAnInterfaceTypedMember()
     {
-        FlatOrder model = Mapper<IOrder, FlatOrder>.Map(SampleOrder());
+        FlatOrder model = Mapper<FlatOrder>.Map<IOrder>(SampleOrder());
 
         Assert.Equal("o1", model.Id);
         Assert.Equal("Ada", model.CustomerName);
@@ -438,7 +438,7 @@ public sealed class InterfaceSourceTests
     [Fact]
     public void NestedMembersAndElementsTypedAsInterfacesKeepTheirInheritedMembers()
     {
-        NestedOrder model = Mapper<IOrder, NestedOrder>.Map(SampleOrder());
+        NestedOrder model = Mapper<NestedOrder>.Map<IOrder>(SampleOrder());
 
         Assert.Equal("o1", model.Id);
         Assert.Equal("p1", model.Customer!.Id);
@@ -468,7 +468,7 @@ public sealed class InterfaceSourceTests
     {
         BlueprintModel target = new() { Version = 1 };
 
-        BlueprintModel result = Mapper<IBlueprint, BlueprintModel>.Map(new ClassBlueprint(), target);
+        BlueprintModel result = Mapper<BlueprintModel>.Map<IBlueprint>(new ClassBlueprint(), target);
 
         Assert.Same(target, result);
         AssertBlueprint(target, "b1", "first", 3, "a", "b");
@@ -487,7 +487,7 @@ public sealed class InterfaceSourceTests
     [Fact]
     public void AMapAllOfInterfaceItemsGivesEachOne()
     {
-        List<BlueprintModel> models = Mapper<IBlueprint, BlueprintModel>.MapAll(new IBlueprint[] { new ClassBlueprint(), new ExplicitBlueprint() });
+        List<BlueprintModel> models = Mapper<BlueprintModel>.MapAll(new IBlueprint[] { new ClassBlueprint(), new ExplicitBlueprint() });
 
         Assert.Equal(["b1", "e1"], models.Select(model => model.Id));
         Assert.Equal(["first", "explicit"], models.Select(model => model.Name));
@@ -541,7 +541,7 @@ public sealed class InterfaceSourceTests
             new FlatRow(2, "Bo", 12, "pad"),
         ];
 
-        List<FoldedOrder> orders = Mapper<IFlatRow, FoldedOrder>.MapAll(rows);
+        List<FoldedOrder> orders = Mapper<FoldedOrder>.MapAll(rows);
 
         Assert.Equal(2, orders.Count);
         Assert.Equal("Ada", orders[0].Customer);
@@ -585,13 +585,13 @@ public sealed class InterfaceSourceTests
 
         Assert.Equal(
             """{"Id":"b1","Name":"first","Steps":[{"Title":"a"},{"Title":"b"}],"Version":3}""",
-            Sorted(Json.Text(blueprint)));
+            Sorted(Mapper.Write(blueprint, Json.ToText())));
     }
 
     [Fact]
     public void AnInterfaceTypedMemberIsWrittenWithTheInheritedMembers()
     {
-        string text = Json.Text(new Holder { Person = new Person("p1", "Ada", new Address("Oslo", "Main")) });
+        string text = Mapper.Write(new Holder { Person = new Person("p1", "Ada", new Address("Oslo", "Main")) }, Json.ToText());
 
         Assert.Equal(
             """{"Person":{"Address":{"City":"Oslo","Street":"Main"},"Id":"p1","Name":"Ada"}}""",
@@ -724,7 +724,7 @@ public sealed class InterfaceSourceTests
     [Fact]
     public void AClassSourceGivesWhatItAlwaysGave()
     {
-        ChildModel model = Mapper<Child, ChildModel>.Map(new Child { Id = 3, Name = "n", Extra = "x" });
+        ChildModel model = Mapper<ChildModel>.Map(new Child { Id = 3, Name = "n", Extra = "x" });
 
         Assert.Equal(3, model.Id);
         Assert.Equal("n", model.Name);

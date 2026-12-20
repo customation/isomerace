@@ -32,9 +32,14 @@ namespace IsomerAce.Json;
 /// stay usable after the document they came from is gone.
 /// </para>
 /// <para>
-/// Registered with <see cref="MapperSources.Add{TItem}"/>, or not: without a
+/// Registered with <see cref="Mapper.AddSource{TItem}"/>, or not: without a
 /// registration of its own, <see cref="Default"/> is what reads a
 /// <see cref="JsonElement"/> when one is mapped.
+/// </para>
+/// <para>
+/// Text, bytes and streams are read through <see cref="Json.From(string, JsonSource)"/> and the other forms
+/// of <c>Json.From</c>, which take the source to read with. <see cref="Read{T}(ReadOnlySpan{byte})"/> and
+/// <see cref="ReadAll{T}(ReadOnlySpan{byte})"/> read bytes that are only a span, which no input can hold.
 /// </para>
 /// <para>
 /// Text, bytes and streams are read forward, straight from a <see cref="Utf8JsonReader"/>, with no document made
@@ -151,20 +156,9 @@ public sealed class JsonSource : Source<JsonElement>
         return given;
     }
 
-    /// <summary>
-    /// Maps one JSON document, the text of which is <paramref name="json"/>.
-    /// A root that is JSON null gives <c>default</c>.
-    /// </summary>
-    /// <typeparam name="T">What the root is read as: an object, a record, a single value, or a collection of them.</typeparam>
-    /// <param name="json">The JSON text.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="json"/> is null.</exception>
-    /// <exception cref="JsonException">The text is not JSON.</exception>
-    /// <exception cref="InvalidOperationException"><typeparamref name="T"/> cannot be built from the source.</exception>
-    /// <exception cref="System.Data.DataException">A value cannot be read as the member it is for.</exception>
-    public T? Read<T>(string json)
+    /// <summary>One JSON document, the text of which is <paramref name="json"/>; a root that is JSON null gives <c>default</c>.</summary>
+    internal T? Read<T>(string json)
     {
-        ArgumentNullException.ThrowIfNull(json);
-
         if (Reads<T>() is { } read)
         {
             return ReadText(json, read);
@@ -174,8 +168,12 @@ public sealed class JsonSource : Source<JsonElement>
         return Root<T>(document.RootElement);
     }
 
-    /// <summary>Maps one JSON document in UTF-8, with or without a byte order mark. A root that is JSON null gives <c>default</c>.</summary>
-    /// <typeparam name="T">What the root is read as.</typeparam>
+    /// <summary>
+    /// Maps one JSON document in UTF-8, with or without a byte order mark, that is only a span: the door for
+    /// bytes no input can hold. Bytes in an array or in memory are read with
+    /// <c>Mapper&lt;T&gt;.Map(Json.From(utf8, source))</c>. A root that is JSON null gives <c>default</c>.
+    /// </summary>
+    /// <typeparam name="T">What the root is read as: an object, a record, a single value, or a collection of them.</typeparam>
     /// <param name="utf8">The JSON.</param>
     /// <exception cref="JsonException">The bytes are not JSON.</exception>
     /// <exception cref="InvalidOperationException"><typeparamref name="T"/> cannot be built from the source.</exception>
@@ -209,20 +207,9 @@ public sealed class JsonSource : Source<JsonElement>
         }
     }
 
-    /// <summary>
-    /// Maps one JSON document read from <paramref name="utf8"/> to its end. The
-    /// stream is not closed. A root that is JSON null gives <c>default</c>.
-    /// </summary>
-    /// <typeparam name="T">What the root is read as.</typeparam>
-    /// <param name="utf8">The stream the JSON is read from, with or without a byte order mark.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="utf8"/> is null.</exception>
-    /// <exception cref="JsonException">The stream does not hold JSON.</exception>
-    /// <exception cref="InvalidOperationException"><typeparamref name="T"/> cannot be built from the source.</exception>
-    /// <exception cref="System.Data.DataException">A value cannot be read as the member it is for.</exception>
-    public T? Read<T>(Stream utf8)
+    /// <summary>One JSON document read from <paramref name="utf8"/> to its end, which is not closed; a root that is JSON null gives <c>default</c>.</summary>
+    internal T? Read<T>(Stream utf8)
     {
-        ArgumentNullException.ThrowIfNull(utf8);
-
         if (Reads<T>() is { } read)
         {
             byte[] held = Drain(utf8, out int length);
@@ -250,17 +237,9 @@ public sealed class JsonSource : Source<JsonElement>
         return Root<T>(document.RootElement);
     }
 
-    /// <summary>Maps each element of the JSON array in <paramref name="json"/>.</summary>
-    /// <typeparam name="T">What each element is read as.</typeparam>
-    /// <param name="json">The JSON text: an array.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="json"/> is null.</exception>
-    /// <exception cref="JsonException">The text is not JSON.</exception>
-    /// <exception cref="InvalidOperationException">The root is not an array, or <typeparamref name="T"/> cannot be built from the source.</exception>
-    /// <exception cref="System.Data.DataException">A value cannot be read as the member it is for.</exception>
-    public List<T> ReadAll<T>(string json)
+    /// <summary>Each element of the JSON array in <paramref name="json"/>.</summary>
+    internal List<T> ReadAll<T>(string json)
     {
-        ArgumentNullException.ThrowIfNull(json);
-
         if (Reads<T>() is { } read)
         {
             byte[] held = Transcode(json, out int length);
@@ -286,7 +265,11 @@ public sealed class JsonSource : Source<JsonElement>
         return Elements<T>(document.RootElement);
     }
 
-    /// <summary>Maps each element of the JSON array in <paramref name="utf8"/>, with or without a byte order mark.</summary>
+    /// <summary>
+    /// Maps each element of the JSON array in <paramref name="utf8"/>, with or without a byte order mark, that
+    /// is only a span: the door for bytes no input can hold. Bytes in an array or in memory are read with
+    /// <c>Mapper&lt;T&gt;.MapAll(Json.From(utf8, source))</c>.
+    /// </summary>
     /// <typeparam name="T">What each element is read as.</typeparam>
     /// <param name="utf8">The JSON: an array.</param>
     /// <exception cref="JsonException">The bytes are not JSON.</exception>
@@ -321,47 +304,37 @@ public sealed class JsonSource : Source<JsonElement>
         }
     }
 
-    /// <summary>
-    /// Maps each element of the JSON array in <paramref name="utf8"/>, one at a
-    /// time as the stream is read: the stream is read in blocks, an element is
-    /// mapped and handed out as soon as it is whole, and nothing but the bytes
-    /// not yet used is kept, so a file of any length needs the memory of its
-    /// largest element.
-    /// </summary>
-    /// <remarks>
-    /// The method that maps is compiled when this is called; the stream is read
-    /// when the result is enumerated. The stream is not closed. A failure in the
-    /// JSON, or in an element, comes when that element is reached, after the
-    /// elements before it.
-    /// </remarks>
-    /// <typeparam name="T">What each element is read as.</typeparam>
-    /// <param name="utf8">The stream the JSON is read from: an array, with or without a byte order mark.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="utf8"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">
-    /// <typeparamref name="T"/> cannot be built from the source; or, when enumerating, the root is not an array.
-    /// </exception>
-    /// <exception cref="JsonException">When enumerating: the stream does not hold JSON, or has content after the array.</exception>
-    public IEnumerable<T> ReadAll<T>(Stream utf8)
+    /// <summary>Each element of the JSON array read from <paramref name="utf8"/> to its end, which is not closed.</summary>
+    internal List<T> ReadAll<T>(Stream utf8) => AllOf<T>(Drain(utf8, out int length), length);
+
+    /// <summary>As <see cref="ReadAll{T}(Stream)"/>, reading the stream without blocking.</summary>
+    internal async Task<List<T>> ReadAllAsync<T>(Stream utf8, CancellationToken cancellation)
     {
-        ArgumentNullException.ThrowIfNull(utf8);
-        return Reads<T>() is { } read ? Streamed(utf8, read) : Streamed(utf8, For<T>());
+        (byte[] held, int length) = await DrainAsync(utf8, cancellation).ConfigureAwait(false);
+        return AllOf<T>(held, length);
     }
 
     /// <summary>
-    /// As <see cref="ReadAll{T}(Stream)"/>, reading the stream without blocking.
+    /// Each element of the JSON array in <paramref name="utf8"/>, one at a time as the stream is read: the
+    /// stream is read in blocks, an element is mapped and handed out as soon as it is whole, and nothing but
+    /// the bytes not yet used is kept, so a stream of any length needs the memory of its largest element. The
+    /// method that maps is compiled when this is called; the stream is read when the result is enumerated, and
+    /// is not closed. A failure in the JSON, or in an element, comes when that element is reached, after the
+    /// elements before it.
     /// </summary>
-    /// <typeparam name="T">What each element is read as.</typeparam>
-    /// <param name="utf8">The stream the JSON is read from: an array, with or without a byte order mark.</param>
-    /// <param name="cancellation">Stops the reading: an <see cref="OperationCanceledException"/> comes when it is next waited on.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="utf8"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">
-    /// <typeparamref name="T"/> cannot be built from the source; or, when enumerating, the root is not an array.
-    /// </exception>
-    /// <exception cref="JsonException">When enumerating: the stream does not hold JSON, or has content after the array.</exception>
-    public IAsyncEnumerable<T> ReadAllAsync<T>(Stream utf8, CancellationToken cancellation = default)
+    internal IEnumerable<T> Stream<T>(Stream utf8) => Reads<T>() is { } read ? Streamed(utf8, read) : Streamed(utf8, For<T>());
+
+    /// <summary>As <see cref="Stream{T}(System.IO.Stream)"/>, reading the stream without blocking.</summary>
+    internal IAsyncEnumerable<T> StreamAsync<T>(Stream utf8, CancellationToken cancellation)
+        => Reads<T>() is { } read ? StreamedAsync(utf8, read, cancellation) : StreamedAsync(utf8, For<T>(), cancellation);
+
+    /// <summary>The text as UTF-8 that a stream can be read from, for elements handed out one at a time.</summary>
+    internal static MemoryStream Utf8Of(string json)
     {
-        ArgumentNullException.ThrowIfNull(utf8);
-        return Reads<T>() is { } read ? StreamedAsync(utf8, read, cancellation) : StreamedAsync(utf8, For<T>(), cancellation);
+        byte[] held = Transcode(json, out int length);
+        byte[] bytes = held.AsSpan(0, length).ToArray();
+        Release(held, length);
+        return new MemoryStream(bytes, writable: false);
     }
 
     /// <summary>The property of an item the engine has found to be an object.</summary>
@@ -460,7 +433,7 @@ public sealed class JsonSource : Source<JsonElement>
     internal static string? WholeItemOf(Exception error) => error.Data[RootKey] as string;
 
     private static InvalidOperationException NotAnArray(string kind)
-        => new($"ReadAll reads the elements of a JSON array, and the document holds a JSON {kind}. Use Read for a single value.");
+        => new($"MapAll and Stream read the elements of a JSON array, and the document holds a JSON {kind}. Use Map for a single value.");
 
     /// <summary>
     /// The bytes in an array of the pool, without a byte order mark: a document is parsed once from memory it
@@ -551,6 +524,69 @@ public sealed class JsonSource : Source<JsonElement>
         byte[] held = ArrayPool<byte>.Shared.Rent(length);
         Strict.GetBytes(json, 0, json.Length, held, 0);
         return held;
+    }
+
+    /// <summary>The elements of the array in <paramref name="held"/>, an array of the pool that goes back when they are read.</summary>
+    private List<T> AllOf<T>(byte[] held, int length)
+    {
+        try
+        {
+            ReadOnlySpan<byte> bytes = WithoutMark(held.AsSpan(0, length));
+
+            if (Reads<T>() is { } read)
+            {
+                try
+                {
+                    return Elements(bytes, read);
+                }
+                catch (Exception error) when (error is not JsonException)
+                {
+                    return AgainAll<T>(held.AsMemory(length - bytes.Length, bytes.Length));
+                }
+            }
+
+            using JsonDocument document = JsonDocument.Parse(held.AsMemory(length - bytes.Length, bytes.Length));
+            return Elements<T>(document.RootElement);
+        }
+        finally
+        {
+            Release(held, length);
+        }
+    }
+
+    /// <summary>As <see cref="Drain"/>, reading without blocking.</summary>
+    private static async Task<(byte[] Held, int Length)> DrainAsync(Stream utf8, CancellationToken cancellation)
+    {
+        byte[] held = ArrayPool<byte>.Shared.Rent(16 * 1024);
+        int length = 0;
+
+        try
+        {
+            while (true)
+            {
+                if (length == held.Length)
+                {
+                    byte[] larger = ArrayPool<byte>.Shared.Rent(held.Length * 2);
+                    Buffer.BlockCopy(held, 0, larger, 0, length);
+                    Release(held, length);
+                    held = larger;
+                }
+
+                int read = await utf8.ReadAsync(held.AsMemory(length), cancellation).ConfigureAwait(false);
+
+                if (read == 0)
+                {
+                    return (held, length);
+                }
+
+                length += read;
+            }
+        }
+        catch
+        {
+            Release(held, length);
+            throw;
+        }
     }
 
     /// <summary>What the stream holds to its end, in an array of the pool.</summary>

@@ -20,23 +20,23 @@ public class ReferenceRetentionBenchmarks
     {
         Mapper<Source, Result>.Configure(map => map.PreserveReferences());
         _large = [.. Enumerable.Range(0, LargeCount).Select(i => new Source { Id = i })];
-        var repeated = Mapper<Source, Result>.MapAll(new[] { _small, _small });
+        var repeated = Mapper<Result>.MapAll(new[] { _small, _small });
         if (!ReferenceEquals(repeated[0], repeated[1])) throw new InvalidOperationException("References differ.");
     }
 
     [IterationSetup(Target = nameof(SmallAfterLarge))]
-    public void PrimeLarge() => _ = Mapper<Source, Result>.MapAll(_large);
+    public void PrimeLarge() => _ = Mapper<Result>.MapAll(_large);
 
     [Benchmark(OperationsPerInvoke = 128, Description = "Small preserving calls after a large call")]
     public int SmallAfterLarge()
     {
         int sum = 0;
-        for (int i = 0; i < 128; i++) sum += Mapper<Source, Result>.Map(_small).Id;
+        for (int i = 0; i < 128; i++) sum += Mapper<Result>.Map(_small).Id;
         return sum;
     }
 
     [Benchmark(Description = "Repeated large preserving calls")]
-    public List<Result> Large() => Mapper<Source, Result>.MapAll(_large);
+    public List<Result> Large() => Mapper<Result>.MapAll(_large);
 
     [GlobalCleanup]
     public void ReportRetention()

@@ -105,6 +105,23 @@ public sealed class TargetDocumentationTests : IDisposable
         }
     }
 
+    public sealed class CsvText(CsvTarget target) : Output<CsvLine, string, string>(target)
+    {
+        protected override string Write(Writable<CsvLine> items)
+        {
+            CsvLine line = new();
+            items.WriteTo(line);
+            return line.Text.ToString();
+        }
+
+        protected override async Task<string> WriteAsync(Writable<CsvLine> items, CancellationToken cancellationToken)
+        {
+            CsvLine line = new();
+            await items.WriteToAsync(line, cancellationToken);
+            return line.Text.ToString();
+        }
+    }
+
     public sealed class Cursor
     {
         private readonly Stack<object> _open = new();
@@ -226,8 +243,8 @@ public sealed class TargetDocumentationTests : IDisposable
 
     static TargetDocumentationTests()
     {
-        MapperConversions.Add<Celsius, double>(static celsius => celsius.Degrees);
-        MapperSources.Add(new BadgeSource());
+        Mapper.AddConversion<Celsius, double>(static celsius => celsius.Degrees);
+        Mapper.AddSource(new BadgeSource());
     }
 
     private readonly SqliteConnection _connection = new("Data Source=:memory:");
@@ -282,7 +299,7 @@ public sealed class TargetDocumentationTests : IDisposable
 
         using (Utf8JsonWriter writer = new(stream))
         {
-            json.Write(order, writer);
+            Mapper.Write(order, json.To(writer));
         }
 
         string text = Encoding.UTF8.GetString(stream.ToArray());
@@ -298,7 +315,7 @@ public sealed class TargetDocumentationTests : IDisposable
 
         Assert.Equal(
             "[" + SampleJson + """,{"Id":8,"Customer":null,"Address":null,"Total":0,"Placed":null,"Lines":[]}]""",
-            Text(writer => json.WriteAll(orders, writer)));
+            Text(writer => Mapper.WriteAll(orders, json.To(writer))));
     }
 
     [Fact]
@@ -306,8 +323,8 @@ public sealed class TargetDocumentationTests : IDisposable
     {
         JsonTarget json = new();
 
-        Assert.Equal("5", Text(writer => json.Write(5, writer)));
-        Assert.Equal("""["a",null]""", Text(writer => json.Write(new List<string?> { "a", null }, writer)));
+        Assert.Equal("5", Text(writer => Mapper.Write(5, json.To(writer))));
+        Assert.Equal("""["a",null]""", Text(writer => Mapper.Write(new List<string?> { "a", null }, json.To(writer))));
     }
 
     [Fact]
@@ -325,8 +342,8 @@ public sealed class TargetDocumentationTests : IDisposable
         CsvTarget csv = new();
         CsvLine line = new();
 
-        csv.Write(Sample(), line);
-        csv.Write(new Order { Id = 8, Customer = "Smith, J" }, line);
+        Mapper.Write(Sample(), csv.To(line));
+        Mapper.Write(new Order { Id = 8, Customer = "Smith, J" }, csv.To(line));
 
         Assert.Equal("7,Ada,London,Main St,25.5,\n8,\"Smith, J\",,,0,\n", line.Text.ToString());
         Assert.Equal(["Id", "Customer", "AddressCity", "AddressStreet", "Total", "Placed"], csv.Names<Order>());
@@ -340,9 +357,73 @@ public sealed class TargetDocumentationTests : IDisposable
         CsvTarget csv = new();
         CsvLine line = new();
 
-        csv.WriteAll(new List<Order> { Sample(), new Order { Id = 8 } }, line);
+        Mapper.WriteAll(new List<Order> { Sample(), new Order { Id = 8 } }, csv.To(line));
 
         Assert.Equal("7,Ada,London,Main St,25.5,\n8,,,,0,\n", line.Text.ToString());
+    }
+
+    [Fact]
+    public async Task AnOutputOfYourOwnMakesTheWriterAndGivesTheText()
+    {
+        CsvText output = new(new CsvTarget());
+        List<Order> orders = [Sample(), new Order { Id = 8 }];
+        using SqliteCommand command = _connection.CreateCommand();
+        command.CommandText = "select Id, Name, Price from Item order by Id";
+        using DbDataReader reader = command.ExecuteReader();
+
+        string one = Mapper.Write(Sample(), output);
+        string many = Mapper.WriteAll(orders, output);
+        string awaited = await Mapper.WriteAllAsync(reader, output, CancellationToken.None);
+
+        Assert.Equal("7,Ada,London,Main St,25.5,\n", one);
+        Assert.Equal("7,Ada,London,Main St,25.5,\n8,,,,0,\n", many);
+        Assert.Equal("1,Anvil,2.5\n2,,4\n3,Rope,0.5\n", awaited);
+    }
+
+    [Fact]
+    public async Task OneOutputServesManyCallsOnManyThreads()
+    {
+        CsvText output = new(new CsvTarget());
+
+        string[] texts = await Task.WhenAll(Enumerable.Range(0, 32).Select(id => Task.Run(() =>
+        {
+            string last = "";
+
+            for (int call = 0; call < 200; call++)
+            {
+                last = Mapper.Write(new Order { Id = id }, output);
+            }
+
+            return last;
+        })));
+
+        Assert.Equal(Enumerable.Range(0, 32).Select(id => $"{id},,,,0,\n"), texts);
+    }
+
+    [Fact]
+    public void AnOutputOfYourOwnIsNotHandedAWritableThatOutlivesTheCall()
+    {
+        List<Writable<CsvLine>> kept = [];
+        KeepingOutput output = new(new CsvTarget(), kept);
+
+        Mapper.Write(Sample(), output);
+        Mapper.Write(new Order { Id = 8 }, output);
+
+        // The engine uses the one object again: the first call's writable is the second call's.
+        Assert.Equal(2, kept.Count);
+        Assert.Same(kept[0], kept[1]);
+    }
+
+    private sealed class KeepingOutput(CsvTarget target, List<Writable<CsvLine>> kept) : Output<CsvLine, string, long>(target)
+    {
+        protected override long Write(Writable<CsvLine> items)
+        {
+            kept.Add(items);
+            return items.WriteTo(new CsvLine());
+        }
+
+        protected override Task<long> WriteAsync(Writable<CsvLine> items, CancellationToken cancellationToken)
+            => items.WriteToAsync(new CsvLine(), cancellationToken);
     }
 
     [Fact]
@@ -351,7 +432,7 @@ public sealed class TargetDocumentationTests : IDisposable
         DictionaryTarget dictionaries = new();
         Cursor cursor = new();
 
-        dictionaries.Write(Sample(), cursor);
+        Mapper.Write(Sample(), dictionaries.To(cursor));
 
         Dictionary<string, object?> values = (Dictionary<string, object?>)cursor.Result!;
         Dictionary<string, object?> address = (Dictionary<string, object?>)values["Address"]!;
@@ -370,7 +451,7 @@ public sealed class TargetDocumentationTests : IDisposable
         Cursor cursor = new();
         Line inner = new() { Product = "Anvil" };
 
-        new DictionaryTarget().Write(new Mixed { Value = inner }, cursor);
+        Mapper.Write(new Mixed { Value = inner }, new DictionaryTarget().To(cursor));
 
         Assert.Same(inner, ((Dictionary<string, object?>)cursor.Result!)["Value"]);
     }
@@ -380,9 +461,9 @@ public sealed class TargetDocumentationTests : IDisposable
     {
         JsonTarget json = new();
 
-        Assert.Equal("""{"Value":{"Product":"Anvil","Quantity":2}}""", Text(writer => json.Write(new Mixed { Value = new Line { Product = "Anvil", Quantity = 2 } }, writer)));
-        Assert.Equal("""{"Value":5}""", Text(writer => json.Write(new Mixed { Value = 5 }, writer)));
-        Assert.Equal("""{"Value":null}""", Text(writer => json.Write(new Mixed { Value = DBNull.Value }, writer)));
+        Assert.Equal("""{"Value":{"Product":"Anvil","Quantity":2}}""", Text(writer => Mapper.Write(new Mixed { Value = new Line { Product = "Anvil", Quantity = 2 } }, json.To(writer))));
+        Assert.Equal("""{"Value":5}""", Text(writer => Mapper.Write(new Mixed { Value = 5 }, json.To(writer))));
+        Assert.Equal("""{"Value":null}""", Text(writer => Mapper.Write(new Mixed { Value = DBNull.Value }, json.To(writer))));
     }
 
     [Fact]
@@ -390,7 +471,7 @@ public sealed class TargetDocumentationTests : IDisposable
     {
         JsonTarget json = new();
 
-        Assert.Equal("""{"Resident":{"Name":"Rex"}}""", Text(writer => json.Write(new Kennel { Resident = new Dog { Name = "Rex", Bark = "loud" } }, writer)));
+        Assert.Equal("""{"Resident":{"Name":"Rex"}}""", Text(writer => Mapper.Write(new Kennel { Resident = new Dog { Name = "Rex", Bark = "loud" } }, json.To(writer))));
     }
 
     [Fact]
@@ -399,8 +480,8 @@ public sealed class TargetDocumentationTests : IDisposable
         Cursor declared = new();
         Cursor asObject = new();
 
-        new DictionaryTarget().Write(Sample(), declared);
-        new DictionaryTarget().Write<object>(Sample(), asObject);
+        Mapper.Write(Sample(), new DictionaryTarget().To(declared));
+        Mapper.Write((object)Sample(), new DictionaryTarget().To(asObject));
 
         Assert.Equal(
             ((Dictionary<string, object?>)declared.Result!).Keys,
@@ -413,8 +494,8 @@ public sealed class TargetDocumentationTests : IDisposable
     {
         JsonTarget json = new();
 
-        Assert.Equal("""{"Counts":{"a":1,"b":2}}""", Text(writer => json.Write(new Tags { Counts = new Dictionary<string, int> { ["a"] = 1, ["b"] = 2 } }, writer)));
-        Assert.Equal("""{"x":true}""", Text(writer => json.Write(new Dictionary<string, bool> { ["x"] = true }, writer)));
+        Assert.Equal("""{"Counts":{"a":1,"b":2}}""", Text(writer => Mapper.Write(new Tags { Counts = new Dictionary<string, int> { ["a"] = 1, ["b"] = 2 } }, json.To(writer))));
+        Assert.Equal("""{"x":true}""", Text(writer => Mapper.Write(new Dictionary<string, bool> { ["x"] = true }, json.To(writer))));
     }
 
     private sealed class NumbersFirst : Target<StringBuilder, string>
@@ -443,8 +524,8 @@ public sealed class TargetDocumentationTests : IDisposable
         StringBuilder numbers = new();
         StringBuilder text = new();
 
-        new NumbersFirst().Write(new Ticket { Status = Status.Closed }, numbers);
-        new TextFirst().Write(new Ticket { Status = Status.Closed }, text);
+        Mapper.Write(new Ticket { Status = Status.Closed }, new NumbersFirst().To(numbers));
+        Mapper.Write(new Ticket { Status = Status.Closed }, new TextFirst().To(text));
 
         Assert.Equal("Status=2;", numbers.ToString());
         Assert.Equal("Status='Closed';", text.ToString());
@@ -455,7 +536,7 @@ public sealed class TargetDocumentationTests : IDisposable
     {
         JsonTarget json = new();
 
-        Assert.Equal("""{"Outside":21.5}""", Text(writer => json.Write(new Reading { Outside = new Celsius(21.5) }, writer)));
+        Assert.Equal("""{"Outside":21.5}""", Text(writer => Mapper.Write(new Reading { Outside = new Celsius(21.5) }, json.To(writer))));
     }
 
     private sealed class IntsOnly : Target<StringBuilder, string>
@@ -472,7 +553,7 @@ public sealed class TargetDocumentationTests : IDisposable
     {
         IntsOnly target = new();
 
-        InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => target.Write(new Flagged { Active = true }, new StringBuilder()));
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => Mapper.Write(new Flagged { Active = true }, target.To(new StringBuilder())));
 
         Assert.Equal(
             "Flagged.Active cannot be written by IntsOnly: it has no Put for Boolean, and none that takes one without loss.",
@@ -484,7 +565,7 @@ public sealed class TargetDocumentationTests : IDisposable
     {
         CsvLine line = new();
 
-        new CsvTarget().Write(new Flagged { Active = true }, line);
+        Mapper.Write(new Flagged { Active = true }, new CsvTarget().To(line));
 
         Assert.Equal("True\n", line.Text.ToString());
     }
@@ -494,7 +575,7 @@ public sealed class TargetDocumentationTests : IDisposable
     {
         StringBuilder writer = new();
 
-        new Replacing().Write(new Line { Product = "x", Quantity = 3 }, writer);
+        Mapper.Write(new Line { Product = "x", Quantity = 3 }, new Replacing().To(writer));
 
         Assert.Equal("Product=x;Quantity=3 (second);", writer.ToString());
     }
@@ -516,7 +597,7 @@ public sealed class TargetDocumentationTests : IDisposable
         Node node = new();
         node.Next = node;
 
-        InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => new DictionaryTarget().Write(node, new Cursor()));
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => Mapper.Write(node, new DictionaryTarget().To(new Cursor())));
 
         Assert.Equal("The objects are nested too deep to write. A graph with a cycle cannot be written.", error.Message);
     }
@@ -526,7 +607,7 @@ public sealed class TargetDocumentationTests : IDisposable
     {
         Late target = new();
 
-        target.Write(new Line { Product = "x" }, new StringBuilder());
+        Mapper.Write(new Line { Product = "x" }, target.To(new StringBuilder()));
 
         Assert.Throws<InvalidOperationException>(target.Register);
     }
@@ -577,7 +658,7 @@ public sealed class TargetDocumentationTests : IDisposable
 
         Assert.Equal(
             """[{"Id":1,"Name":"Anvil","Price":2.5},{"Id":2,"Name":null,"Price":4},{"Id":3,"Name":"Rope","Price":0.5}]""",
-            Text(writer => json.WriteAll(reader, writer)));
+            Text(writer => Mapper.WriteAll(reader, json.To(writer))));
     }
 
     [Fact]
@@ -589,7 +670,7 @@ public sealed class TargetDocumentationTests : IDisposable
         using DbDataReader reader = command.ExecuteReader();
 
         Assert.True(reader.Read());
-        Assert.Equal("""{"Id":1,"Name":"Anvil","Price":2.5}""", Text(writer => json.Write(reader, writer)));
+        Assert.Equal("""{"Id":1,"Name":"Anvil","Price":2.5}""", Text(writer => Mapper.Write(reader, json.To(writer))));
         Assert.Equal(["Id", "Name", "Price"], json.Names(reader));
     }
 
@@ -628,8 +709,8 @@ public sealed class TargetDocumentationTests : IDisposable
         table.Rows.Add(1, "Anvil");
         table.Rows.Add(2, DBNull.Value);
 
-        Assert.Equal("""[{"Id":1,"Name":"Anvil"},{"Id":2,"Name":null}]""", Text(writer => json.WriteAll(table, writer)));
-        Assert.Equal("""{"Id":2,"Name":null}""", Text(writer => json.Write(table.Rows[1], writer)));
+        Assert.Equal("""[{"Id":1,"Name":"Anvil"},{"Id":2,"Name":null}]""", Text(writer => Mapper.WriteAll(table, json.To(writer))));
+        Assert.Equal("""{"Id":2,"Name":null}""", Text(writer => Mapper.Write(table.Rows[1], json.To(writer))));
     }
 
     [Fact]
@@ -637,9 +718,9 @@ public sealed class TargetDocumentationTests : IDisposable
     {
         JsonTarget json = new();
         using MemoryStream stream = new(Encoding.UTF8.GetBytes("Id,Name\n1,Anvil\n2,\n"));
-        using CsvReader csv = Csv.Read(stream);
+        using CsvReader csv = Csv.From(stream).Open();
 
-        Assert.Equal("""[{"Id":"1","Name":"Anvil"},{"Id":"2","Name":null}]""", Text(writer => json.WriteAll(csv, writer)));
+        Assert.Equal("""[{"Id":"1","Name":"Anvil"},{"Id":"2","Name":null}]""", Text(writer => Mapper.WriteAll(csv, json.To(writer))));
     }
 
     [Fact]
@@ -651,12 +732,12 @@ public sealed class TargetDocumentationTests : IDisposable
         CsvLine line = new();
         string ada = "42  Ada         1815-12-10123.5   ";
 
-        Assert.Equal("""{"Id":"42","Name":"Ada","Born":"1815-12-10","Score":"123.5"}""", Text(writer => people.Write(ada, writer, json)));
+        Assert.Equal("""{"Id":"42","Name":"Ada","Born":"1815-12-10","Score":"123.5"}""", Text(writer => Mapper.Write(people.Item(ada), json.To(writer))));
 
-        people.WriteAll([ada, ada], line, csv);
+        Mapper.WriteAll(people.Items([ada, ada]), csv.To(line));
 
         Assert.Equal("42,Ada,1815-12-10,123.5\n42,Ada,1815-12-10,123.5\n", line.Text.ToString());
-        Assert.Equal("""[{"Id":"42","Name":"Ada","Born":"1815-12-10","Score":"123.5"}]""", Text(writer => people.WriteAll([ada], writer, json)));
+        Assert.Equal("""[{"Id":"42","Name":"Ada","Born":"1815-12-10","Score":"123.5"}]""", Text(writer => Mapper.WriteAll(people.Items([ada]), json.To(writer))));
 
         Action<string, Utf8JsonWriter> write = people.For(json);
 
@@ -680,8 +761,8 @@ public sealed class TargetDocumentationTests : IDisposable
     {
         JsonTarget json = new();
 
-        Assert.Equal("""{"Id":3,"Label":"Visitor"}""", Text(writer => json.Write(new Badge(3, "Visitor"), writer)));
-        Assert.Equal("""[{"Id":3,"Label":"Visitor"}]""", Text(writer => json.WriteAll(new List<Badge> { new(3, "Visitor") }, writer)));
+        Assert.Equal("""{"Id":3,"Label":"Visitor"}""", Text(writer => Mapper.Write(new Badge(3, "Visitor"), json.To(writer))));
+        Assert.Equal("""[{"Id":3,"Label":"Visitor"}]""", Text(writer => Mapper.WriteAll(new List<Badge> { new(3, "Visitor") }, json.To(writer))));
     }
 
     /// <summary>The one-line example of each registration, in one target.</summary>
@@ -716,8 +797,8 @@ public sealed class TargetDocumentationTests : IDisposable
         Registrations target = new();
         Odd odd = new() { N = 1, Numbers = [2, null] };
 
-        Assert.Equal("""{"N":1,"Inner":null,"Numbers":[2,null]}""", Text(writer => target.Write(odd, writer)));
-        Assert.Equal("""[1,2]""", Text(writer => target.WriteAll(new[] { 1, 2 }, writer)));
+        Assert.Equal("""{"N":1,"Inner":null,"Numbers":[2,null]}""", Text(writer => Mapper.Write(odd, target.To(writer))));
+        Assert.Equal("""[1,2]""", Text(writer => Mapper.WriteAll(new[] { 1, 2 }, target.To(writer))));
     }
 
     private sealed class Typed
@@ -733,9 +814,9 @@ public sealed class TargetDocumentationTests : IDisposable
     [Fact]
     public void ATypeOfTheFrameworkThatIsNotASingleValueIsAnObject()
     {
-        Assert.Throws<InvalidOperationException>(() => new DictionaryTarget().Write(new Typed { Kind = typeof(int) }, new Cursor()));
+        Assert.Throws<InvalidOperationException>(() => Mapper.Write(new Typed { Kind = typeof(int) }, new DictionaryTarget().To(new Cursor())));
         Assert.Throws<InvalidOperationException>(
-            () => Text(writer => new JsonTarget().Write(new Linked { Link = new Uri("a/b", UriKind.Relative) }, writer)));
+            () => Text(writer => Mapper.Write(new Linked { Link = new Uri("a/b", UriKind.Relative) }, new JsonTarget().To(writer))));
     }
 
     [Fact]
@@ -746,9 +827,9 @@ public sealed class TargetDocumentationTests : IDisposable
         table.Rows.Add(1);
         JsonTarget target = new();
 
-        Assert.Equal("{}", Text(writer => target.Write(new Dictionary<string, DataRow> { ["a"] = table.Rows[0] }, writer)));
+        Assert.Equal("{}", Text(writer => Mapper.Write(new Dictionary<string, DataRow> { ["a"] = table.Rows[0] }, target.To(writer))));
         Assert.Equal(["DataRow"], target.Unwritten<Dictionary<string, DataRow>>());
-        Assert.Equal("""{"Id":4}""", Text(writer => target.Write(new { Id = 4, Thing = (object)table.Rows[0] }, writer)));
+        Assert.Equal("""{"Id":4}""", Text(writer => Mapper.Write(new { Id = 4, Thing = (object)table.Rows[0] }, target.To(writer))));
     }
 
     [Fact]
@@ -756,6 +837,6 @@ public sealed class TargetDocumentationTests : IDisposable
     {
         Dictionary<string, Address?> places = new() { ["a"] = new Address { City = "London" }, ["b"] = null };
 
-        Assert.Equal("""{"a":{"City":"London","Street":null},"b":null}""", Text(writer => new JsonTarget().Write(places, writer)));
+        Assert.Equal("""{"a":{"City":"London","Street":null},"b":null}""", Text(writer => Mapper.Write(places, new JsonTarget().To(writer))));
     }
 }

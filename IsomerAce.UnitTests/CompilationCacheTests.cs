@@ -19,15 +19,15 @@ public sealed class CompilationCacheTests
     public void SimultaneousFirstCallsPublishOneObjectMapper()
     {
         Mapper<Input, Result>.Configure(_ => { });
-        Func<Input, Result>[] maps = Together(_ => Mapper<Input, Result>.Compiled);
+        Func<Input, Result>[] maps = Together(_ => Mapper<Result>.For<Input>());
         Assert.All(maps, map =>
         {
             Assert.Same(maps[0], map);
             Assert.Equal(42, map(new Input { Id = 42 }).Id);
         });
         Mapper<Input, Result>.Configure(map => map.Set(result => result.Id, source => source.Id + 1));
-        Assert.NotSame(maps[0], Mapper<Input, Result>.Compiled);
-        Assert.Equal(43, Mapper<Input, Result>.Map(new Input { Id = 42 }).Id);
+        Assert.NotSame(maps[0], Mapper<Result>.For<Input>());
+        Assert.Equal(43, Mapper<Result>.Map(new Input { Id = 42 }).Id);
         Assert.Equal(42, maps[0](new Input { Id = 42 }).Id);
     }
 
@@ -43,11 +43,11 @@ public sealed class CompilationCacheTests
             left.Right = right;
             if (i % 2 == 0)
             {
-                LeftDto dto = Mapper<Left, LeftDto>.Map(left);
+                LeftDto dto = Mapper<LeftDto>.Map(left);
                 return ReferenceEquals(dto, dto.Right!.Left);
             }
 
-            RightDto other = Mapper<Right, RightDto>.Map(right);
+            RightDto other = Mapper<RightDto>.Map(right);
             return ReferenceEquals(other, other.Left!.Right);
         });
         Assert.All(results, Assert.True);

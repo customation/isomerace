@@ -169,28 +169,28 @@ public sealed class JsonWritingFormsTests
     public void EveryFormWritesWhatTheWriterWrites()
     {
         List<Row> rows = Rows(25);
-        string expected = ByWriter(writer => Writing.Default.Write(rows[3], writer));
-        string expectedAll = ByWriter(writer => Writing.Default.WriteAll(rows, writer));
+        string expected = ByWriter(writer => Mapper.Write(rows[3], Writing.Default.To(writer)));
+        string expectedAll = ByWriter(writer => Mapper.WriteAll(rows, Writing.Default.To(writer)));
 
-        Assert.Equal(expected, Writing.Default.Text(rows[3]));
-        Assert.Equal(Encoding.UTF8.GetBytes(expected), Writing.Default.Utf8(rows[3]));
-        Assert.Equal(expectedAll, Writing.Default.TextAll(rows));
-        Assert.Equal(Encoding.UTF8.GetBytes(expectedAll), Writing.Default.Utf8All(rows));
+        Assert.Equal(expected, Mapper.Write(rows[3], Json.ToText(Writing.Default)));
+        Assert.Equal(Encoding.UTF8.GetBytes(expected), Mapper.Write(rows[3], Json.ToUtf8(Writing.Default)));
+        Assert.Equal(expectedAll, Mapper.WriteAll(rows, Json.ToText(Writing.Default)));
+        Assert.Equal(Encoding.UTF8.GetBytes(expectedAll), Mapper.WriteAll(rows, Json.ToUtf8(Writing.Default)));
 
         using MemoryStream one = new();
-        Writing.Default.Write(rows[3], one);
+        Mapper.Write(rows[3], Json.To(one, Writing.Default));
         Assert.Equal(expected, Encoding.UTF8.GetString(one.ToArray()));
 
         using MemoryStream many = new();
-        Writing.Default.WriteAll(rows, many);
+        Mapper.WriteAll(rows, Json.To(many, Writing.Default));
         Assert.Equal(expectedAll, Encoding.UTF8.GetString(many.ToArray()));
 
         Tight buffer = new();
-        Writing.Default.Write(rows[3], buffer);
+        Mapper.Write(rows[3], Json.To(buffer, Writing.Default));
         Assert.Equal(expected, buffer.Text);
 
         Tight buffers = new();
-        Writing.Default.WriteAll(rows, buffers);
+        Mapper.WriteAll(rows, Json.To(buffers, Writing.Default));
         Assert.Equal(expectedAll, buffers.Text);
     }
 
@@ -199,12 +199,12 @@ public sealed class JsonWritingFormsTests
     {
         List<Row> rows = Rows(3);
 
-        Assert.StartsWith("[{\"id\":1,\"name\":", Writing.Web.TextAll(rows));
-        Assert.Equal(Writing.Web.TextAll(rows), Encoding.UTF8.GetString(Writing.Web.Utf8All(rows)));
+        Assert.StartsWith("[{\"id\":1,\"name\":", Mapper.WriteAll(rows, Json.ToText(Writing.Web)));
+        Assert.Equal(Mapper.WriteAll(rows, Json.ToText(Writing.Web)), Encoding.UTF8.GetString(Mapper.WriteAll(rows, Json.ToUtf8(Writing.Web))));
 
         using MemoryStream stream = new();
-        Writing.Web.WriteAll(rows, stream);
-        Assert.Equal(Writing.Web.TextAll(rows), Encoding.UTF8.GetString(stream.ToArray()));
+        Mapper.WriteAll(rows, Json.To(stream, Writing.Web));
+        Assert.Equal(Mapper.WriteAll(rows, Json.ToText(Writing.Web)), Encoding.UTF8.GetString(stream.ToArray()));
     }
 
     [Fact]
@@ -213,8 +213,8 @@ public sealed class JsonWritingFormsTests
         using Recording stream = new();
 
         stream.Write([(byte)'>'], 0, 1);
-        Writing.Default.Write(MakeRow(1), stream);
-        Writing.Default.WriteAll(new[] { 1, 2 }, stream);
+        Mapper.Write(MakeRow(1), Json.To(stream, Writing.Default));
+        Mapper.WriteAll(new[] { 1, 2 }, Json.To(stream, Writing.Default));
 
         Assert.False(stream.Closed);
         Assert.StartsWith(">{\"Id\":1,", stream.Text);
@@ -222,7 +222,7 @@ public sealed class JsonWritingFormsTests
 
         using MemoryStream plain = new();
         plain.Write([(byte)'>'], 0, 1);
-        Writing.Default.Write(1, plain);
+        Mapper.Write(1, Json.To(plain, Writing.Default));
         Assert.True(plain.CanWrite);
         Assert.Equal(">1", Encoding.UTF8.GetString(plain.ToArray()));
     }
@@ -232,10 +232,10 @@ public sealed class JsonWritingFormsTests
     {
         Tight buffer = new();
 
-        Writing.Default.Write(MakeRow(2), buffer);
+        Mapper.Write(MakeRow(2), Json.To(buffer, Writing.Default));
 
         Assert.True(buffer.Requests > 0);
-        Assert.Equal(Writing.Default.Text(MakeRow(2)), buffer.Text);
+        Assert.Equal(Mapper.Write(MakeRow(2), Json.ToText(Writing.Default)), buffer.Text);
     }
 
     [Fact]
@@ -243,8 +243,8 @@ public sealed class JsonWritingFormsTests
     {
         Tight buffer = new();
 
-        Writing.Default.Write(1, buffer);
-        Writing.Default.Write(2, buffer);
+        Mapper.Write(1, Json.To(buffer, Writing.Default));
+        Mapper.Write(2, Json.To(buffer, Writing.Default));
 
         Assert.Equal("12", buffer.Text);
     }
@@ -254,31 +254,31 @@ public sealed class JsonWritingFormsTests
     {
         List<Row> rows = Rows(5);
 
-        Assert.Equal(Writing.Default.Text(rows[0]), Json.Text(rows[0]));
-        Assert.Equal(Writing.Default.TextAll(rows), Json.TextAll(rows));
-        Assert.Equal(Writing.Default.Utf8(rows[0]), Json.Utf8(rows[0]));
-        Assert.Equal(Writing.Default.Utf8All(rows), Json.Utf8All(rows));
+        Assert.Equal(Mapper.Write(rows[0], Json.ToText(Writing.Default)), Mapper.Write(rows[0], Json.ToText()));
+        Assert.Equal(Mapper.WriteAll(rows, Json.ToText(Writing.Default)), Mapper.WriteAll(rows, Json.ToText()));
+        Assert.Equal(Mapper.Write(rows[0], Json.ToUtf8(Writing.Default)), Mapper.Write(rows[0], Json.ToUtf8()));
+        Assert.Equal(Mapper.WriteAll(rows, Json.ToUtf8(Writing.Default)), Mapper.WriteAll(rows, Json.ToUtf8()));
 
         using MemoryStream one = new();
-        Json.Write(rows[0], one);
-        Assert.Equal(Writing.Default.Text(rows[0]), Encoding.UTF8.GetString(one.ToArray()));
+        Mapper.Write(rows[0], Json.To(one));
+        Assert.Equal(Mapper.Write(rows[0], Json.ToText(Writing.Default)), Encoding.UTF8.GetString(one.ToArray()));
 
         using MemoryStream many = new();
-        Json.WriteAll(rows, many);
-        Assert.Equal(Writing.Default.TextAll(rows), Encoding.UTF8.GetString(many.ToArray()));
+        Mapper.WriteAll(rows, Json.To(many));
+        Assert.Equal(Mapper.WriteAll(rows, Json.ToText(Writing.Default)), Encoding.UTF8.GetString(many.ToArray()));
     }
 
     [Fact]
     public void ARepeatedCallDoesNotChangeAnEarlierResult()
     {
-        byte[] first = Writing.Default.Utf8(MakeRow(1));
-        string text = Writing.Default.Text(MakeRow(1));
+        byte[] first = Mapper.Write(MakeRow(1), Json.ToUtf8(Writing.Default));
+        string text = Mapper.Write(MakeRow(1), Json.ToText(Writing.Default));
 
-        Writing.Default.Utf8(MakeRow(2));
-        Writing.Default.Text(MakeRow(3));
+        Mapper.Write(MakeRow(2), Json.ToUtf8(Writing.Default));
+        Mapper.Write(MakeRow(3), Json.ToText(Writing.Default));
 
         Assert.Equal(Encoding.UTF8.GetBytes(text), first);
-        Assert.Equal(text, Writing.Default.Text(MakeRow(1)));
+        Assert.Equal(text, Mapper.Write(MakeRow(1), Json.ToText(Writing.Default)));
     }
 
     [Fact]
@@ -288,10 +288,10 @@ public sealed class JsonWritingFormsTests
         string expected = JsonSerializer.Serialize(large);
 
         Assert.True(expected.Length > 2_000_000);
-        Assert.Equal(expected, Writing.Default.Text(large));
-        Assert.Equal(expected, Writing.Default.TextAll(large));
-        Assert.Equal(Encoding.UTF8.GetBytes(expected), Writing.Default.Utf8All(large));
-        Assert.Equal("[1]", Writing.Default.Text(new[] { 1 }));
+        Assert.Equal(expected, Mapper.Write(large, Json.ToText(Writing.Default)));
+        Assert.Equal(expected, Mapper.WriteAll(large, Json.ToText(Writing.Default)));
+        Assert.Equal(Encoding.UTF8.GetBytes(expected), Mapper.WriteAll(large, Json.ToUtf8(Writing.Default)));
+        Assert.Equal("[1]", Mapper.Write(new[] { 1 }, Json.ToText(Writing.Default)));
     }
 
     [Fact]
@@ -304,8 +304,8 @@ public sealed class JsonWritingFormsTests
 
             for (int turn = 0; turn < 50; turn++)
             {
-                Assert.Equal(expected, Writing.Default.Text(row));
-                Assert.Equal(expected, Encoding.UTF8.GetString(Writing.Default.Utf8(row)));
+                Assert.Equal(expected, Mapper.Write(row, Json.ToText(Writing.Default)));
+                Assert.Equal(expected, Encoding.UTF8.GetString(Mapper.Write(row, Json.ToUtf8(Writing.Default))));
             }
         });
     }
@@ -314,7 +314,7 @@ public sealed class JsonWritingFormsTests
     {
         public Nesting()
         {
-            Put<Row>(static (writer, name, value) => writer.WriteString(name, Writing.Default.Text(value)));
+            Put<Row>(static (writer, name, value) => writer.WriteString(name, Mapper.Write(value, Json.ToText(Writing.Default))));
         }
     }
 
@@ -323,31 +323,31 @@ public sealed class JsonWritingFormsTests
     {
         Assert.Equal(
             "{\"Row\":" + JsonSerializer.Serialize(JsonSerializer.Serialize(MakeRow(4))) + ",\"After\":1}",
-            new Nesting().Text(new { Row = MakeRow(4), After = 1 }));
+            Mapper.Write(new { Row = MakeRow(4), After = 1 }, Json.ToText(new Nesting())));
     }
 
     [Fact]
     public void ANullArgumentIsRefused()
     {
-        Assert.Throws<ArgumentNullException>(() => Writing.Default.Write(1, (Stream)null!));
-        Assert.Throws<ArgumentNullException>(() => Writing.Default.Write(1, (IBufferWriter<byte>)null!));
-        Assert.Throws<ArgumentNullException>(() => Writing.Default.WriteAll(new[] { 1 }, (Stream)null!));
-        Assert.Throws<ArgumentNullException>(() => Writing.Default.WriteAll(new[] { 1 }, (IBufferWriter<byte>)null!));
-        Assert.Throws<ArgumentNullException>(() => Writing.Default.WriteAll<int[]>(null!, new MemoryStream()));
-        Assert.Throws<ArgumentNullException>(() => Writing.Default.WriteAll<int[]>(null!, new Tight()));
-        Assert.Throws<ArgumentNullException>(() => Writing.Default.TextAll<int[]>(null!));
-        Assert.Throws<ArgumentNullException>(() => Writing.Default.Utf8All<int[]>(null!));
+        Assert.Throws<ArgumentNullException>(() => Mapper.Write(1, Json.To((Stream)null!, Writing.Default)));
+        Assert.Throws<ArgumentNullException>(() => Mapper.Write(1, Json.To((IBufferWriter<byte>)null!, Writing.Default)));
+        Assert.Throws<ArgumentNullException>(() => Mapper.WriteAll(new[] { 1 }, Json.To((Stream)null!, Writing.Default)));
+        Assert.Throws<ArgumentNullException>(() => Mapper.WriteAll(new[] { 1 }, Json.To((IBufferWriter<byte>)null!, Writing.Default)));
+        Assert.Throws<ArgumentNullException>(() => Mapper.WriteAll((object)null!, Json.To(new MemoryStream(), Writing.Default)));
+        Assert.Throws<ArgumentNullException>(() => Mapper.WriteAll((object)null!, Json.To(new Tight(), Writing.Default)));
+        Assert.Throws<ArgumentNullException>(() => Mapper.WriteAll((object)null!, Json.ToText(Writing.Default)));
+        Assert.Throws<ArgumentNullException>(() => Mapper.WriteAll((object)null!, Json.ToUtf8(Writing.Default)));
     }
 
     [Fact]
     public async Task ANullArgumentOfTheAsynchronousFormsIsRefused()
     {
-        await Assert.ThrowsAsync<ArgumentNullException>(() => Writing.Default.WriteAllAsync((DbDataReader)null!, new MemoryStream()));
-        await Assert.ThrowsAsync<ArgumentNullException>(() => Writing.Default.WriteAllAsync(Table(1).CreateDataReader(), null!));
-        await Assert.ThrowsAsync<ArgumentNullException>(() => Writing.Default.WriteAllAsync((IAsyncEnumerable<int>)null!, new MemoryStream()));
-        await Assert.ThrowsAsync<ArgumentNullException>(() => Writing.Default.WriteAllAsync(Sequence([1]), null!));
-        await Assert.ThrowsAsync<ArgumentNullException>(() => Json.WriteAllAsync((DbDataReader)null!, new MemoryStream()));
-        await Assert.ThrowsAsync<ArgumentNullException>(() => Json.WriteAllAsync((IAsyncEnumerable<int>)null!, new MemoryStream()));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Mapper.WriteAllAsync((DbDataReader)null!, Json.To(new MemoryStream(), Writing.Default)));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Mapper.WriteAllAsync(Table(1).CreateDataReader(), Json.To((Stream)null!, Writing.Default)));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Mapper.WriteAllAsync((IAsyncEnumerable<int>)null!, Json.To(new MemoryStream(), Writing.Default)));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Mapper.WriteAllAsync(Sequence([1]), Json.To((Stream)null!, Writing.Default)));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Mapper.WriteAllAsync((DbDataReader)null!, Json.To(new MemoryStream())));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Mapper.WriteAllAsync((IAsyncEnumerable<int>)null!, Json.To(new MemoryStream())));
     }
 
     [Fact]
@@ -358,10 +358,10 @@ public sealed class JsonWritingFormsTests
 
         using (DbDataReader reader = table.CreateDataReader())
         {
-            await Writing.Default.WriteAllAsync(reader, stream);
+            await Mapper.WriteAllAsync(reader, Json.To(stream, Writing.Default));
         }
 
-        Assert.Equal(Writing.Default.TextAll(table), stream.Text);
+        Assert.Equal(Mapper.WriteAll(table, Json.ToText(Writing.Default)), stream.Text);
         Assert.Equal(JsonSerializer.Serialize(table.Rows.Cast<DataRow>().Select(row => new { Id = (int)row[0], Name = row[1] is string name ? name : null, Price = (decimal)row[2] })), stream.Text);
         Assert.False(stream.Closed);
     }
@@ -374,10 +374,10 @@ public sealed class JsonWritingFormsTests
 
         using (DbDataReader reader = table.CreateDataReader())
         {
-            await Writing.Default.WriteAllAsync(reader, stream);
+            await Mapper.WriteAllAsync(reader, Json.To(stream, Writing.Default));
         }
 
-        string expected = Writing.Default.TextAll(table);
+        string expected = Mapper.WriteAll(table, Json.ToText(Writing.Default));
 
         Assert.Equal(expected, stream.Text);
         Assert.True(stream.Writes.Count > 20, "writes: " + stream.Writes.Count);
@@ -400,9 +400,9 @@ public sealed class JsonWritingFormsTests
             }
         };
 
-        await Writing.Default.WriteAllAsync(Sequence(Rows(5_000), count => produced = count), stream);
+        await Mapper.WriteAllAsync(Sequence(Rows(5_000), count => produced = count), Json.To(stream, Writing.Default));
 
-        Assert.Equal(Writing.Default.TextAll(Rows(5_000)), stream.Text);
+        Assert.Equal(Mapper.WriteAll(Rows(5_000), Json.ToText(Writing.Default)), stream.Text);
         Assert.InRange(producedAtFirstWrite, 1, 1_000);
         Assert.True(stream.Writes.Count > 10);
         Assert.False(stream.Closed);
@@ -416,7 +416,7 @@ public sealed class JsonWritingFormsTests
 
         using (DbDataReader reader = table.CreateDataReader())
         {
-            await Writing.Default.WriteAllAsync(reader, stream);
+            await Mapper.WriteAllAsync(reader, Json.To(stream, Writing.Default));
         }
 
         Assert.Equal("[]", Encoding.UTF8.GetString(stream.ToArray()));
@@ -427,9 +427,9 @@ public sealed class JsonWritingFormsTests
     {
         using MemoryStream stream = new();
 
-        await Writing.Default.WriteAllAsync(Sequence(Array.Empty<Row>()), stream);
-        await Writing.Default.WriteAllAsync(Sequence(Array.Empty<DataRow>()), stream);
-        await Writing.Default.WriteAllAsync(Sequence(Array.Empty<int>()), stream);
+        await Mapper.WriteAllAsync(Sequence(Array.Empty<Row>()), Json.To(stream, Writing.Default));
+        await Mapper.WriteAllAsync(Sequence(Array.Empty<DataRow>()), Json.To(stream, Writing.Default));
+        await Mapper.WriteAllAsync(Sequence(Array.Empty<int>()), Json.To(stream, Writing.Default));
 
         Assert.Equal("[][][]", Encoding.UTF8.GetString(stream.ToArray()));
     }
@@ -440,29 +440,29 @@ public sealed class JsonWritingFormsTests
         List<Row> rows = Rows(30);
 
         using MemoryStream objects = new();
-        await Writing.Default.WriteAllAsync(Sequence(rows), objects);
-        Assert.Equal(Writing.Default.TextAll(rows), Encoding.UTF8.GetString(objects.ToArray()));
+        await Mapper.WriteAllAsync(Sequence(rows), Json.To(objects, Writing.Default));
+        Assert.Equal(Mapper.WriteAll(rows, Json.ToText(Writing.Default)), Encoding.UTF8.GetString(objects.ToArray()));
 
         using MemoryStream numbers = new();
-        await Writing.Default.WriteAllAsync(Sequence(new int?[] { 1, null, 3 }), numbers);
+        await Mapper.WriteAllAsync(Sequence(new int?[] { 1, null, 3 }), Json.To(numbers, Writing.Default));
         Assert.Equal("[1,null,3]", Encoding.UTF8.GetString(numbers.ToArray()));
 
         using MemoryStream rowsOfATable = new();
         DataTable table = Table(5);
-        await Writing.Default.WriteAllAsync(Sequence(table.Rows.Cast<DataRow>()), rowsOfATable);
-        Assert.Equal(Writing.Default.TextAll(table), Encoding.UTF8.GetString(rowsOfATable.ToArray()));
+        await Mapper.WriteAllAsync(Sequence(table.Rows.Cast<DataRow>()), Json.To(rowsOfATable, Writing.Default));
+        Assert.Equal(Mapper.WriteAll(table, Json.ToText(Writing.Default)), Encoding.UTF8.GetString(rowsOfATable.ToArray()));
 
         using MemoryStream web = new();
-        await Writing.Web.WriteAllAsync(Sequence(rows), web);
-        Assert.Equal(Writing.Web.TextAll(rows), Encoding.UTF8.GetString(web.ToArray()));
+        await Mapper.WriteAllAsync(Sequence(rows), Json.To(web, Writing.Web));
+        Assert.Equal(Mapper.WriteAll(rows, Json.ToText(Writing.Web)), Encoding.UTF8.GetString(web.ToArray()));
 
         using MemoryStream viaJson = new();
-        await Json.WriteAllAsync(Sequence(rows), viaJson);
-        Assert.Equal(Writing.Default.TextAll(rows), Encoding.UTF8.GetString(viaJson.ToArray()));
+        await Mapper.WriteAllAsync(Sequence(rows), Json.To(viaJson));
+        Assert.Equal(Mapper.WriteAll(rows, Json.ToText(Writing.Default)), Encoding.UTF8.GetString(viaJson.ToArray()));
 
         using MemoryStream viaJsonReader = new();
-        await Json.WriteAllAsync(table.CreateDataReader(), viaJsonReader);
-        Assert.Equal(Writing.Default.TextAll(table), Encoding.UTF8.GetString(viaJsonReader.ToArray()));
+        await Mapper.WriteAllAsync(table.CreateDataReader(), Json.To(viaJsonReader));
+        Assert.Equal(Mapper.WriteAll(table, Json.ToText(Writing.Default)), Encoding.UTF8.GetString(viaJsonReader.ToArray()));
     }
 
     [Fact]
@@ -473,8 +473,8 @@ public sealed class JsonWritingFormsTests
 
         using MemoryStream stream = new();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Writing.Default.WriteAllAsync(Table(10).CreateDataReader(), stream, cancelled.Token));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Writing.Default.WriteAllAsync(Sequence(Rows(10)), stream, cancelled.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Mapper.WriteAllAsync(Table(10).CreateDataReader(), Json.To(stream, Writing.Default), cancelled.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Mapper.WriteAllAsync(Sequence(Rows(10)), Json.To(stream, Writing.Default), cancelled.Token));
         Assert.True(stream.CanWrite);
     }
 
@@ -485,8 +485,7 @@ public sealed class JsonWritingFormsTests
         int taken = 0;
         using Recording stream = new();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Writing.Default.WriteAllAsync(
-            Sequence(Rows(100), count =>
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Mapper.WriteAllAsync(Sequence(Rows(100), count =>
             {
                 taken = count;
 
@@ -494,9 +493,7 @@ public sealed class JsonWritingFormsTests
                 {
                     source.Cancel();
                 }
-            }),
-            stream,
-            source.Token));
+            }), Json.To(stream, Writing.Default), source.Token));
 
         Assert.True(taken < 100);
         Assert.False(stream.Closed);
@@ -507,7 +504,7 @@ public sealed class JsonWritingFormsTests
     {
         using Recording stream = new();
 
-        await Assert.ThrowsAsync<ArgumentException>(() => Writing.Default.WriteAllAsync(Sequence(new[] { 1.5, double.NaN }), stream));
+        await Assert.ThrowsAsync<ArgumentException>(() => Mapper.WriteAllAsync(Sequence(new[] { 1.5, double.NaN }), Json.To(stream, Writing.Default)));
         Assert.False(stream.Closed);
     }
 }

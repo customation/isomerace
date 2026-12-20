@@ -3,6 +3,8 @@ using IsomerAce.Json;
 
 namespace IsomerAce.UnitTests;
 
+// Declared here, inside the namespace: the namespace IsomerAce.Json would otherwise be what the name means.
+using Json = IsomerAce.Json.Json;
 using Writing = IsomerAce.Json.JsonTarget;
 
 /// <summary>
@@ -342,8 +344,8 @@ public sealed class JsonWritingEqualityTests
 
     private static void Same<T>(T value)
     {
-        Assert.Equal(JsonSerializer.Serialize(value), Writing.Default.Text(value));
-        Assert.Equal(JsonSerializer.Serialize(value, WebOptions), Writing.Web.Text(value));
+        Assert.Equal(JsonSerializer.Serialize(value), Mapper.Write(value, Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(value, WebOptions), Mapper.Write(value, Json.ToText(Writing.Web)));
     }
 
     private static readonly string[] Texts =
@@ -509,14 +511,14 @@ public sealed class JsonWritingEqualityTests
         foreach (string time in new[] { "00:00:00", "00:00:00.0000001", "12:30:45.5", "23:59:59.9999999", "01:02:03.0010000" })
         {
             TimeOnly clock = TimeOnly.Parse(time, System.Globalization.CultureInfo.InvariantCulture);
-            Assert.Equal(JsonSerializer.Serialize(clock), Writing.Default.Text(clock));
-            Assert.Equal(JsonSerializer.Serialize(new { Clock = clock }), Writing.Default.Text(new { Clock = clock }));
+            Assert.Equal(JsonSerializer.Serialize(clock), Mapper.Write(clock, Json.ToText(Writing.Default)));
+            Assert.Equal(JsonSerializer.Serialize(new { Clock = clock }), Mapper.Write(new { Clock = clock }, Json.ToText(Writing.Default)));
         }
 
         foreach (DateOnly day in new[] { DateOnly.MinValue, DateOnly.MaxValue, new DateOnly(2024, 2, 29) })
         {
-            Assert.Equal(JsonSerializer.Serialize(day), Writing.Default.Text(day));
-            Assert.Equal(JsonSerializer.Serialize(new { Day = day }), Writing.Default.Text(new { Day = day }));
+            Assert.Equal(JsonSerializer.Serialize(day), Mapper.Write(day, Json.ToText(Writing.Default)));
+            Assert.Equal(JsonSerializer.Serialize(new { Day = day }), Mapper.Write(new { Day = day }, Json.ToText(Writing.Default)));
         }
     }
 #endif
@@ -527,7 +529,7 @@ public sealed class JsonWritingEqualityTests
         foreach (string text in Texts)
         {
             Same(new Address { City = text, Street = text });
-            Assert.Equal(JsonSerializer.Serialize(text), Writing.Default.Text(text));
+            Assert.Equal(JsonSerializer.Serialize(text), Mapper.Write(text, Json.ToText(Writing.Default)));
         }
     }
 
@@ -593,22 +595,22 @@ public sealed class JsonWritingEqualityTests
     [Fact]
     public void RootsOfEveryKindMatchTheSerializer()
     {
-        Assert.Equal(JsonSerializer.Serialize(5), Writing.Default.Text(5));
-        Assert.Equal(JsonSerializer.Serialize("a\"b"), Writing.Default.Text("a\"b"));
-        Assert.Equal(JsonSerializer.Serialize(true), Writing.Default.Text(true));
-        Assert.Equal(JsonSerializer.Serialize(1.5m), Writing.Default.Text(1.5m));
-        Assert.Equal(JsonSerializer.Serialize(Color.Green), Writing.Default.Text(Color.Green));
-        Assert.Equal(JsonSerializer.Serialize(new Guid("0f8fad5b-d9cb-469f-a165-70867728950e")), Writing.Default.Text(new Guid("0f8fad5b-d9cb-469f-a165-70867728950e")));
-        Assert.Equal(JsonSerializer.Serialize(new[] { 1, 2 }), Writing.Default.Text(new[] { 1, 2 }));
-        Assert.Equal(JsonSerializer.Serialize(new List<string?> { "a", null }), Writing.Default.Text(new List<string?> { "a", null }));
-        Assert.Equal(JsonSerializer.Serialize(new[] { 1, 2 }), Writing.Default.TextAll(new[] { 1, 2 }));
-        Assert.Equal(JsonSerializer.Serialize(new byte[] { 1, 2 }), Writing.Default.Text(new byte[] { 1, 2 }));
-        Assert.Equal(JsonSerializer.Serialize(new List<Order> { new() { Id = 1 }, new() { Id = 2 } }), Writing.Default.TextAll(new List<Order> { new() { Id = 1 }, new() { Id = 2 } }));
-        Assert.Equal(JsonSerializer.Serialize(new List<Order>()), Writing.Default.TextAll(new List<Order>()));
-        Assert.Equal(JsonSerializer.Serialize(new List<Order> { new() { Id = 1 } }, WebOptions), Writing.Web.Text(new List<Order> { new() { Id = 1 } }));
-        Assert.Equal(JsonSerializer.Serialize(new Dictionary<string, int> { ["a"] = 1, ["b"] = 2 }), Writing.Default.Text(new Dictionary<string, int> { ["a"] = 1, ["b"] = 2 }));
-        Assert.Equal(JsonSerializer.Serialize<object>(new Order { Id = 3 }), Writing.Default.Text<object>(new Order { Id = 3 }));
-        Assert.Equal(JsonSerializer.Serialize(new[] { new[] { 1 }, [2, 3] }), Writing.Default.Text(new[] { new[] { 1 }, [2, 3] }));
+        Assert.Equal(JsonSerializer.Serialize(5), Mapper.Write(5, Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize("a\"b"), Mapper.Write("a\"b", Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(true), Mapper.Write(true, Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(1.5m), Mapper.Write(1.5m, Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(Color.Green), Mapper.Write(Color.Green, Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(new Guid("0f8fad5b-d9cb-469f-a165-70867728950e")), Mapper.Write(new Guid("0f8fad5b-d9cb-469f-a165-70867728950e"), Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(new[] { 1, 2 }), Mapper.Write(new[] { 1, 2 }, Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(new List<string?> { "a", null }), Mapper.Write(new List<string?> { "a", null }, Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(new[] { 1, 2 }), Mapper.WriteAll(new[] { 1, 2 }, Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(new byte[] { 1, 2 }), Mapper.Write(new byte[] { 1, 2 }, Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(new List<Order> { new() { Id = 1 }, new() { Id = 2 } }), Mapper.WriteAll(new List<Order> { new() { Id = 1 }, new() { Id = 2 } }, Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(new List<Order>()), Mapper.WriteAll(new List<Order>(), Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(new List<Order> { new() { Id = 1 } }, WebOptions), Mapper.Write(new List<Order> { new() { Id = 1 } }, Json.ToText(Writing.Web)));
+        Assert.Equal(JsonSerializer.Serialize(new Dictionary<string, int> { ["a"] = 1, ["b"] = 2 }), Mapper.Write(new Dictionary<string, int> { ["a"] = 1, ["b"] = 2 }, Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize<object>(new Order { Id = 3 }), Mapper.Write((object)new Order { Id = 3 }, Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(new[] { new[] { 1 }, [2, 3] }), Mapper.Write(new[] { new[] { 1 }, [2, 3] }, Json.ToText(Writing.Default)));
     }
 
     [Fact]
@@ -668,8 +670,8 @@ public sealed class JsonWritingEqualityTests
         };
 
         Same(elements);
-        Assert.Equal(JsonSerializer.Serialize(obj.RootElement), Writing.Default.Text(obj.RootElement));
-        Assert.Equal(JsonSerializer.Serialize(new[] { number.RootElement, text.RootElement }), Writing.Default.Text(new[] { number.RootElement, text.RootElement }));
+        Assert.Equal(JsonSerializer.Serialize(obj.RootElement), Mapper.Write(obj.RootElement, Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(new[] { number.RootElement, text.RootElement }), Mapper.Write(new[] { number.RootElement, text.RootElement }, Json.ToText(Writing.Default)));
     }
 
     [Fact]
@@ -678,9 +680,9 @@ public sealed class JsonWritingEqualityTests
         Random random = new(7);
         List<Scalars> list = [.. Enumerable.Range(0, 50).Select(_ => RandomScalars(random))];
 
-        Assert.Equal(JsonSerializer.Serialize(list), Writing.Default.Text(list));
-        Assert.Equal(JsonSerializer.Serialize(list), Writing.Default.TextAll(list));
-        Assert.Equal(JsonSerializer.Serialize(list, WebOptions), Writing.Web.TextAll(list));
+        Assert.Equal(JsonSerializer.Serialize(list), Mapper.Write(list, Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(list), Mapper.WriteAll(list, Json.ToText(Writing.Default)));
+        Assert.Equal(JsonSerializer.Serialize(list, WebOptions), Mapper.WriteAll(list, Json.ToText(Writing.Web)));
     }
 
     [Fact]
@@ -692,11 +694,11 @@ public sealed class JsonWritingEqualityTests
     [Fact]
     public void ANumberThatIsNotFiniteThrowsAsTheWriterDoes()
     {
-        ArgumentException ours = Assert.ThrowsAny<ArgumentException>(() => Writing.Default.Text(new Scalars { Double = double.NaN }));
+        ArgumentException ours = Assert.ThrowsAny<ArgumentException>(() => Mapper.Write(new Scalars { Double = double.NaN }, Json.ToText(Writing.Default)));
         ArgumentException theirs = Assert.ThrowsAny<ArgumentException>(() => JsonSerializer.Serialize(new Scalars { Double = double.NaN }));
 
         Assert.Equal(theirs.GetType(), ours.GetType());
-        Assert.ThrowsAny<ArgumentException>(() => Writing.Default.Text(new Scalars { Float = float.PositiveInfinity }));
-        Assert.ThrowsAny<ArgumentException>(() => Writing.Default.Text(double.NegativeInfinity));
+        Assert.ThrowsAny<ArgumentException>(() => Mapper.Write(new Scalars { Float = float.PositiveInfinity }, Json.ToText(Writing.Default)));
+        Assert.ThrowsAny<ArgumentException>(() => Mapper.Write(double.NegativeInfinity, Json.ToText(Writing.Default)));
     }
 }

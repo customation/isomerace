@@ -312,7 +312,7 @@ public sealed class TargetMemberNameTests
         ProbeTarget target = new(new ProbeOptions { Includes = _ => false, NameOf = (member, name) => "never" });
         System.Text.StringBuilder writer = new();
 
-        new WordsSource().Write(["a", "b"], writer, target);
+        Mapper.Write(new WordsSource().Item(["a", "b"]), target.To(writer));
 
         Assert.Equal("{N:First:string=a;N:Second:string=b;}", writer.ToString());
         Assert.Empty(target.IncludesAsked);

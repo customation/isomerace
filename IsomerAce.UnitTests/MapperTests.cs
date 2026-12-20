@@ -244,7 +244,7 @@ public class MapperTests : IDisposable
 
         Flat inferred = Mapper<Flat>.Map(source);
 
-        Assert.Equal(Text(Mapper<SourceA, Flat>.Map(source)), Text(inferred));
+        Assert.Equal(Text(Mapper<Flat>.Map(source)), Text(inferred));
         Assert.Equal((4, "Ada"), (inferred.Id, inferred.Name));
     }
 
@@ -255,7 +255,7 @@ public class MapperTests : IDisposable
 
         OrderDto inferred = Mapper<OrderDto>.Map(order);
 
-        Assert.Equal(Text(Mapper<Order, OrderDto>.Map(order)), Text(inferred));
+        Assert.Equal(Text(Mapper<OrderDto>.Map(order)), Text(inferred));
         Assert.Equal(7, inferred.Id);
         Assert.Equal(LevelDto.High, inferred.Level);
         Assert.Equal("Low", inferred.SecondLevel);
@@ -296,7 +296,7 @@ public class MapperTests : IDisposable
 
         OrderSummary inferred = Mapper<OrderSummary>.Map(order);
 
-        Assert.Equal(Text(Mapper<Order, OrderSummary>.Map(order)), Text(inferred));
+        Assert.Equal(Text(Mapper<OrderSummary>.Map(order)), Text(inferred));
         Assert.Equal(new OrderSummary(7, "Ada", 319.30m), inferred);
     }
 
@@ -307,7 +307,7 @@ public class MapperTests : IDisposable
 
         PointDto inferred = Mapper<PointDto>.Map(point);
 
-        Assert.Equal(Text(Mapper<Point, PointDto>.Map(point)), Text(inferred));
+        Assert.Equal(Text(Mapper<PointDto>.Map(point)), Text(inferred));
         Assert.Equal((3L, 4L), (inferred.X, inferred.Y));
     }
 
@@ -333,7 +333,7 @@ public class MapperTests : IDisposable
 
         ConfigTarget inferred = Mapper<ConfigTarget>.Map(source);
 
-        Assert.Equal(Text(Mapper<ConfigSource, ConfigTarget>.Map(source)), Text(inferred));
+        Assert.Equal(Text(Mapper<ConfigTarget>.Map(source)), Text(inferred));
         Assert.Equal("#9", inferred.Label);
         Assert.Equal("target secret", inferred.Secret);
         Assert.Equal("Ada", inferred.Name);
@@ -374,7 +374,7 @@ public class MapperTests : IDisposable
         Flat fromObject = Mapper<Flat>.Map(untyped);
 
         Assert.Equal(Text(Mapper<Flat>.Map(typed)), Text(fromObject));
-        Assert.Equal(Text(Mapper<SourceA, Flat>.Map(typed)), Text(fromObject));
+        Assert.Equal(Text(Mapper<Flat>.Map(typed)), Text(fromObject));
         Assert.Equal((4, "Ada"), (fromObject.Id, fromObject.Name));
     }
 
@@ -418,7 +418,7 @@ public class MapperTests : IDisposable
 
         List<Flat> result = Mapper<Flat>.MapAll(untyped);
 
-        Assert.Equal(Text(Mapper<SourceA, Flat>.MapAll(sources)), Text(result));
+        Assert.Equal(Text(Mapper<Flat>.MapAll(sources)), Text(result));
         Assert.Equal([1, 2], result.Select(flat => flat.Id));
         Assert.Equal(["one", "two"], result.Select(flat => flat.Name));
     }
@@ -441,7 +441,7 @@ public class MapperTests : IDisposable
         SourceA? none = null;
 
         string inferred = Outcome(() => Mapper<Flat>.Map(none));
-        string typed = Outcome(() => Mapper<SourceA, Flat>.Map(none!));
+        string typed = Outcome(() => Mapper<Flat>.Map<SourceA>(none!));
 
         Assert.Equal(typed, inferred);
     }
@@ -455,7 +455,7 @@ public class MapperTests : IDisposable
 
         Item inferred = Mapper<Item>.Map(source);
 
-        Assert.Equal(Text(Mapper<Dictionary<string, object?>, Item>.Map(source)), Text(inferred));
+        Assert.Equal(Text(Mapper<Item>.Map(source)), Text(inferred));
         Assert.Equal((5, "Ada", 1.5), (inferred.Id, inferred.Name, inferred.Weight));
     }
 
@@ -466,7 +466,7 @@ public class MapperTests : IDisposable
 
         Item inferred = Mapper<Item>.Map(source);
 
-        Assert.Equal(Text(Mapper<Dictionary<string, object?>, Item>.Map(source)), Text(inferred));
+        Assert.Equal(Text(Mapper<Item>.Map(source)), Text(inferred));
         Assert.Equal(5, inferred.Id);
         Assert.Null(inferred.Name);
         Assert.Equal(0.0, inferred.Weight);
@@ -479,7 +479,7 @@ public class MapperTests : IDisposable
 
         Item inferred = Mapper<Item>.Map(source);
 
-        Assert.Equal(Text(Mapper<Dictionary<string, string>, Item>.Map(source)), Text(inferred));
+        Assert.Equal(Text(Mapper<Item>.Map(source)), Text(inferred));
         Assert.Equal((5, "Ada", 2.5), (inferred.Id, inferred.Name, inferred.Weight));
     }
 
@@ -821,7 +821,7 @@ public class MapperTests : IDisposable
 
         List<Flat> result = Mapper<Flat>.MapAll(sources);
 
-        Assert.Equal(Text(Mapper<SourceA, Flat>.MapAll(sources)), Text(result));
+        Assert.Equal(Text(Mapper<Flat>.MapAll(sources)), Text(result));
         Assert.Equal([1, 2], result.Select(flat => flat.Id));
         Assert.Equal(["one", "two"], result.Select(flat => flat.Name));
     }
@@ -833,7 +833,7 @@ public class MapperTests : IDisposable
 
         List<Flat> result = Mapper<Flat>.MapAll(sources);
 
-        Assert.Equal(Text(Mapper<SourceA, Flat>.MapAll(sources)), Text(result));
+        Assert.Equal(Text(Mapper<Flat>.MapAll(sources)), Text(result));
         Assert.Equal([1, 2], result.Select(flat => flat.Id));
         Assert.Equal(["one", "two"], result.Select(flat => flat.Name));
     }
@@ -843,7 +843,7 @@ public class MapperTests : IDisposable
     {
         List<Flat> result = Mapper<Flat>.MapAll(LazySources());
 
-        Assert.Equal(Text(Mapper<SourceA, Flat>.MapAll(LazySources())), Text(result));
+        Assert.Equal(Text(Mapper<Flat>.MapAll(LazySources())), Text(result));
         Assert.Equal([1, 2, 3], result.Select(flat => flat.Id));
         Assert.Equal(["one", "two", "three"], result.Select(flat => flat.Name));
     }
@@ -899,7 +899,7 @@ public class MapperTests : IDisposable
 
         List<Flat> result = Mapper<Flat>.MapAll(sources);
 
-        Assert.Equal(Text(Mapper<Dictionary<string, object?>, Flat>.MapAll(sources)), Text(result));
+        Assert.Equal(Text(Mapper<Flat>.MapAll(sources)), Text(result));
         Assert.Equal([1, 2], result.Select(flat => flat.Id));
         Assert.Equal(["one", "two"], result.Select(flat => flat.Name));
     }

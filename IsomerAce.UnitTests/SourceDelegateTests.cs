@@ -89,7 +89,7 @@ public sealed class SourceDelegateTests
         return true;
     }
 
-    private static int Read(Func<string, int> read, string line) => new ReadSource(read).Map<Number>(line).Value;
+    private static int Read(Func<string, int> read, string line) => Mapper<Number>.Map(new ReadSource(read).Item(line)).Value;
 
     [Fact]
     public void AStaticLambda()
@@ -197,7 +197,7 @@ public sealed class SourceDelegateTests
         Func<string, object> covariant = text;
 
         // A Func<string, object> is not a Func<string, int>: the value is read as object and unboxed by the engine.
-        Assert.Equal(5, new BoxedSource(covariant).Map<Number>("5").Value);
+        Assert.Equal(5, Mapper<Number>.Map(new BoxedSource(covariant).Item("5")).Value);
     }
 
     private sealed class BoxedSource(Func<string, object> read) : Source<string>
@@ -210,59 +210,59 @@ public sealed class SourceDelegateTests
     [Fact]
     public void AReadWithAnArgument()
     {
-        Assert.Equal(25, new ReadWithArgumentSource(Plus).Map<Number>("5").Value);
-        Assert.Equal(25, new ReadWithArgumentSource(new Func<string, int, int>(static (line, addend) => int.Parse(line) + addend)).Map<Number>("5").Value);
-        Assert.Equal(125, new ReadWithArgumentSource(new Func<string, int, int>((line, addend) => int.Parse(line) + addend + 100)).Map<Number>("5").Value);
+        Assert.Equal(25, Mapper<Number>.Map(new ReadWithArgumentSource(Plus).Item("5")).Value);
+        Assert.Equal(25, Mapper<Number>.Map(new ReadWithArgumentSource(new Func<string, int, int>(static (line, addend) => int.Parse(line) + addend)).Item("5")).Value);
+        Assert.Equal(125, Mapper<Number>.Map(new ReadWithArgumentSource(new Func<string, int, int>((line, addend) => int.Parse(line) + addend + 100)).Item("5")).Value);
     }
 
     [Fact]
     public void ATryReadOfEachForm()
     {
-        Assert.Equal(5, new TrySource(TryParseStatic).Map<Number>("5").Value);
-        Assert.Equal(105, new TrySource(new OffsetParser(100).TryParse).Map<Number>("5").Value);
-        Assert.Equal(15, new TrySource((string line, out int value) =>
+        Assert.Equal(5, Mapper<Number>.Map(new TrySource(TryParseStatic).Item("5")).Value);
+        Assert.Equal(105, Mapper<Number>.Map(new TrySource(new OffsetParser(100).TryParse).Item("5")).Value);
+        Assert.Equal(15, Mapper<Number>.Map(new TrySource((string line, out int value) =>
         {
             value = int.Parse(line) + 10;
             return true;
-        }).Map<Number>("5").Value);
+        }).Item("5")).Value);
     }
 
     [Fact]
     public void ATryReadThatFindsNothingLeavesTheMemberAlone()
     {
-        Assert.Equal(7, new TrySource(TryParseStatic).Map<Number>("five").Value);
-        Assert.Equal(7, new TrySource(new OffsetParser(-100).TryParse).Map<Number>("5").Value);
-        Assert.Equal(7, new TrySource((string line, out int value) =>
+        Assert.Equal(7, Mapper<Number>.Map(new TrySource(TryParseStatic).Item("five")).Value);
+        Assert.Equal(7, Mapper<Number>.Map(new TrySource(new OffsetParser(-100).TryParse).Item("5")).Value);
+        Assert.Equal(7, Mapper<Number>.Map(new TrySource((string line, out int value) =>
         {
             value = 1;
             return false;
-        }).Map<Number>("5").Value);
+        }).Item("5")).Value);
     }
 
     [Fact]
     public void ATryReadWithAnArgument()
     {
-        Assert.Equal(25, new TryWithArgumentSource(TryPlus).Map<Number>("5").Value);
+        Assert.Equal(25, Mapper<Number>.Map(new TryWithArgumentSource(TryPlus).Item("5")).Value);
     }
 
     [Fact]
     public void ACheckOfEachForm()
     {
-        Assert.Equal(7, new UnlessSource(static line => line.Length > 0).Map<Number>("5").Value);
-        Assert.Equal(5, new UnlessSource(static line => line.Length > 1).Map<Number>("5").Value);
+        Assert.Equal(7, Mapper<Number>.Map(new UnlessSource(static line => line.Length > 0).Item("5")).Value);
+        Assert.Equal(5, Mapper<Number>.Map(new UnlessSource(static line => line.Length > 1).Item("5")).Value);
 
         int limit = 3;
-        Assert.Equal(7, new UnlessSource(line => int.Parse(line) > limit).Map<Number>("5").Value);
-        Assert.Equal(2, new UnlessSource(line => int.Parse(line) > limit).Map<Number>("2").Value);
+        Assert.Equal(7, Mapper<Number>.Map(new UnlessSource(line => int.Parse(line) > limit).Item("5")).Value);
+        Assert.Equal(2, Mapper<Number>.Map(new UnlessSource(line => int.Parse(line) > limit).Item("2")).Value);
     }
 
     [Fact]
     public void AConversionOfEachForm()
     {
-        Assert.Equal(5, new ConvertSource(ParseStatic).Map<Number>("5").Value);
-        Assert.Equal(105, new ConvertSource(new OffsetParser(100).Parse).Map<Number>("5").Value);
-        Assert.Equal(15, new ConvertSource(static line => int.Parse(line) + 10).Map<Number>("5").Value);
-        Assert.Equal(1005, new ConvertSource(((Expression<Func<string, int>>)(line => int.Parse(line) + 1000)).Compile()).Map<Number>("5").Value);
+        Assert.Equal(5, Mapper<Number>.Map(new ConvertSource(ParseStatic).Item("5")).Value);
+        Assert.Equal(105, Mapper<Number>.Map(new ConvertSource(new OffsetParser(100).Parse).Item("5")).Value);
+        Assert.Equal(15, Mapper<Number>.Map(new ConvertSource(static line => int.Parse(line) + 10).Item("5")).Value);
+        Assert.Equal(1005, Mapper<Number>.Map(new ConvertSource(((Expression<Func<string, int>>)(line => int.Parse(line) + 1000)).Compile()).Item("5")).Value);
     }
 }
 

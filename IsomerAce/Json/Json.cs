@@ -1,60 +1,89 @@
-using System.Data.Common;
-using System.Text.Json;
+using System.Buffers;
 
 namespace IsomerAce.Json;
 
 /// <summary>
-/// JSON in one line: reading through <see cref="JsonSource.Default"/> and writing
-/// through <see cref="JsonTarget.Default"/>. Each method is the one of the same
-/// name on that source or target.
+/// JSON as an input and as an output. <c>Json.From(...)</c> is JSON to read objects from with
+/// <see cref="Mapper{TTarget}"/>; <c>Json.ToText()</c>, <c>Json.ToUtf8()</c> and <c>Json.To(...)</c> are where
+/// <see cref="Mapper.Write{TSource, TResult}"/> and <see cref="Mapper.WriteAll{TSource, TResult}"/> write it.
+/// Without a source or a target, <see cref="JsonSource.Default"/> reads and <see cref="JsonTarget.Default"/> writes.
 /// </summary>
+/// <remarks>
+/// <code>
+/// Order? order = Mapper&lt;Order&gt;.Map(Json.From(text));
+/// List&lt;Order&gt; orders = Mapper&lt;Order&gt;.MapAll(Json.From(utf8));
+/// string json = Mapper.Write(order, Json.ToText());
+/// Mapper.WriteAll(orders, Json.To(stream));
+/// </code>
+/// </remarks>
 public static class Json
 {
-    /// <inheritdoc cref="JsonSource.Read{T}(string)"/>
-    public static T? Read<T>(string json) => JsonSource.Default.Read<T>(json);
+    /// <summary>JSON text, as an input.</summary>
+    /// <param name="json">The JSON text.</param>
+    /// <param name="source">What reads it; null for <see cref="JsonSource.Default"/>.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="json"/> is null.</exception>
+    public static JsonInput From(string json, JsonSource? source = null)
+    {
+        ArgumentNullException.ThrowIfNull(json);
+        return new JsonInput(json, default, source);
+    }
 
-    /// <inheritdoc cref="JsonSource.Read{T}(ReadOnlySpan{byte})"/>
-    public static T? Read<T>(ReadOnlySpan<byte> utf8) => JsonSource.Default.Read<T>(utf8);
+    /// <summary>JSON in UTF-8, with or without a byte order mark, as an input. The bytes are read where they are, not copied.</summary>
+    /// <param name="utf8">The JSON.</param>
+    /// <param name="source">What reads it; null for <see cref="JsonSource.Default"/>.</param>
+    public static JsonInput From(ReadOnlyMemory<byte> utf8, JsonSource? source = null) => new(null, utf8, source);
 
-    /// <inheritdoc cref="JsonSource.Read{T}(Stream)"/>
-    public static T? Read<T>(Stream utf8) => JsonSource.Default.Read<T>(utf8);
+    /// <summary>
+    /// JSON in UTF-8 read from a stream, with or without a byte order mark, as an input. The stream is read
+    /// from where it is to its end when the input is read, and is not closed.
+    /// </summary>
+    /// <param name="utf8">The stream.</param>
+    /// <param name="source">What reads it; null for <see cref="JsonSource.Default"/>.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="utf8"/> is null.</exception>
+    public static JsonInput From(Stream utf8, JsonSource? source = null)
+    {
+        ArgumentNullException.ThrowIfNull(utf8);
+        return new JsonInput(utf8, default, source);
+    }
 
-    /// <inheritdoc cref="JsonSource.ReadAll{T}(string)"/>
-    public static List<T> ReadAll<T>(string json) => JsonSource.Default.ReadAll<T>(json);
+    /// <summary>
+    /// The JSON as text: what <c>Mapper.Write(item, Json.ToText())</c> gives. One item is a JSON value, the
+    /// items of <c>Mapper.WriteAll</c> a JSON array. The output is made once for each target, and a call
+    /// allocates nothing of it.
+    /// </summary>
+    /// <param name="target">What writes it; null for <see cref="JsonTarget.Default"/>.</param>
+    public static Output<string> ToText(JsonTarget? target = null) => (target ?? JsonTarget.Default).TextOutput;
 
-    /// <inheritdoc cref="JsonSource.ReadAll{T}(ReadOnlySpan{byte})"/>
-    public static List<T> ReadAll<T>(ReadOnlySpan<byte> utf8) => JsonSource.Default.ReadAll<T>(utf8);
+    /// <summary>
+    /// The JSON in UTF-8, in a new array: what <c>Mapper.Write(item, Json.ToUtf8())</c> gives. The output is
+    /// made once for each target, and a call allocates nothing of it but the array.
+    /// </summary>
+    /// <param name="target">What writes it; null for <see cref="JsonTarget.Default"/>.</param>
+    public static Output<byte[]> ToUtf8(JsonTarget? target = null) => (target ?? JsonTarget.Default).Utf8Output;
 
-    /// <inheritdoc cref="JsonSource.ReadAll{T}(Stream)"/>
-    public static IEnumerable<T> ReadAll<T>(Stream utf8) => JsonSource.Default.ReadAll<T>(utf8);
+    /// <summary>
+    /// The JSON in UTF-8, sent to a stream as it is written; the call gives the number of items written. The
+    /// stream is not closed. Completed buffers are sent while the items are written, so memory is that of the
+    /// largest token, not of the whole result. <c>Mapper.WriteAllAsync</c> reads a reader or an asynchronous
+    /// sequence without blocking and sends what is written whenever it has grown to about 16 KB; an empty
+    /// result is <c>[]</c>.
+    /// </summary>
+    /// <param name="utf8">Where the JSON goes.</param>
+    /// <param name="target">What writes it; null for <see cref="JsonTarget.Default"/>.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="utf8"/> is null.</exception>
+    public static Output<long> To(Stream utf8, JsonTarget? target = null)
+    {
+        ArgumentNullException.ThrowIfNull(utf8);
+        return new JsonStreamWrite(target ?? JsonTarget.Default, utf8);
+    }
 
-    /// <inheritdoc cref="JsonSource.ReadAllAsync{T}(Stream, CancellationToken)"/>
-    public static IAsyncEnumerable<T> ReadAllAsync<T>(Stream utf8, CancellationToken cancellation = default)
-        => JsonSource.Default.ReadAllAsync<T>(utf8, cancellation);
-
-    /// <inheritdoc cref="JsonTarget.Text{TSource}(TSource)"/>
-    public static string Text<TSource>(TSource item) => JsonTarget.Default.Text(item);
-
-    /// <inheritdoc cref="JsonTarget.TextAll{TSource}(TSource)"/>
-    public static string TextAll<TSource>(TSource items) => JsonTarget.Default.TextAll(items);
-
-    /// <inheritdoc cref="JsonTarget.Utf8{TSource}(TSource)"/>
-    public static byte[] Utf8<TSource>(TSource item) => JsonTarget.Default.Utf8(item);
-
-    /// <inheritdoc cref="JsonTarget.Utf8All{TSource}(TSource)"/>
-    public static byte[] Utf8All<TSource>(TSource items) => JsonTarget.Default.Utf8All(items);
-
-    /// <inheritdoc cref="JsonTarget.Write{TSource}(TSource, Stream)"/>
-    public static void Write<TSource>(TSource item, Stream utf8) => JsonTarget.Default.Write(item, utf8);
-
-    /// <inheritdoc cref="JsonTarget.WriteAll{TSource}(TSource, Stream)"/>
-    public static void WriteAll<TSource>(TSource items, Stream utf8) => JsonTarget.Default.WriteAll(items, utf8);
-
-    /// <inheritdoc cref="JsonTarget.WriteAllAsync(DbDataReader, Stream, CancellationToken)"/>
-    public static Task WriteAllAsync(DbDataReader reader, Stream utf8, CancellationToken cancellation = default)
-        => JsonTarget.Default.WriteAllAsync(reader, utf8, cancellation);
-
-    /// <inheritdoc cref="JsonTarget.WriteAllAsync{T}(IAsyncEnumerable{T}, Stream, CancellationToken)"/>
-    public static Task WriteAllAsync<T>(IAsyncEnumerable<T> items, Stream utf8, CancellationToken cancellation = default)
-        => JsonTarget.Default.WriteAllAsync(items, utf8, cancellation);
+    /// <summary>The JSON in UTF-8, written to a buffer writer; the call gives the number of items written.</summary>
+    /// <param name="utf8">Where the JSON goes.</param>
+    /// <param name="target">What writes it; null for <see cref="JsonTarget.Default"/>.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="utf8"/> is null.</exception>
+    public static Output<long> To(IBufferWriter<byte> utf8, JsonTarget? target = null)
+    {
+        ArgumentNullException.ThrowIfNull(utf8);
+        return new JsonBufferWrite(target ?? JsonTarget.Default, utf8);
+    }
 }

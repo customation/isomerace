@@ -160,10 +160,10 @@ public sealed class JsonSourceTests
     [Fact]
     public void ScalarPropertiesAreReadAsTheTypesTheMembersHave()
     {
-        Person person = Json.Map<Person>(Parse("""
+        Person person = Mapper<Person>.Map(Json.Item(Parse("""
             {"name":"Ada","age":36,"id":9000000000,"balance":12.5,"ratio":0.25,"active":true,
              "key":"6f9619ff-8b86-d011-b42d-00c04fc964ff","born":"1815-12-10T00:00:00","role":"admin"}
-            """));
+            """)));
 
         Assert.Equal("Ada", person.Name);
         Assert.Equal(36, person.Age);
@@ -179,7 +179,7 @@ public sealed class JsonSourceTests
     [Fact]
     public void ShortAndFloatMembersAreReachedThroughAConversionTheEngineContinuesFrom()
     {
-        Person person = Json.Map<Person>(Parse("""{"small":7,"weight":1.5}"""));
+        Person person = Mapper<Person>.Map(Json.Item(Parse("""{"small":7,"weight":1.5}""")));
 
         Assert.Equal((short)7, person.Small);
         Assert.Equal(1.5f, person.Weight);
@@ -188,14 +188,14 @@ public sealed class JsonSourceTests
     [Fact]
     public void ANullableMemberIsReadAsItsValueTypeOrLeftNull()
     {
-        Assert.Equal(4, Json.Map<Person>(Parse("""{"maybe":4}""")).Maybe);
-        Assert.Null(Json.Map<Person>(Parse("{}")).Maybe);
+        Assert.Equal(4, Mapper<Person>.Map(Json.Item(Parse("""{"maybe":4}"""))).Maybe);
+        Assert.Null(Mapper<Person>.Map(Json.Item(Parse("{}"))).Maybe);
     }
 
     [Fact]
     public void AMissingPropertyLeavesTheMemberAsTheConstructorMadeIt()
     {
-        Person person = Json.Map<Person>(Parse("""{"name":"Ada"}"""));
+        Person person = Mapper<Person>.Map(Json.Item(Parse("""{"name":"Ada"}""")));
 
         Assert.Equal("none", person.Nickname);
         Assert.Equal(5, person.Level);
@@ -206,7 +206,7 @@ public sealed class JsonSourceTests
     [Fact]
     public void AJsonNullIsAMissingValue()
     {
-        Person person = Json.Map<Person>(Parse("""{"nickname":null,"level":null,"home":null,"tags":null}"""));
+        Person person = Mapper<Person>.Map(Json.Item(Parse("""{"nickname":null,"level":null,"home":null,"tags":null}""")));
 
         Assert.Equal("none", person.Nickname);
         Assert.Equal(5, person.Level);
@@ -217,7 +217,7 @@ public sealed class JsonSourceTests
     [Fact]
     public void ANestedObjectIsMappedByTheSourcesOwnMethod()
     {
-        Person person = Json.Map<Person>(Parse("""{"home":{"city":"London","zip":1234}}"""));
+        Person person = Mapper<Person>.Map(Json.Item(Parse("""{"home":{"city":"London","zip":1234}}""")));
 
         Assert.NotNull(person.Home);
         Assert.Equal("London", person.Home.City);
@@ -228,7 +228,7 @@ public sealed class JsonSourceTests
     [Fact]
     public void ANestedObjectTwoLevelsDeepIsMapped()
     {
-        Person person = Json.Map<Person>(Parse("""{"home":{"city":"Oslo","country":{"name":"Norway","code":"NO"}}}"""));
+        Person person = Mapper<Person>.Map(Json.Item(Parse("""{"home":{"city":"Oslo","country":{"name":"Norway","code":"NO"}}}""")));
 
         Assert.Equal("Oslo", person.Home!.City);
         Assert.Equal("Norway", person.Home.Country!.Name);
@@ -238,13 +238,13 @@ public sealed class JsonSourceTests
     [Fact]
     public void AnArrayOfTextIsAList()
     {
-        Assert.Equal(["a", "b", "c"], Json.Map<Person>(Parse("""{"tags":["a","b","c"]}""")).Tags);
+        Assert.Equal(["a", "b", "c"], Mapper<Person>.Map(Json.Item(Parse("""{"tags":["a","b","c"]}"""))).Tags);
     }
 
     [Fact]
     public void AnArrayOfNumbersIsAListAnArrayAndASetOfInts()
     {
-        Person person = Json.Map<Person>(Parse("""{"scores":[3,1,2],"numbers":[7,8],"lucky":[1,1,2],"counts":[5,6]}"""));
+        Person person = Mapper<Person>.Map(Json.Item(Parse("""{"scores":[3,1,2],"numbers":[7,8],"lucky":[1,1,2],"counts":[5,6]}""")));
 
         Assert.Equal([3, 1, 2], person.Scores);
         Assert.Equal([7, 8], person.Numbers);
@@ -255,9 +255,9 @@ public sealed class JsonSourceTests
     [Fact]
     public void AnArrayOfObjectsIsAnArrayAndAReadOnlyListOfObjects()
     {
-        Person person = Json.Map<Person>(Parse("""
+        Person person = Mapper<Person>.Map(Json.Item(Parse("""
             {"places":[{"city":"A","zip":1},{"city":"B","zip":2}],"visits":[{"city":"C"},{"city":"D","country":{"code":"DK"}}]}
-            """));
+            """)));
 
         Assert.Equal(["A", "B"], person.Places.Select(place => place.City));
         Assert.Equal([1, 2], person.Places.Select(place => place.Zip));
@@ -268,9 +268,9 @@ public sealed class JsonSourceTests
     [Fact]
     public void AnArrayOfObjectsIsAListAndASetOfObjects()
     {
-        Person person = Json.Map<Person>(Parse("""
+        Person person = Mapper<Person>.Map(Json.Item(Parse("""
             {"stops":[{"city":"A","zip":1},{"city":"B","country":{"code":"DK"}}],"spots":[{"city":"C"},{"city":"D","zip":4}]}
-            """));
+            """)));
 
         Assert.Equal(["A", "B"], person.Stops.Select(place => place.City));
         Assert.Equal([1, 0], person.Stops.Select(place => place.Zip));
@@ -282,7 +282,7 @@ public sealed class JsonSourceTests
     [Fact]
     public void AnEmptyArrayIsAnEmptyCollection()
     {
-        Person person = Json.Map<Person>(Parse("""{"tags":[],"places":[]}"""));
+        Person person = Mapper<Person>.Map(Json.Item(Parse("""{"tags":[],"places":[]}""")));
 
         Assert.Empty(person.Tags);
         Assert.Empty(person.Places);
@@ -291,16 +291,16 @@ public sealed class JsonSourceTests
     [Fact]
     public void ARecordIsBuiltThroughItsConstructor()
     {
-        Assert.Equal(new Point(3, 4), Json.Map<Point>(Parse("""{"x":3,"y":4}""")));
-        Assert.Equal(new Point(3, 0), Json.Map<Point>(Parse("""{"x":3}""")));
+        Assert.Equal(new Point(3, 4), Mapper<Point>.Map(Json.Item(Parse("""{"x":3,"y":4}"""))));
+        Assert.Equal(new Point(3, 0), Mapper<Point>.Map(Json.Item(Parse("""{"x":3}"""))));
     }
 
     [Fact]
     public void ATypeThatContainsItselfIsMappedToTheDepthTheDataHas()
     {
-        Tree tree = Json.Map<Tree>(Parse("""
+        Tree tree = Mapper<Tree>.Map(Json.Item(Parse("""
             {"label":"root","children":[{"label":"a","children":[{"label":"a1"}]},{"label":"b"}],"next":{"label":"n","next":{"label":"nn"}}}
-            """));
+            """)));
 
         Assert.Equal("root", tree.Label);
         Assert.Equal(["a", "b"], tree.Children.Select(child => child.Label));
@@ -314,20 +314,20 @@ public sealed class JsonSourceTests
     [Fact]
     public void AnItemThatIsASingleValueIsConvertedThroughTheSourcesConversions()
     {
-        Assert.Equal(42, Json.Map<int>(Parse("42")));
-        Assert.Equal(42L, Json.Map<long>(Parse("42")));
-        Assert.Equal("text", Json.Map<string>(Parse("\"text\"")));
-        Assert.True(Json.Map<bool>(Parse("true")));
-        Assert.Equal(Role.Admin, Json.Map<Role>(Parse("\"Admin\"")));
-        Assert.Equal((short)9, Json.Map<short>(Parse("9")));
+        Assert.Equal(42, Mapper<int>.Map(Json.Item(Parse("42"))));
+        Assert.Equal(42L, Mapper<long>.Map(Json.Item(Parse("42"))));
+        Assert.Equal("text", Mapper<string>.Map(Json.Item(Parse("\"text\""))));
+        Assert.True(Mapper<bool>.Map(Json.Item(Parse("true"))));
+        Assert.Equal(Role.Admin, Mapper<Role>.Map(Json.Item(Parse("\"Admin\""))));
+        Assert.Equal((short)9, Mapper<short>.Map(Json.Item(Parse("9"))));
     }
 
     [Fact]
     public void AnItemThatIsAnArrayIsACollectionOfWhatItsElementsMapTo()
     {
-        Assert.Equal([1, 2, 3], Json.Map<List<int>>(Parse("[1,2,3]")));
-        Assert.Equal(["a"], Json.Map<string[]>(Parse("""["a"]""")));
-        Assert.Equal(new Point(1, 2), Json.Map<List<Point>>(Parse("""[{"x":1,"y":2}]""")).Single());
+        Assert.Equal([1, 2, 3], Mapper<List<int>>.Map(Json.Item(Parse("[1,2,3]"))));
+        Assert.Equal(["a"], Mapper<string[]>.Map(Json.Item(Parse("""["a"]"""))));
+        Assert.Equal(new Point(1, 2), Mapper<List<Point>>.Map(Json.Item(Parse("""[{"x":1,"y":2}]"""))).Single());
     }
 
     [Fact]
@@ -335,7 +335,7 @@ public sealed class JsonSourceTests
     {
         JsonElement array = Parse("""[{"x":1,"y":2},{"x":3,"y":4}]""");
 
-        List<Point> points = Json.MapAll<Point>(array.EnumerateArray());
+        List<Point> points = Mapper<Point>.MapAll(Json.Items(array.EnumerateArray()));
 
         Assert.Equal([new Point(1, 2), new Point(3, 4)], points);
     }
@@ -345,7 +345,7 @@ public sealed class JsonSourceTests
     {
         Person person = new() { Name = "keep", Age = 1 };
 
-        Person returned = Json.Map(Parse("""{"age":2,"home":{"city":"Paris"}}"""), person);
+        Person returned = Mapper<Person>.Map(Json.Item(Parse("""{"age":2,"home":{"city":"Paris"}}""")), person);
 
         Assert.Same(person, returned);
         Assert.Equal("keep", person.Name);
@@ -356,7 +356,7 @@ public sealed class JsonSourceTests
     [Fact]
     public void AnItemThatIsNotAnObjectHasNoProperties()
     {
-        Person person = Json.Map<Person>(Parse("[1,2]"));
+        Person person = Mapper<Person>.Map(Json.Item(Parse("[1,2]")));
 
         Assert.Null(person.Name);
         Assert.Equal(0, person.Age);
@@ -365,7 +365,7 @@ public sealed class JsonSourceTests
     [Fact]
     public void AValueThatCannotBeReadSaysWhichPropertyAndMember()
     {
-        DataException error = Assert.Throws<DataException>(() => Json.Map<Person>(Parse("""{"age":"old"}""")));
+        DataException error = Assert.Throws<DataException>(() => Mapper<Person>.Map(Json.Item(Parse("""{"age":"old"}"""))));
 
         Assert.StartsWith("Property 'age' could not be read into Person.Age (Int32): ", error.Message);
         Assert.EndsWith(error.InnerException!.Message, error.Message);
@@ -376,7 +376,7 @@ public sealed class JsonSourceTests
     public void AValueThatCannotBeReadInANestedObjectIsReportedOnceByTheNestedMethod()
     {
         DataException error = Assert.Throws<DataException>(
-            () => Json.Map<Person>(Parse("""{"home":{"city":"X","zip":"many"}}""")));
+            () => Mapper<Person>.Map(Json.Item(Parse("""{"home":{"city":"X","zip":"many"}}"""))));
 
         Assert.StartsWith("Property 'zip' could not be read into Place.Zip (Int32): ", error.Message);
         Assert.DoesNotContain("Person.Home", error.Message);
@@ -386,7 +386,7 @@ public sealed class JsonSourceTests
     public void AValueThatCannotBeReadInAnArrayElementIsReportedByTheElementsMethod()
     {
         DataException error = Assert.Throws<DataException>(
-            () => Json.Map<Person>(Parse("""{"places":[{"zip":1},{"zip":"two"}]}""")));
+            () => Mapper<Person>.Map(Json.Item(Parse("""{"places":[{"zip":1},{"zip":"two"}]}"""))));
 
         Assert.StartsWith("Property 'zip' could not be read into Place.Zip (Int32): ", error.Message);
     }
@@ -400,7 +400,7 @@ public sealed class JsonSourceTests
 
         Parallel.For(0, methods.Length, index =>
         {
-            Tree tree = source.Map<Tree>(element);
+            Tree tree = Mapper<Tree>.Map(source.Item(element));
 
             Assert.Equal("root", tree.Label);
             Assert.Equal("a", tree.Children.Single().Label);

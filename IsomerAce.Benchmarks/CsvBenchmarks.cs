@@ -164,7 +164,7 @@ public class CsvBenchmarks
         using MemoryStream stream = Open();
         long sum = 0;
 
-        foreach (CsvRow row in Csv.Read<CsvRow>(stream))
+        foreach (CsvRow row in Mapper<CsvRow>.Stream(Csv.From(stream)))
         {
             sum = Add(sum, row);
         }
@@ -176,7 +176,7 @@ public class CsvBenchmarks
     public long IsomerAceReader()
     {
         using MemoryStream stream = Open();
-        using Alias.CsvReader reader = Csv.Read(stream);
+        using Alias.CsvReader reader = Csv.From(stream).Open();
         long sum = 0;
 
         while (reader.Read())

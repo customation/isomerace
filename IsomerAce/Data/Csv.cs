@@ -1,15 +1,16 @@
 using System.Data.Common;
-using System.Runtime.CompilerServices;
 
 namespace IsomerAce.Data;
 
 /// <summary>
-/// Reads CSV files: as a <see cref="CsvReader"/>, which is a
-/// <see cref="DbDataReader"/> and so can be copied into a table, or as
-/// objects: one per row, or one per key where the class is collected from
-/// several rows. Both stream: a file of any size is read through one buffer,
-/// and no row is kept. Of objects collected from several rows, the one being
-/// made and the one last handed out are held, and one key per object handed out.
+/// CSV data, as an input: <c>Csv.File(path)</c> or <c>Csv.From(stream)</c>.
+/// <see cref="Mapper{TTarget}"/> reads objects from it, one per row or one per
+/// key where the class is collected from several rows; a connection's
+/// <c>BulkInsert</c> copies it into a table; <see cref="CsvInput.Open"/> gives
+/// the <see cref="CsvReader"/>, which is a <see cref="DbDataReader"/>. Every way
+/// streams: a file of any size is read through one buffer, and no row is kept.
+/// Of objects collected from several rows while they are handed out, the one
+/// being made is held, and one key per object handed out.
 /// </summary>
 /// <remarks>
 /// <para>The format is that of RFC 4180, with the usual leniencies:</para>
@@ -50,161 +51,33 @@ namespace IsomerAce.Data;
 /// </remarks>
 public static class Csv
 {
-    /// <summary>Opens a CSV file and reads its header.</summary>
-    /// <param name="path">The file.</param>
-    /// <param name="options">How the file is written; the defaults when null.</param>
-    /// <returns>A reader on the first row; disposing it closes the file.</returns>
-    public static CsvReader Read(string path, CsvOptions? options = null)
-        => new(OpenFile(path, FileOptions.SequentialScan), options, leaveOpen: false);
-
-    /// <summary>Reads CSV from a stream, starting with its header.</summary>
-    /// <param name="stream">The stream, read from where it is.</param>
-    /// <param name="options">How the file is written; the defaults when null.</param>
-    /// <param name="leaveOpen">Whether the stream stays open when the reader is disposed.</param>
-    public static CsvReader Read(Stream stream, CsvOptions? options = null, bool leaveOpen = false)
-        => new(stream, options, leaveOpen);
-
     /// <summary>
-    /// Reads a CSV file as objects, handed out as the file is read: one
-    /// <typeparamref name="T"/> per row, or one per key where
-    /// <typeparamref name="T"/> is collected from several rows. The file is
-    /// opened when the enumeration starts and closed when it ends or is
-    /// abandoned. Rows are mapped as the rows of a query are, see
-    /// <see cref="Mapper{TTarget}"/>; each field is parsed as the type of the
-    /// member it goes to.
+    /// A CSV file, as an input. The file is opened when the input is read and
+    /// closed when that is done, also when the read fails: by <c>Mapper&lt;T&gt;.MapAll</c>
+    /// before it returns, by <c>Mapper&lt;T&gt;.Stream</c> when the enumeration ends
+    /// or is left. A read that is awaited opens the file for reads without blocking.
     /// </summary>
-    /// <remarks>
-    /// Where <typeparamref name="T"/> is collected from several rows (a file
-    /// that is a join, an order on each of its lines), the rows are folded as
-    /// they are read: an order is handed out when the rows of the next order
-    /// begin, and the last one when the file ends. The rows of one order must
-    /// come together, in any order among themselves, and the orders need not be
-    /// in order of their keys. The keys of the orders handed out are kept, one
-    /// per order, and a key that comes again is an <see cref="InvalidOperationException"/>
-    /// thrown from the enumeration at that row, after the orders before it.
-    /// <c>Mapper&lt;T&gt;.MapAll(Csv.Read(path))</c> reads the whole file first and
-    /// takes the rows in any order.
-    /// </remarks>
     /// <param name="path">The file.</param>
     /// <param name="options">How the file is written; the defaults when null.</param>
-    public static IEnumerable<T> Read<T>(string path, CsvOptions? options = null)
+    /// <exception cref="ArgumentException"><paramref name="path"/> is null or empty.</exception>
+    public static CsvInput File(string path, CsvOptions? options = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
-        return Rows<T>(path, null, options, leaveOpen: false);
+        return new CsvInput(path, null, options, leaveOpen: false);
     }
 
     /// <summary>
-    /// Reads CSV from a stream as objects, as
-    /// <see cref="Read{T}(string, CsvOptions)"/> does. The stream is read when
-    /// the enumeration starts, so enumerate it once.
+    /// CSV in a stream, as an input, read from where the stream is. A read that is
+    /// awaited makes no synchronous read of the stream, the header's included, so a
+    /// request body can be read so. The stream is read once: read the input once.
     /// </summary>
-    /// <param name="stream">The stream, read from where it is.</param>
+    /// <param name="stream">The stream.</param>
     /// <param name="options">How the file is written; the defaults when null.</param>
-    /// <param name="leaveOpen">Whether the stream stays open when the enumeration ends.</param>
-    public static IEnumerable<T> Read<T>(Stream stream, CsvOptions? options = null, bool leaveOpen = false)
+    /// <param name="leaveOpen">Whether the stream stays open when the input has been read.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="stream"/> is null.</exception>
+    public static CsvInput From(Stream stream, CsvOptions? options = null, bool leaveOpen = false)
     {
         ArgumentNullException.ThrowIfNull(stream);
-        return Rows<T>(null, stream, options, leaveOpen);
+        return new CsvInput(null, stream, options, leaveOpen);
     }
-
-    /// <summary>
-    /// Reads a CSV file as objects, as
-    /// <see cref="Read{T}(string, CsvOptions)"/> does, without blocking on the
-    /// file: no read of it is synchronous, the header's included. The header is
-    /// read when the enumeration starts.
-    /// </summary>
-    /// <param name="path">The file.</param>
-    /// <param name="options">How the file is written; the defaults when null.</param>
-    /// <param name="cancellationToken">Stops the reading.</param>
-    public static IAsyncEnumerable<T> ReadAsync<T>(string path, CsvOptions? options = null,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(path);
-        return RowsAsync<T>(path, null, options, leaveOpen: false, cancellationToken);
-    }
-
-    /// <summary>
-    /// Reads CSV from a stream as objects, as
-    /// <see cref="Read{T}(string, CsvOptions)"/> does, without blocking on the
-    /// stream: no read of it is synchronous, the header's included, so a request
-    /// body can be read this way. The header is read when the enumeration starts,
-    /// so enumerate it once.
-    /// </summary>
-    /// <param name="stream">The stream, read from where it is.</param>
-    /// <param name="options">How the file is written; the defaults when null.</param>
-    /// <param name="leaveOpen">Whether the stream stays open when the enumeration ends.</param>
-    /// <param name="cancellationToken">Stops the reading.</param>
-    public static IAsyncEnumerable<T> ReadAsync<T>(Stream stream, CsvOptions? options = null, bool leaveOpen = false,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(stream);
-        return RowsAsync<T>(null, stream, options, leaveOpen, cancellationToken);
-    }
-
-    private static IEnumerable<T> Rows<T>(string? path, Stream? stream, CsvOptions? options, bool leaveOpen)
-    {
-        using CsvReader reader = path is null
-            ? new CsvReader(stream!, options, leaveOpen)
-            : new CsvReader(OpenFile(path, FileOptions.SequentialScan), options, leaveOpen: false);
-
-        // A file without columns has no rows either (Read returns false or throws), so it needs no mapper.
-        if (reader.FieldCount == 0)
-        {
-            reader.Read();
-            yield break;
-        }
-
-        RowStream<T> rows = RowMappers<T>.Stream(reader);
-
-        for (rows.Check(); reader.Read(); rows.Check())
-        {
-            if (rows.Row(reader, out T item))
-            {
-                yield return item;
-            }
-        }
-
-        if (rows.End(out T last))
-        {
-            yield return last;
-        }
-    }
-
-    private static async IAsyncEnumerable<T> RowsAsync<T>(string? path, Stream? stream, CsvOptions? options, bool leaveOpen,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        // The header is read here, so that the open too takes no thread while the stream is slow.
-        await using CsvReader reader = path is null
-            ? await CsvReader.OpenAsync(stream!, options, leaveOpen, cancellationToken).ConfigureAwait(false)
-            : await CsvReader.OpenAsync(OpenFile(path, FileOptions.SequentialScan | FileOptions.Asynchronous), options,
-                leaveOpen: false, cancellationToken).ConfigureAwait(false);
-
-        if (reader.FieldCount == 0)
-        {
-            await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-            yield break;
-        }
-
-        RowStream<T> rows = RowMappers<T>.Stream(reader);
-
-        for (rows.Check(); await reader.ReadAsync(cancellationToken).ConfigureAwait(false); rows.Check())
-        {
-            if (rows.Row(reader, out T item))
-            {
-                yield return item;
-            }
-        }
-
-        if (rows.End(out T last))
-        {
-            yield return last;
-        }
-    }
-
-    /// <summary>
-    /// Opens a file for reading from start to end. FileStream's own buffer is
-    /// turned off (a size of 1): the reader has its own, and reads into it directly.
-    /// </summary>
-    private static FileStream OpenFile(string path, FileOptions options)
-        => new(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1, options);
 }

@@ -149,7 +149,7 @@ public sealed class BulkSqlServerTests : IDisposable
     [Fact]
     public void CsvIsStreamedIntoTheTable()
     {
-        using CsvReader csv = Csv.Read(CsvStream());
+        using CsvReader csv = Csv.From(CsvStream()).Open();
 
         Assert.Equal(2, _connection.BulkInsert("#Bulk", csv));
         AssertItems(Rows());
@@ -170,7 +170,7 @@ public sealed class BulkSqlServerTests : IDisposable
         }
 
         stream.Position = 0;
-        using CsvReader csv = Csv.Read(stream);
+        using CsvReader csv = Csv.From(stream).Open();
 
         Assert.Equal(Count, _connection.BulkInsert("#Bulk", csv));
         Assert.Equal(Count, _connection.ExecuteScalar<int>("select count(*) from #Bulk"));
@@ -199,7 +199,7 @@ public sealed class BulkSqlServerTests : IDisposable
     [Fact]
     public void ASourceColumnWithoutADestinationIsAnError()
     {
-        using CsvReader csv = Csv.Read(new MemoryStream(Encoding.UTF8.GetBytes("Big,Missing\n1,2\n")));
+        using CsvReader csv = Csv.From(new MemoryStream(Encoding.UTF8.GetBytes("Big,Missing\n1,2\n"))).Open();
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => _connection.BulkInsert("#Bulk", csv));
 
@@ -259,7 +259,7 @@ public sealed class BulkSqlServerTests : IDisposable
         AssertItems(Rows());
         _connection.Execute("delete from #Bulk");
 
-        await using CsvReader csv = Csv.Read(CsvStream());
+        await using CsvReader csv = Csv.From(CsvStream()).Open();
         Assert.Equal(2, await _connection.BulkInsertAsync("#Bulk", csv));
         AssertItems(Rows());
 
@@ -425,7 +425,7 @@ public sealed class BulkSqlServerTests : IDisposable
             + $"200,-30000,123456,9000000000,true,149.9012,922.3372,{Math.PI.ToString("R", CultureInfo.InvariantCulture)},1.5,2026-01-02,13:14:15.1234567,"
             + "2026-01-02T03:04:05.123,2026-01-02T03:04:05.1234567,2026-01-02T03:04:05.1234567+05:30,"
             + $"{TypedGuid},abc,ÆØÅ,\"{LongText}\",日本語 \U0001F600\n";
-        using CsvReader csv = Csv.Read(new MemoryStream(new UTF8Encoding(false).GetBytes(text)));
+        using CsvReader csv = Csv.From(new MemoryStream(new UTF8Encoding(false).GetBytes(text))).Open();
 
         Assert.Equal(1, _connection.BulkInsert("#Types", csv));
 
@@ -492,7 +492,7 @@ public sealed class BulkSqlServerTests : IDisposable
     public void ASourceColumnForAComputedOrRowVersionColumnIsLeftOut()
     {
         _connection.Execute(TypesTable);
-        using CsvReader csv = Csv.Read(new MemoryStream(Encoding.UTF8.GetBytes("I,Calc\n21,999\n")));
+        using CsvReader csv = Csv.From(new MemoryStream(Encoding.UTF8.GetBytes("I,Calc\n21,999\n"))).Open();
 
         Assert.Equal(1, _connection.BulkInsert("#Types", csv));
 
@@ -648,10 +648,10 @@ public sealed class BulkSqlServerTests : IDisposable
 
         WithTable("[dbo].[Isomerace Bulk Names]", "[first name] nvarchar(20), [say \"hi\"] int, [a]]b] int", () =>
         {
-            using CsvReader csv = Csv.Read(new MemoryStream(Encoding.UTF8.GetBytes("first name,\"say \"\"hi\"\"\"\n")));
+            using CsvReader csv = Csv.From(new MemoryStream(Encoding.UTF8.GetBytes("first name,\"say \"\"hi\"\"\"\n"))).Open();
             Assert.Equal(0, _connection.BulkInsert("[dbo].[Isomerace Bulk Names]", csv));
 
-            using CsvReader quoted = Csv.Read(new MemoryStream(Encoding.UTF8.GetBytes("first name,\"say \"\"hi\"\"\",a]b\nAnn,3,4\n")));
+            using CsvReader quoted = Csv.From(new MemoryStream(Encoding.UTF8.GetBytes("first name,\"say \"\"hi\"\"\",a]b\nAnn,3,4\n"))).Open();
             Assert.Equal(1, _connection.BulkInsert("[dbo].[Isomerace Bulk Names]", quoted));
             Assert.Equal(["Ann", 3, 4], Raw("select [first name], [say \"hi\"], [a]]b] from [dbo].[Isomerace Bulk Names]")[0]);
         });
@@ -665,7 +665,7 @@ public sealed class BulkSqlServerTests : IDisposable
     {
         _connection.Execute("create table #Target (Id int, V nvarchar(10))");
         _connection.Execute("insert into #Target values (1, 'kept')");
-        using CsvReader csv = Csv.Read(new MemoryStream(Encoding.UTF8.GetBytes("Id,\"x]); drop table #Target; --\"\n2,3\n")));
+        using CsvReader csv = Csv.From(new MemoryStream(Encoding.UTF8.GetBytes("Id,\"x]); drop table #Target; --\"\n2,3\n"))).Open();
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => _connection.BulkInsert("#Target", csv));
 
@@ -688,7 +688,7 @@ public sealed class BulkSqlServerTests : IDisposable
         }
 
         stream.Position = 0;
-        using CsvReader csv = Csv.Read(stream);
+        using CsvReader csv = Csv.From(stream).Open();
 
         Assert.Equal(Count_, _connection.BulkInsert("#Bulk", csv));
 
@@ -708,7 +708,7 @@ public sealed class BulkSqlServerTests : IDisposable
         using (DbTransaction transaction = _connection.BeginTransaction())
         {
             _connection.BulkInsert("#Bulk", Items(), transaction);
-            using CsvReader csv = Csv.Read(CsvStream());
+            using CsvReader csv = Csv.From(CsvStream()).Open();
             _connection.BulkInsert("#Bulk", csv, transaction);
             await _connection.BulkInsertAsync("#Bulk", Items(), transaction);
             Assert.Equal(6, Count("#Bulk", transaction));
@@ -924,7 +924,7 @@ public sealed class BulkSqlServerTests : IDisposable
     public void AValueThatFailsToConvertInACsvFileIsADataExceptionNamingBothColumnsAndTheLine()
     {
         _connection.Execute("create table #Converted (V int not null)");
-        using CsvReader csv = Csv.Read(new MemoryStream(Encoding.UTF8.GetBytes("v\n1\n2\nabc\n")));
+        using CsvReader csv = Csv.From(new MemoryStream(Encoding.UTF8.GetBytes("v\n1\n2\nabc\n"))).Open();
 
         DataException error = Assert.Throws<DataException>(() => _connection.BulkInsert("#Converted", csv));
 
@@ -947,7 +947,7 @@ public sealed class BulkSqlServerTests : IDisposable
         AssertItems(Rows());
         _connection.Execute("delete from #Bulk");
 
-        using (CsvReader csv = Csv.Read(CsvStream()))
+        using (CsvReader csv = Csv.From(CsvStream()).Open())
         {
             Assert.Equal(2, wrapper.BulkInsert("#Bulk", csv));
         }
@@ -955,7 +955,7 @@ public sealed class BulkSqlServerTests : IDisposable
         AssertItems(Rows());
         _connection.Execute("delete from #Bulk");
 
-        await using CsvReader asyncCsv = Csv.Read(CsvStream());
+        await using CsvReader asyncCsv = Csv.From(CsvStream()).Open();
         Assert.Equal(2, await wrapper.BulkInsertAsync("#Bulk", asyncCsv));
         AssertItems(Rows());
     }

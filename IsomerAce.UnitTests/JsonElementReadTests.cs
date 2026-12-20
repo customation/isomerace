@@ -88,14 +88,14 @@ public sealed class JsonElementReadTests
     [Fact]
     public void AGetOnlyPropertyIsReadUnderItsJsonPropertyName()
     {
-        Assert.Equal("a", Json.Read<Named>("""{"first_name":"a","count":1}""")!.First);
-        Assert.Equal("a", Json.Read<Named>("""{"first_name":"a","first":"b","count":1}""")!.First);
+        Assert.Equal("a", Mapper<Named>.Map(Json.From("""{"first_name":"a","count":1}"""))!.First);
+        Assert.Equal("a", Mapper<Named>.Map(Json.From("""{"first_name":"a","first":"b","count":1}"""))!.First);
     }
 
     [Fact]
     public void AGetOnlyPropertyThatJsonIgnoreLeavesOutIsNotReadThroughItsParameter()
     {
-        Ignoring result = Json.Read<Ignoring>("""{"first":"a","skip":"s"}""")!;
+        Ignoring result = Mapper<Ignoring>.Map(Json.From("""{"first":"a","skip":"s"}"""))!;
 
         Assert.Equal("a", result.First);
         Assert.Equal("declared", result.Skip);
@@ -104,9 +104,9 @@ public sealed class JsonElementReadTests
     [Fact]
     public void ThePropertyNameIsTriedBeforeTheSourceNameAndTheOwnNameNotAtAll()
     {
-        Assert.Equal("x", Json.Read<Aliased>("""{"zz":"x"}""")!.A);
-        Assert.Equal("y", Json.Read<Aliased>("""{"alt":"y"}""")!.A);
-        Assert.Null(Json.Read<Aliased>("""{"a":"z"}""")!.A);
+        Assert.Equal("x", Mapper<Aliased>.Map(Json.From("""{"zz":"x"}"""))!.A);
+        Assert.Equal("y", Mapper<Aliased>.Map(Json.From("""{"alt":"y"}"""))!.A);
+        Assert.Null(Mapper<Aliased>.Map(Json.From("""{"a":"z"}"""))!.A);
     }
 
     // ---- a sequence of elements, shared between threads
@@ -119,7 +119,7 @@ public sealed class JsonElementReadTests
 
         for (int round = 0; round < 1500; round++)
         {
-            IEnumerable<JsonElement> sequence = Json.Read<Elements>(json)!.Sequence!;
+            IEnumerable<JsonElement> sequence = Mapper<Elements>.Map(Json.From(json))!.Sequence!;
             using Barrier barrier = new(4);
             int[] sums = new int[4];
             Thread[] threads = new Thread[4];
@@ -161,7 +161,7 @@ public sealed class JsonElementReadTests
     [Fact]
     public void ASequenceOfElementsInAListAnArrayOrASequenceStaysUsableAfterTheRead()
     {
-        Nested result = Json.Read<Nested>("""{"inList":[[1,2],[3]],"inArray":[[4],[5,6]],"inSequence":[[9],[10]]}""")!;
+        Nested result = Mapper<Nested>.Map(Json.From("""{"inList":[[1,2],[3]],"inArray":[[4],[5,6]],"inSequence":[[9],[10]]}"""))!;
 
         Assert.Equal([3, 3], result.InList!.Select(sequence => sequence.Sum(element => element.GetInt32())));
         Assert.Equal([4, 11], result.InArray!.Select(sequence => sequence.Sum(element => element.GetInt32())));
@@ -171,8 +171,8 @@ public sealed class JsonElementReadTests
     [Fact]
     public void ASequenceOfElementsInAListAtTheRootStaysUsableForBytesAndText()
     {
-        List<IEnumerable<JsonElement>> fromBytes = Json.Read<List<IEnumerable<JsonElement>>>("[[1,2],[3]]"u8)!;
-        List<IEnumerable<JsonElement>> fromText = Json.Read<List<IEnumerable<JsonElement>>>("[[1,2],[3]]")!;
+        List<IEnumerable<JsonElement>> fromBytes = JsonSource.Default.Read<List<IEnumerable<JsonElement>>>("[[1,2],[3]]"u8)!;
+        List<IEnumerable<JsonElement>> fromText = Mapper<List<IEnumerable<JsonElement>>>.Map(Json.From("[[1,2],[3]]"))!;
 
         Assert.Equal([3, 3], fromBytes.Select(sequence => sequence.Sum(element => element.GetInt32())));
         Assert.Equal([3, 3], fromText.Select(sequence => sequence.Sum(element => element.GetInt32())));
@@ -205,7 +205,7 @@ public sealed class JsonElementReadTests
     [Fact]
     public void AnEntryThatIsNoObjectNamesTheMemberAndTheEntry()
     {
-        DataException error = Assert.Throws<DataException>(() => Json.Read<Lines>("""{"byName":{"a":5}}"""));
+        DataException error = Assert.Throws<DataException>(() => Mapper<Lines>.Map(Json.From("""{"byName":{"a":5}}""")));
 
         Assert.Equal(
             "Property 'byName' could not be read into Lines.ByName (Dictionary`2): The entry 'a' could not be read as Line: A JSON object is wanted, and this is a JSON number.",
@@ -215,7 +215,7 @@ public sealed class JsonElementReadTests
     [Fact]
     public void AnEntryThatIsNoObjectAtTheRootNamesTheEntry()
     {
-        DataException error = Assert.Throws<DataException>(() => Json.Read<Dictionary<string, Line>>("""{"b":5}"""));
+        DataException error = Assert.Throws<DataException>(() => Mapper<Dictionary<string, Line>>.Map(Json.From("""{"b":5}""")));
 
         Assert.StartsWith("The JSON could not be read into Dictionary`2: The entry 'b' could not be read as Line: ", error.Message, StringComparison.Ordinal);
     }
@@ -225,17 +225,17 @@ public sealed class JsonElementReadTests
     [Fact]
     public void AJsonElementThatIsNotTheRootIsTheElementOfKindNull()
     {
-        Assert.Equal(JsonValueKind.Undefined, Json.Read<JsonElement>("null").ValueKind);
-        Assert.Equal(JsonValueKind.Null, Json.ReadAll<JsonElement>("[null]")[0].ValueKind);
-        Assert.Equal(JsonValueKind.Null, Json.Read<List<JsonElement>>("[null]")![0].ValueKind);
-        Assert.Equal(JsonValueKind.Null, Json.Read<Dictionary<string, JsonElement>>("""{"a":null}""")!["a"].ValueKind);
+        Assert.Equal(JsonValueKind.Undefined, Mapper<JsonElement>.Map(Json.From("null")).ValueKind);
+        Assert.Equal(JsonValueKind.Null, Mapper<JsonElement>.MapAll(Json.From("[null]"))[0].ValueKind);
+        Assert.Equal(JsonValueKind.Null, Mapper<List<JsonElement>>.Map(Json.From("[null]"))![0].ValueKind);
+        Assert.Equal(JsonValueKind.Null, Mapper<Dictionary<string, JsonElement>>.Map(Json.From("""{"a":null}"""))!["a"].ValueKind);
     }
 
     [Fact]
     public void AnythingElseReadFromNullIsNull()
     {
-        Assert.Null(Json.Read<Order>("null"));
-        Assert.Null(Json.Read<JsonElement?>("null"));
+        Assert.Null(Mapper<Order>.Map(Json.From("null")));
+        Assert.Null(Mapper<JsonElement?>.Map(Json.From("null")));
     }
 
 #if NET
@@ -244,9 +244,9 @@ public sealed class JsonElementReadTests
     [Fact]
     public void AnUnsignedWideIntegerIsReadFromANegativeZero()
     {
-        Assert.Equal(UInt128.Zero, Json.Read<UInt128>("-0"));
-        Assert.Equal(Int128.Zero, Json.Read<Int128>("-0"));
-        Assert.Throws<DataException>(() => Json.Read<UInt128>("-1"));
+        Assert.Equal(UInt128.Zero, Mapper<UInt128>.Map(Json.From("-0")));
+        Assert.Equal(Int128.Zero, Mapper<Int128>.Map(Json.From("-0")));
+        Assert.Throws<DataException>(() => Mapper<UInt128>.Map(Json.From("-1")));
     }
 #endif
 }

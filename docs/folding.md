@@ -55,8 +55,9 @@ with `splitOn`. `Mapper<T>.Map(row, existing)` leaves collections alone.
 
 ## Folding as the rows come
 
-`QueryUnbuffered`, `QueryUnbufferedAsync`, `Csv.Read<T>` and `Csv.ReadAsync<T>`
-fold too, and hand each order out as soon as it is whole: when the first row of
+`QueryUnbuffered`, `QueryUnbufferedAsync`, and `Mapper<T>.Stream` and
+`StreamAsync` over a reader, a sequence, a CSV file or any other input fold too,
+and hand each order out as soon as it is whole: when the first row of
 the next order has been read, and the last one when the rows end. A result of
 any size is folded without holding it.
 

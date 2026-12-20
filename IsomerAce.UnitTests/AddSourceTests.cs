@@ -1,7 +1,7 @@
 namespace IsomerAce.UnitTests;
 
 /// <summary>What registering a source accepts, and which registration a method is made with.</summary>
-public sealed class MapperSourcesTests
+public sealed class AddSourceTests
 {
     /// <summary>An item of this class's own, since the registry holds for the whole process.</summary>
     public sealed class Token(string text)
@@ -35,13 +35,13 @@ public sealed class MapperSourcesTests
     [Fact]
     public void ASourceIsNeeded()
     {
-        Assert.Throws<ArgumentNullException>(() => MapperSources.Add<Token>(null!));
+        Assert.Throws<ArgumentNullException>(() => Mapper.AddSource<Token>(null!));
     }
 
     [Fact]
     public void NoSourceCanBeRegisteredForObject()
     {
-        ArgumentException error = Assert.Throws<ArgumentException>(() => MapperSources.Add(new ObjectSourceStub()));
+        ArgumentException error = Assert.Throws<ArgumentException>(() => Mapper.AddSource(new ObjectSourceStub()));
 
         Assert.StartsWith("An object is mapped as the class it is, so no source can be registered for object.", error.Message, StringComparison.Ordinal);
     }
@@ -54,10 +54,10 @@ public sealed class MapperSourcesTests
     [Fact]
     public void TheLastRegistrationWinsForMethodsMadeAfterItAndEarlierOnesKeepTheirs()
     {
-        MapperSources.Add(new LabelSource("old:"));
+        Mapper.AddSource(new LabelSource("old:"));
         Assert.Equal("old:a", Mapper<First>.Map(new Token("a")).Label);
 
-        MapperSources.Add(new LabelSource("new:"));
+        Mapper.AddSource(new LabelSource("new:"));
 
         // A pair compiled already keeps the source it was made with; a pair compiled later takes the new one.
         Assert.Equal("old:a", Mapper<First>.Map(new Token("a")).Label);

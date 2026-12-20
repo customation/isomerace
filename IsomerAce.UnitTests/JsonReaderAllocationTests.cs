@@ -5,6 +5,9 @@ using IsomerAce.Json;
 
 namespace IsomerAce.UnitTests;
 
+// Declared here, inside the namespace: the namespace IsomerAce.Json would otherwise be what the name means.
+using Json = IsomerAce.Json.Json;
+
 /// <summary>What reading JSON from the reader allocates: the objects, the strings and the lists, and nothing for each member or call.</summary>
 public sealed class JsonReaderAllocationTests
 {
@@ -132,7 +135,7 @@ public sealed class JsonReaderAllocationTests
         long expected = Allocated(() => _ = ByHand(utf8));
         long bytes = Allocated(() => _ = JsonSource.Default.ReadAll<Entry>(utf8));
         long again = Allocated(() => _ = JsonSource.Default.ReadAll<Entry>(utf8));
-        long fromText = Allocated(() => _ = JsonSource.Default.ReadAll<Entry>(text));
+        long fromText = Allocated(() => _ = Mapper<Entry>.MapAll(Json.From(text)));
 
         // The code written for the document makes a string of each name it meets, which the reader does not: it allocates more, never less than the objects, strings and lists.
         Assert.True(bytes <= expected, $"bytes: {bytes}, by hand: {expected}");
@@ -158,8 +161,8 @@ public sealed class JsonReaderAllocationTests
     public void ReadingAStreamOfElementsAllocatesNoDocumentForEachElement()
     {
         byte[] utf8 = Document(300);
-        long once = Allocated(() => _ = JsonSource.Default.ReadAll<Entry>(new MemoryStream(utf8)).ToList());
-        long twice = Allocated(() => _ = JsonSource.Default.ReadAll<Entry>(new MemoryStream(utf8)).ToList());
+        long once = Allocated(() => _ = Mapper<Entry>.Stream(Json.From(new MemoryStream(utf8))).ToList());
+        long twice = Allocated(() => _ = Mapper<Entry>.Stream(Json.From(new MemoryStream(utf8))).ToList());
 
         long expected = Allocated(() => _ = ByHand(utf8));
 

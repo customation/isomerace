@@ -5,6 +5,9 @@ using IsomerAce.Json;
 
 namespace IsomerAce.UnitTests;
 
+// Declared here, inside the namespace: the namespace IsomerAce.Json would otherwise be what the name means.
+using Json = IsomerAce.Json.Json;
+
 /// <summary>Reading single values and names through the library's JSON source.</summary>
 public sealed class JsonReadingValueTests
 {
@@ -175,7 +178,7 @@ public sealed class JsonReadingValueTests
     [Fact]
     public void EveryListedTypeIsReadFromItsJsonForm()
     {
-        Scalars read = Source.Read<Scalars>(ScalarJson)!;
+        Scalars read = Mapper<Scalars>.Map(Json.From(ScalarJson, Source))!;
 
         Assert.True(read.Flag);
         Assert.Equal(byte.MaxValue, read.Byte);
@@ -207,7 +210,7 @@ public sealed class JsonReadingValueTests
     [Fact]
     public void EveryListedTypeIsReadAsTheSameValueJsonSerializerWouldRead()
     {
-        Scalars read = Source.Read<Scalars>(ScalarJson)!;
+        Scalars read = Mapper<Scalars>.Map(Json.From(ScalarJson, Source))!;
         Scalars expected = JsonSerializer.Deserialize<Scalars>(ScalarJson, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
 
         Assert.Equal(JsonSerializer.Serialize(expected), JsonSerializer.Serialize(read));
@@ -216,8 +219,8 @@ public sealed class JsonReadingValueTests
     [Fact]
     public void ADateWithoutAnOffsetKeepsItsKindAndOneWithZIsUtc()
     {
-        Assert.Equal(DateTimeKind.Unspecified, Source.Read<DateTime>("\"2026-01-02T03:04:05\"").Kind);
-        Assert.Equal(DateTimeKind.Utc, Source.Read<DateTime>("\"2026-01-02T03:04:05Z\"").Kind);
+        Assert.Equal(DateTimeKind.Unspecified, Mapper<DateTime>.Map(Json.From("\"2026-01-02T03:04:05\"", Source)).Kind);
+        Assert.Equal(DateTimeKind.Utc, Mapper<DateTime>.Map(Json.From("\"2026-01-02T03:04:05Z\"", Source)).Kind);
     }
 
     [Theory]
@@ -225,7 +228,7 @@ public sealed class JsonReadingValueTests
     [InlineData("1.00:00:00", 864000000000)]
     [InlineData("00:00:00.0000001", 1)]
     public void ATimeSpanIsReadInTheConstantFormat(string text, long ticks)
-        => Assert.Equal(new TimeSpan(ticks), Source.Read<TimeSpan>($"\"{text}\""));
+        => Assert.Equal(new TimeSpan(ticks), Mapper<TimeSpan>.Map(Json.From($"\"{text}\"", Source)));
 
 #if NET
     [Theory]
@@ -234,17 +237,17 @@ public sealed class JsonReadingValueTests
     [InlineData("12:30:00.0000001", 450000000001)]
     [InlineData("12:30:00.0000000", 450000000000)]
     public void ATimeOnlyIsReadWithOrWithoutAFraction(string text, long ticks)
-        => Assert.Equal(new TimeOnly(ticks), Source.Read<TimeOnly>($"\"{text}\""));
+        => Assert.Equal(new TimeOnly(ticks), Mapper<TimeOnly>.Map(Json.From($"\"{text}\"", Source)));
 #endif
 
     [Fact]
     public void ANullableOfEveryTypeIsItsValueOrNull()
     {
-        Nullables read = Source.Read<Nullables>("""
+        Nullables read = Mapper<Nullables>.Map(Json.From("""
             {"flag":false,"byte":2,"sByte":3,"short":4,"uShort":5,"int":6,"uInt":7,"long":8,"uLong":9,"float":2.5,"double":3.5,"decimal":4.5,
              "char":"y","guid":"6f9619ff-8b86-d011-b42d-00c04fc964ff","dateTime":"2026-01-02T00:00:00","dateTimeOffset":"2026-01-02T00:00:00+01:00",
              "timeSpan":"01:00:00","dateOnly":"2026-01-02","timeOnly":"01:02:03"}
-            """)!;
+            """, Source))!;
 
         Assert.Equal(false, read.Flag);
         Assert.Equal((byte)2, read.Byte);
@@ -272,8 +275,8 @@ public sealed class JsonReadingValueTests
     [Fact]
     public void ANullableThatIsJsonNullOrMissingStaysAsTheConstructorMadeIt()
     {
-        Nullables nulls = Source.Read<Nullables>("""{"flag":null,"int":null,"guid":null,"timeSpan":null}""")!;
-        Nullables none = Source.Read<Nullables>("{}")!;
+        Nullables nulls = Mapper<Nullables>.Map(Json.From("""{"flag":null,"int":null,"guid":null,"timeSpan":null}""", Source))!;
+        Nullables none = Mapper<Nullables>.Map(Json.From("{}", Source))!;
 
         foreach (Nullables read in new[] { nulls, none })
         {
@@ -287,9 +290,9 @@ public sealed class JsonReadingValueTests
     [Fact]
     public void ANullableFromAJsonNullThatTheConstructorLeftNullStaysNull()
     {
-        Assert.Null(Source.Read<NullableDefaults>("""{"number":null,"text":null}""")!.Number);
-        Assert.Null(Source.Read<NullableDefaults>("{}")!.Number);
-        Assert.Equal(4, Source.Read<NullableDefaults>("""{"number":4}""")!.Number);
+        Assert.Null(Mapper<NullableDefaults>.Map(Json.From("""{"number":null,"text":null}""", Source))!.Number);
+        Assert.Null(Mapper<NullableDefaults>.Map(Json.From("{}", Source))!.Number);
+        Assert.Equal(4, Mapper<NullableDefaults>.Map(Json.From("""{"number":4}""", Source))!.Number);
     }
 
     public sealed class NullableDefaults
@@ -304,7 +307,7 @@ public sealed class JsonReadingValueTests
     {
         foreach (string json in new[] { "{}", """{"name":null,"level":null,"active":null,"tags":null,"home":null}""" })
         {
-            Defaults read = Source.Read<Defaults>(json)!;
+            Defaults read = Mapper<Defaults>.Map(Json.From(json, Source))!;
 
             Assert.Equal("none", read.Name);
             Assert.Equal(5, read.Level);
@@ -317,25 +320,25 @@ public sealed class JsonReadingValueTests
     [Fact]
     public void AnItemThatIsNotAnObjectIsRefused()
     {
-        Assert.Throws<System.Data.DataException>(() => Source.Read<Defaults>("[1,2]"));
-        Assert.Throws<System.Data.DataException>(() => Source.Read<Defaults>("\"text\""));
-        Assert.Throws<System.Data.DataException>(() => Source.Read<Defaults>("5"));
+        Assert.Throws<System.Data.DataException>(() => Mapper<Defaults>.Map(Json.From("[1,2]", Source)));
+        Assert.Throws<System.Data.DataException>(() => Mapper<Defaults>.Map(Json.From("\"text\"", Source)));
+        Assert.Throws<System.Data.DataException>(() => Mapper<Defaults>.Map(Json.From("5", Source)));
     }
 
     [Fact]
     public void ARecordIsBuiltThroughItsConstructor()
     {
-        Assert.Equal(new Point(3, 4), Source.Read<Point>("""{"x":3,"y":4}"""));
-        Assert.Equal(new Point(0, 4), Source.Read<Point>("""{"y":4}"""));
-        Assert.Equal(new Shape("tri", 3, null), Source.Read<Shape>("""{"name":"tri"}"""));
-        Assert.Equal(new Shape("sq", 4, new Inner { City = "x" }).Sides, Source.Read<Shape>("""{"name":"sq","sides":4,"where":{"city":"x"}}""")!.Sides);
-        Assert.Equal("x", Source.Read<Shape>("""{"name":"sq","sides":4,"where":{"city":"x"}}""")!.Where!.City);
+        Assert.Equal(new Point(3, 4), Mapper<Point>.Map(Json.From("""{"x":3,"y":4}""", Source)));
+        Assert.Equal(new Point(0, 4), Mapper<Point>.Map(Json.From("""{"y":4}""", Source)));
+        Assert.Equal(new Shape("tri", 3, null), Mapper<Shape>.Map(Json.From("""{"name":"tri"}""", Source)));
+        Assert.Equal(new Shape("sq", 4, new Inner { City = "x" }).Sides, Mapper<Shape>.Map(Json.From("""{"name":"sq","sides":4,"where":{"city":"x"}}""", Source))!.Sides);
+        Assert.Equal("x", Mapper<Shape>.Map(Json.From("""{"name":"sq","sides":4,"where":{"city":"x"}}""", Source))!.Where!.City);
     }
 
     [Fact]
     public void AStructIsFilledMemberByMember()
     {
-        Pair pair = Source.Read<Pair>("""{"first":7,"second":"b"}""");
+        Pair pair = Mapper<Pair>.Map(Json.From("""{"first":7,"second":"b"}""", Source));
 
         Assert.Equal(7, pair.First);
         Assert.Equal("b", pair.Second);
@@ -344,8 +347,8 @@ public sealed class JsonReadingValueTests
     [Fact]
     public void PublicFieldsAndInitOnlyPropertiesAreSet()
     {
-        Fields fields = Source.Read<Fields>("""{"number":3,"label":"a"}""")!;
-        InitOnly init = Source.Read<InitOnly>("""{"number":4,"label":"b"}""")!;
+        Fields fields = Mapper<Fields>.Map(Json.From("""{"number":3,"label":"a"}""", Source))!;
+        InitOnly init = Mapper<InitOnly>.Map(Json.From("""{"number":4,"label":"b"}""", Source))!;
 
         Assert.Equal(3, fields.Number);
         Assert.Equal("a", fields.Label);
@@ -356,33 +359,33 @@ public sealed class JsonReadingValueTests
     [Fact]
     public void AMemberIsReadUnderItsOwnNameElseInCamelCase()
     {
-        Assert.Equal("exact", Source.Read<Aliased>("""{"Name":"exact"}""")!.Name);
-        Assert.Equal("camel", Source.Read<Aliased>("""{"name":"camel"}""")!.Name);
-        Assert.Equal(5, Source.Read<Aliased>("""{"Age":5}""")!.Age);
-        Assert.Equal(6, Source.Read<Aliased>("""{"age":6}""")!.Age);
+        Assert.Equal("exact", Mapper<Aliased>.Map(Json.From("""{"Name":"exact"}""", Source))!.Name);
+        Assert.Equal("camel", Mapper<Aliased>.Map(Json.From("""{"name":"camel"}""", Source))!.Name);
+        Assert.Equal(5, Mapper<Aliased>.Map(Json.From("""{"Age":5}""", Source))!.Age);
+        Assert.Equal(6, Mapper<Aliased>.Map(Json.From("""{"age":6}""", Source))!.Age);
     }
 
     [Fact]
     public void TheExactNameWinsOverTheNamingPolicy()
     {
-        Assert.Equal("exact", Source.Read<Aliased>("""{"name":"camel","Name":"exact"}""")!.Name);
-        Assert.Equal("exact", Source.Read<Aliased>("""{"Name":"exact","name":"camel"}""")!.Name);
+        Assert.Equal("exact", Mapper<Aliased>.Map(Json.From("""{"name":"camel","Name":"exact"}""", Source))!.Name);
+        Assert.Equal("exact", Mapper<Aliased>.Map(Json.From("""{"Name":"exact","name":"camel"}""", Source))!.Name);
     }
 
     [Fact]
     public void AnExactNameThatIsJsonNullFallsBackToTheNextName()
     {
-        Assert.Equal("camel", Source.Read<Aliased>("""{"Name":null,"name":"camel"}""")!.Name);
+        Assert.Equal("camel", Mapper<Aliased>.Map(Json.From("""{"Name":null,"name":"camel"}""", Source))!.Name);
     }
 
     [Fact]
     public void AnAliasIsReadWhenThePropertyOfTheMembersOwnNameIsNotThere()
     {
-        Assert.Equal("a", Source.Read<Aliased>("""{"full_name":"a"}""")!.Name);
-        Assert.Equal("b", Source.Read<Aliased>("""{"alias":"b"}""")!.Name);
-        Assert.Equal("a", Source.Read<Aliased>("""{"alias":"b","full_name":"a"}""")!.Name);
-        Assert.Equal("b", Source.Read<Aliased>("""{"alias":"b","name":"c"}""")!.Name);
-        Assert.Equal("c", Source.Read<Aliased>("""{"alias2":"b","name":"c"}""")!.Name);
+        Assert.Equal("a", Mapper<Aliased>.Map(Json.From("""{"full_name":"a"}""", Source))!.Name);
+        Assert.Equal("b", Mapper<Aliased>.Map(Json.From("""{"alias":"b"}""", Source))!.Name);
+        Assert.Equal("a", Mapper<Aliased>.Map(Json.From("""{"alias":"b","full_name":"a"}""", Source))!.Name);
+        Assert.Equal("b", Mapper<Aliased>.Map(Json.From("""{"alias":"b","name":"c"}""", Source))!.Name);
+        Assert.Equal("c", Mapper<Aliased>.Map(Json.From("""{"alias2":"b","name":"c"}""", Source))!.Name);
     }
 
     [Fact]
@@ -390,9 +393,9 @@ public sealed class JsonReadingValueTests
     {
         JsonSource snake = new(JsonNamingPolicy.SnakeCaseLower);
 
-        Assert.Equal("a", snake.Read<Names>("""{"first_name":"a"}""")!.FirstName);
-        Assert.Equal("b", snake.Read<Names>("""{"FirstName":"b","first_name":"a"}""")!.FirstName);
-        Assert.Null(snake.Read<Names>("""{"firstName":"a"}""")!.FirstName);
+        Assert.Equal("a", Mapper<Names>.Map(Json.From("""{"first_name":"a"}""", snake))!.FirstName);
+        Assert.Equal("b", Mapper<Names>.Map(Json.From("""{"FirstName":"b","first_name":"a"}""", snake))!.FirstName);
+        Assert.Null(Mapper<Names>.Map(Json.From("""{"firstName":"a"}""", snake))!.FirstName);
     }
 
     [Fact]
@@ -400,29 +403,29 @@ public sealed class JsonReadingValueTests
     {
         JsonSource exact = new(null);
 
-        Assert.Equal("a", exact.Read<Names>("""{"FirstName":"a"}""")!.FirstName);
-        Assert.Null(exact.Read<Names>("""{"firstName":"a"}""")!.FirstName);
+        Assert.Equal("a", Mapper<Names>.Map(Json.From("""{"FirstName":"a"}""", exact))!.FirstName);
+        Assert.Null(Mapper<Names>.Map(Json.From("""{"firstName":"a"}""", exact))!.FirstName);
     }
 
     [Fact]
     public void NamesAreMatchedByCaseSoAnotherCaseIsAnotherProperty()
     {
-        Assert.Null(Source.Read<Names>("""{"FIRSTNAME":"a"}""")!.FirstName);
-        Assert.Null(Source.Read<Names>("""{"firstname":"a"}""")!.FirstName);
+        Assert.Null(Mapper<Names>.Map(Json.From("""{"FIRSTNAME":"a"}""", Source))!.FirstName);
+        Assert.Null(Mapper<Names>.Map(Json.From("""{"firstname":"a"}""", Source))!.FirstName);
     }
 
     [Fact]
     public void AnEscapedPropertyNameIsMatchedAsItsText()
     {
-        Assert.Equal("a", Source.Read<Names>("""{"firstName":"a"}""")!.FirstName);
+        Assert.Equal("a", Mapper<Names>.Map(Json.From("""{"firstName":"a"}""", Source))!.FirstName);
     }
 
     [Fact]
     public void ThePropertyNamesOfTwoFindsOfOneMemberDescribeEqualValues()
     {
         // The engine finds a name more than once while a method is made; a source whose values were not equal would fail there.
-        Assert.Equal("a", Source.Read<Aliased>("""{"full_name":"a","age":3}""")!.Name);
-        Assert.Equal(3, Source.Read<Aliased>("""{"full_name":"a","age":3}""")!.Age);
+        Assert.Equal("a", Mapper<Aliased>.Map(Json.From("""{"full_name":"a","age":3}""", Source))!.Name);
+        Assert.Equal(3, Mapper<Aliased>.Map(Json.From("""{"full_name":"a","age":3}""", Source))!.Age);
     }
 
     [Fact]
@@ -439,12 +442,12 @@ public sealed class JsonReadingValueTests
     {
         using JsonDocument document = JsonDocument.Parse("""{"x":1,"y":2}""");
 
-        Assert.Equal(new Point(1, 2), Source.Map<Point>(document.RootElement));
+        Assert.Equal(new Point(1, 2), Mapper<Point>.Map(Source.Item(document.RootElement)));
         Assert.Equal(new Point(1, 2), Source.For<Point>()(document.RootElement));
-        Assert.Equal(new Point(1, 2), Source.MapAll<Point>([document.RootElement]).Single());
-        Assert.Equal(new Point(1, 2), Source.Stream<Point>([document.RootElement]).Single());
+        Assert.Equal(new Point(1, 2), Mapper<Point>.MapAll(Source.Items([document.RootElement])).Single());
+        Assert.Equal(new Point(1, 2), Mapper<Point>.Stream(Source.Items([document.RootElement])).Single());
 
-        Pair2 filled = Source.Map(document.RootElement, new Pair2 { X = 7, Z = 9 });
+        Pair2 filled = Mapper<Pair2>.Map(Source.Item(document.RootElement), new Pair2 { X = 7, Z = 9 });
 
         Assert.Equal((1, 2, 9), (filled.X, filled.Y, filled.Z));
     }
@@ -461,7 +464,7 @@ public sealed class JsonReadingValueTests
     [Fact]
     public void ANumberThatIsNotAnIntegerIsNotAnInt()
     {
-        DataException failure = Assert.Throws<DataException>(() => Source.Read<Point>("""{"x":1.5}"""));
+        DataException failure = Assert.Throws<DataException>(() => Mapper<Point>.Map(Json.From("""{"x":1.5}""", Source)));
 
         Assert.StartsWith("Property 'x' could not be read into parameter 'X' of Point: ", failure.Message);
     }
@@ -475,8 +478,8 @@ public sealed class JsonReadingValueTests
         {
             CultureInfo.CurrentCulture = new CultureInfo("nb-NO");
 
-            Assert.Equal(1.5, Source.Read<Scalars>("""{"double":1.5}""")!.Double);
-            Assert.Equal(new TimeSpan(1, 2, 3, 4, 500), Source.Read<Scalars>("""{"timeSpan":"1.02:03:04.5"}""")!.TimeSpan);
+            Assert.Equal(1.5, Mapper<Scalars>.Map(Json.From("""{"double":1.5}""", Source))!.Double);
+            Assert.Equal(new TimeSpan(1, 2, 3, 4, 500), Mapper<Scalars>.Map(Json.From("""{"timeSpan":"1.02:03:04.5"}""", Source))!.TimeSpan);
         }
         finally
         {
@@ -487,7 +490,7 @@ public sealed class JsonReadingValueTests
     [Fact]
     public void ANumberTypeThatIsNotListedIsReadFromAJsonNumberThroughAShapeConversion()
     {
-        Holder read = Source.Read<Holder>("""{"pointer":5,"unsignedPointer":6,"big":123456789012345678901234567890,"maybe":-7}""")!;
+        Holder read = Mapper<Holder>.Map(Json.From("""{"pointer":5,"unsignedPointer":6,"big":123456789012345678901234567890,"maybe":-7}""", Source))!;
 
         Assert.Equal((nint)5, read.Pointer);
         Assert.Equal((nuint)6, read.UnsignedPointer);
@@ -498,9 +501,9 @@ public sealed class JsonReadingValueTests
     [Fact]
     public void ANumberTypeThatIsNotListedFailsForAJsonStringAndForOutOfRange()
     {
-        DataException text = Assert.Throws<DataException>(() => Source.Read<Holder>("""{"pointer":"5"}"""));
-        DataException big = Assert.Throws<DataException>(() => Source.Read<Holder>("""{"big":"5"}"""));
-        DataException fraction = Assert.Throws<DataException>(() => Source.Read<Holder>("""{"big":1.5}"""));
+        DataException text = Assert.Throws<DataException>(() => Mapper<Holder>.Map(Json.From("""{"pointer":"5"}""", Source)));
+        DataException big = Assert.Throws<DataException>(() => Mapper<Holder>.Map(Json.From("""{"big":"5"}""", Source)));
+        DataException fraction = Assert.Throws<DataException>(() => Mapper<Holder>.Map(Json.From("""{"big":1.5}""", Source)));
 
         Assert.StartsWith("Property 'pointer' could not be read into Holder.Pointer (IntPtr): ", text.Message);
         Assert.EndsWith("The requested operation requires an element of type 'Number', but the target element has type 'String'.", big.Message);
@@ -511,13 +514,13 @@ public sealed class JsonReadingValueTests
     [Fact]
     public void AHalfAndAWideIntegerAreReadFromAJsonNumberToo()
     {
-        WideHolder read = Source.Read<WideHolder>("""{"half":1.5,"wide":-170141183460469231731687303715884105728,"unsignedWide":340282366920938463463374607431768211455}""")!;
+        WideHolder read = Mapper<WideHolder>.Map(Json.From("""{"half":1.5,"wide":-170141183460469231731687303715884105728,"unsignedWide":340282366920938463463374607431768211455}""", Source))!;
 
         Assert.Equal((Half)1.5, read.Half);
         Assert.Equal(Int128.MinValue, read.Wide);
         Assert.Equal(UInt128.MaxValue, read.UnsignedWide);
-        Assert.Throws<DataException>(() => Source.Read<WideHolder>("""{"half":"1.5"}"""));
-        Assert.Throws<DataException>(() => Source.Read<WideHolder>("""{"unsignedWide":-1}"""));
+        Assert.Throws<DataException>(() => Mapper<WideHolder>.Map(Json.From("""{"half":"1.5"}""", Source)));
+        Assert.Throws<DataException>(() => Mapper<WideHolder>.Map(Json.From("""{"unsignedWide":-1}""", Source)));
     }
 
     public sealed class WideHolder

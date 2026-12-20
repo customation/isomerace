@@ -27,6 +27,24 @@ internal static class RouteMany<TSource, TTarget>
     public static readonly Func<TSource, List<TTarget>> Many = Routes.Many<TSource, TTarget>();
 }
 
+/// <summary>As <see cref="RouteMany{TSource, TTarget}"/>, for a list made without blocking.</summary>
+internal static class RouteManyAsync<TSource, TTarget>
+{
+    public static readonly Func<TSource, CancellationToken, Task<List<TTarget>>> Many = Routes.ManyAsync<TSource, TTarget>();
+}
+
+/// <summary>As <see cref="RouteMany{TSource, TTarget}"/>, for targets handed out one at a time.</summary>
+internal static class RouteStream<TSource, TTarget>
+{
+    public static readonly Func<TSource, IEnumerable<TTarget>> Stream = Routes.Stream<TSource, TTarget>();
+}
+
+/// <summary>As <see cref="RouteStream{TSource, TTarget}"/>, reading without blocking.</summary>
+internal static class RouteStreamAsync<TSource, TTarget>
+{
+    public static readonly Func<TSource, CancellationToken, IAsyncEnumerable<TTarget>> Stream = Routes.StreamAsync<TSource, TTarget>();
+}
+
 internal static class Routes
 {
     /// <summary>
@@ -43,7 +61,7 @@ internal static class Routes
             // An object as an object is itself; as anything else it is mapped as the class it is.
             Func<object?, TTarget> byType = typeof(TTarget) == typeof(object)
                 ? source => (TTarget)source!
-                : source => Mapper<TTarget>.Map(source);
+                : source => source is null ? default! : RuntimeRoutes<TTarget>.For(source.GetType()).One(source);
             return (Func<TSource, TTarget>)(object)byType;
         }
 
@@ -67,7 +85,7 @@ internal static class Routes
 
         if (type == typeof(object))
         {
-            Func<object, List<TTarget>> byType = sources => Mapper<TTarget>.MapAll(sources);
+            Func<object, List<TTarget>> byType = sources => RuntimeRoutes<TTarget>.Of(sources).Many(sources);
             return (Func<TSource, List<TTarget>>)(object)byType;
         }
 
@@ -79,8 +97,7 @@ internal static class Routes
 
         if (!IsSequence(type))
         {
-            string name = kind?.Name ?? Name(type);
-            return _ => throw new InvalidOperationException($"{Capitalized(name)} is one item. Use Map.");
+            return _ => throw NotMany(type, kind);
         }
 
         return CollectionMaps.ElementType(type) is Type element
@@ -95,7 +112,14 @@ internal static class Routes
 
         if (type == typeof(object))
         {
-            Action<object?, TTarget> byType = (source, target) => Mapper<TTarget>.Map(source, target);
+            Action<object?, TTarget> byType = (source, target) =>
+            {
+                if (source is not null)
+                {
+                    RuntimeRoutes<TTarget>.For(source.GetType()).Fill(source, target);
+                }
+            };
+
             return (Action<TSource, TTarget>)(object)byType;
         }
 
@@ -108,6 +132,181 @@ internal static class Routes
             ? (_, _) => throw HoldsMany(Name(type))
             : null;
     }
+
+    /// <summary>As <see cref="Many"/>, reading a source that can be read without blocking so; any other is mapped by <see cref="Many"/>.</summary>
+    public static Func<TSource, CancellationToken, Task<List<TTarget>>> ManyAsync<TSource, TTarget>()
+    {
+        if (typeof(TSource) == typeof(object))
+        {
+            Func<object, CancellationToken, Task<List<TTarget>>> byType
+                = (sources, cancellationToken) => RuntimeRoutes<TTarget>.Of(sources).ManyAsync(sources, cancellationToken);
+            return (Func<TSource, CancellationToken, Task<List<TTarget>>>)(object)byType;
+        }
+
+        if (Route<TSource, TTarget>.Kind?.ManyAsync<TSource, TTarget>() is { } read)
+        {
+            return read;
+        }
+
+        return (sources, cancellationToken) =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(RouteMany<TSource, TTarget>.Many(sources));
+        };
+    }
+
+    /// <summary>The targets of every item a <typeparamref name="TSource"/> holds, handed out as the items are read.</summary>
+    public static Func<TSource, IEnumerable<TTarget>> Stream<TSource, TTarget>()
+    {
+        Type type = typeof(TSource);
+
+        if (type == typeof(object))
+        {
+            Func<object, IEnumerable<TTarget>> byType = sources => RuntimeRoutes<TTarget>.Of(sources).Stream(sources);
+            return (Func<TSource, IEnumerable<TTarget>>)(object)byType;
+        }
+
+        SourceKind? kind = Route<TSource, TTarget>.Kind;
+        if (kind?.Stream<TSource, TTarget>() is { } stream)
+        {
+            return stream;
+        }
+
+        if (kind?.Many<TSource, TTarget>() is { } many)
+        {
+            // A source whose items are mapped all at once (a table) hands out the list it makes.
+            return sources => many(sources);
+        }
+
+        if (!IsSequence(type))
+        {
+            return _ => throw NotMany(type, kind);
+        }
+
+        return CollectionMaps.ElementType(type) is Type element
+            ? (Func<TSource, IEnumerable<TTarget>>)Invoke(typeof(Routes), nameof(StreamEach), type, element, typeof(TTarget))
+            : sources =>
+            {
+                ArgumentNullException.ThrowIfNull(sources);
+
+                // Items of one kind may belong together, as for MapAll: the kind decides.
+                return OfOneKind(sources) is ({ } kind, { } items) && kind.StreamTogether<object, TTarget>(items) is { } together
+                    ? together
+                    : Streams.Each(((IEnumerable)sources).Cast<object?>(), item => RuntimeRoutes<TTarget>.One(item), null);
+            };
+    }
+
+    /// <summary>
+    /// The kind of the first element of a collection that does not say what it holds (an <c>ArrayList</c>),
+    /// and its elements; nothing where it is empty or its first element is of no kind.
+    /// </summary>
+    private static (SourceKind? Kind, IEnumerable<object>? Items) OfOneKind(object sources)
+        => sources is ICollection { Count: > 0 } items
+            && items.Cast<object?>().First() is object first
+            && SourceKinds.Find(first.GetType()) is SourceKind kind
+                ? (kind, items.Cast<object>())
+                : (null, null);
+
+    /// <summary>
+    /// What a source that is not a sequence is told when many items are asked of it: an
+    /// asynchronous sequence is read by <c>StreamAsync</c>; anything else is one item.
+    /// </summary>
+    private static InvalidOperationException NotMany(Type type, SourceKind? kind)
+        => AsyncElementType(type) is not null
+            ? new($"{Capitalized(Name(type))} is read without blocking. Use StreamAsync.")
+            : new($"{Capitalized(kind?.Name ?? Name(type))} is one item. Use Map.");
+
+    /// <summary>
+    /// As <see cref="Stream"/>, reading without blocking: a reader, an input, an asynchronous sequence.
+    /// Items in memory are handed out as <see cref="Stream"/> hands them out.
+    /// </summary>
+    public static Func<TSource, CancellationToken, IAsyncEnumerable<TTarget>> StreamAsync<TSource, TTarget>()
+    {
+        Type type = typeof(TSource);
+
+        if (type == typeof(object))
+        {
+            Func<object, CancellationToken, IAsyncEnumerable<TTarget>> byType
+                = (sources, cancellationToken) => RuntimeRoutes<TTarget>.Of(sources).StreamAsync(sources, cancellationToken);
+            return (Func<TSource, CancellationToken, IAsyncEnumerable<TTarget>>)(object)byType;
+        }
+
+        if (Route<TSource, TTarget>.Kind?.StreamAsync<TSource, TTarget>() is { } read)
+        {
+            return read;
+        }
+
+        if (AsyncElementType(type) is Type element)
+        {
+            return (Func<TSource, CancellationToken, IAsyncEnumerable<TTarget>>)Invoke(
+                typeof(Routes), nameof(StreamEachAsync), type, element, typeof(TTarget));
+        }
+
+        return (sources, cancellationToken) => Streams.Async(RouteStream<TSource, TTarget>.Stream(sources), cancellationToken);
+    }
+
+    /// <summary>The <c>T</c> of the <see cref="IAsyncEnumerable{T}"/> a type is, or null.</summary>
+    private static Type? AsyncElementType(Type type)
+    {
+        foreach (Type implemented in type.IsInterface ? [type, .. type.GetInterfaces()] : type.GetInterfaces())
+        {
+            if (implemented.IsGenericType && implemented.GetGenericTypeDefinition() == typeof(IAsyncEnumerable<>))
+            {
+                return implemented.GenericTypeArguments[0];
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// How the elements of a sequence are handed out one at a time: each by its kind; else folded where
+    /// the target collects from them (flat objects, or dictionaries whose first one has the keys), else
+    /// each by the pair's method.
+    /// </summary>
+    private static (Func<TElement, TTarget>? Map, CompiledFold<TElement, TTarget>? Fold, Func<TElement, CompiledFold<TElement, TTarget>?>? FoldOf)
+        Elements<TElement, TTarget>()
+    {
+        if (Route<TElement, TTarget>.Kind is SourceKind kind)
+        {
+            return (kind.Session<TElement, TTarget>() ?? Mapper<TElement, TTarget>.Compiled, null, null);
+        }
+
+        if (Mapper<TElement, TTarget>.Folding is { } fold)
+        {
+            return (null, fold, null);
+        }
+
+        return KeyedFolds<TElement, TTarget>.Possible
+            ? (Mapper<TElement, TTarget>.Compiled, null, KeyedFolds<TElement, TTarget>.For)
+            : (Mapper<TElement, TTarget>.Compiled, null, null);
+    }
+
+    private static Func<TSource, IEnumerable<TTarget>> StreamEach<TSource, TElement, TTarget>() where TSource : IEnumerable<TElement>
+        => sources =>
+        {
+            ArgumentNullException.ThrowIfNull(sources);
+
+            // Elements of a kind that belong together (rows of a join) are folded as the kind folds them.
+            if (Route<TElement, TTarget>.Kind?.StreamTogether<TElement, TTarget>(sources) is { } together)
+            {
+                return together;
+            }
+
+            (Func<TElement, TTarget>? map, CompiledFold<TElement, TTarget>? fold, Func<TElement, CompiledFold<TElement, TTarget>?>? foldOf)
+                = Elements<TElement, TTarget>();
+            return Streams.Each(sources, map, fold, foldOf);
+        };
+
+    private static Func<TSource, CancellationToken, IAsyncEnumerable<TTarget>> StreamEachAsync<TSource, TElement, TTarget>()
+        where TSource : IAsyncEnumerable<TElement>
+        => (sources, cancellationToken) =>
+        {
+            ArgumentNullException.ThrowIfNull(sources);
+            (Func<TElement, TTarget>? map, CompiledFold<TElement, TTarget>? fold, Func<TElement, CompiledFold<TElement, TTarget>?>? foldOf)
+                = Elements<TElement, TTarget>();
+            return Streams.EachAsync(sources, map, fold, foldOf, cancellationToken);
+        };
 
     /// <summary>Calls a parameterless generic static method, letting what it throws through as it is.</summary>
     public static object Invoke(Type owner, string method, params Type[] typeArguments)
@@ -187,10 +386,7 @@ internal static class Routes
         ArgumentNullException.ThrowIfNull(sources);
 
         // Items of one kind may belong together (rows that fold into fewer objects): the kind decides.
-        if (sources is ICollection { Count: > 0 } items
-            && items.Cast<object?>().First() is object first
-            && SourceKinds.Find(first.GetType()) is SourceKind kind
-            && kind.Together<object, TTarget>(items.Cast<object>()) is { } together)
+        if (OfOneKind(sources) is ({ } kind, { } items) && kind.Together<object, TTarget>(items) is { } together)
         {
             return together;
         }
@@ -198,7 +394,7 @@ internal static class Routes
         List<TTarget> result = sources is ICollection collection ? new(collection.Count) : [];
         foreach (object? item in (IEnumerable)sources)
         {
-            result.Add(Mapper<TTarget>.Map(item));
+            result.Add(RuntimeRoutes<TTarget>.One(item));
         }
 
         return result;
@@ -207,7 +403,7 @@ internal static class Routes
     private static InvalidOperationException HoldsMany(string name)
         => new($"{Capitalized(name)} holds many items. Use MapAll.");
 
-    private static string Capitalized(string name) => char.ToUpperInvariant(name[0]) + name[1..];
+    internal static string Capitalized(string name) => char.ToUpperInvariant(name[0]) + name[1..];
 
     /// <summary>A type's name as it is written: <c>List&lt;Order&gt;</c>.</summary>
     internal static string Name(Type type)
@@ -231,15 +427,29 @@ internal static class Routes
 /// <summary>For sources declared as <see cref="object"/>: the routes of what they really are.</summary>
 internal static class RuntimeRoutes<TTarget>
 {
-    public sealed record Entry(
+    internal sealed record Entry(
         Type SourceType,
         Func<object, TTarget> One,
         Func<object, TTarget, TTarget> Fill,
         Func<object, List<TTarget>> Many,
+        Func<object, CancellationToken, Task<List<TTarget>>> ManyAsync,
+        Func<object, IEnumerable<TTarget>> Stream,
+        Func<object, CancellationToken, IAsyncEnumerable<TTarget>> StreamAsync,
         Func<object, Func<object, TTarget>> Bind);
 
     private static readonly Lock Gate = new();
     private static volatile Entry[] _entries = [];
+
+    /// <summary>One item declared as an object, mapped as the class it is; null gives the default.</summary>
+    public static TTarget One(object? source) => source is null ? default! : For(source.GetType()).One(source);
+
+    /// <summary>The entry of the class of <paramref name="sources"/>, which holds many items.</summary>
+    /// <exception cref="ArgumentNullException"><paramref name="sources"/> is null.</exception>
+    public static Entry Of(object sources)
+    {
+        ArgumentNullException.ThrowIfNull(sources);
+        return For(sources.GetType());
+    }
 
     public static Entry For(Type sourceType)
     {
@@ -287,17 +497,25 @@ internal static class RuntimeRoutes<TTarget>
             typeof(object),
             itself,
             (_, _) => throw new InvalidOperationException("A plain Object has nothing to fill from."),
-            _ => throw new InvalidOperationException("A plain Object is one item. Use Map."),
+            _ => throw OneItem(),
+            (_, _) => throw OneItem(),
+            _ => throw OneItem(),
+            (_, _) => throw OneItem(),
             _ => itself);
     }
+
+    private static InvalidOperationException OneItem() => new("A plain Object is one item. Use Map.");
 
     private static Entry Create<TSource>()
     {
         return new Entry(
             typeof(TSource),
             source => Mapper<TSource, TTarget>.Map((TSource)source),
-            (source, target) => Mapper<TTarget>.Map((TSource)source, target),
+            (source, target) => Mapper<TSource, TTarget>.Map((TSource)source, target),
             sources => RouteMany<TSource, TTarget>.Many((TSource)sources),
+            (sources, cancellationToken) => RouteManyAsync<TSource, TTarget>.Many((TSource)sources, cancellationToken),
+            sources => RouteStream<TSource, TTarget>.Stream((TSource)sources),
+            (sources, cancellationToken) => RouteStreamAsync<TSource, TTarget>.Stream((TSource)sources, cancellationToken),
             source =>
             {
                 Func<TSource, TTarget> bound = Mapper<TTarget>.For((TSource)source);

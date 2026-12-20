@@ -276,7 +276,7 @@ public sealed class CsvRandomTests
 
         try
         {
-            using CsvReader reader = Csv.Read(new ChunkedStream(bytes, chunk), options);
+            using CsvReader reader = Csv.From(new ChunkedStream(bytes, chunk), options).Open();
             Names(reader, seen);
 
             if (peek)
@@ -304,7 +304,7 @@ public sealed class CsvRandomTests
 
         try
         {
-            await using CsvReader reader = Csv.Read(new ChunkedStream(bytes, chunk), options);
+            await using CsvReader reader = Csv.From(new ChunkedStream(bytes, chunk), options).Open();
             Names(reader, seen);
 
             while (await reader.ReadAsync())
@@ -570,7 +570,7 @@ public sealed class CsvRandomTests
         if (peek && expected.ErrorLine == 0 && !asynchronous)
         {
             // HasRows must agree with the reference as well.
-            using CsvReader reader = Csv.Read(new ChunkedStream(bytes, chunk), options);
+            using CsvReader reader = Csv.From(new ChunkedStream(bytes, chunk), options).Open();
             Assert.True(reader.HasRows == expected.Rows.Count > 0, $"HasRows; {context}, text {Show(text)}");
         }
 

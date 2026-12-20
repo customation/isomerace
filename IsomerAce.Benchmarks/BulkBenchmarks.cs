@@ -243,7 +243,7 @@ public class BulkBenchmarks
     {
         using SqliteTransaction transaction = Begin();
         using MemoryStream stream = new(_csv, writable: false);
-        using IsomerAce.Data.CsvReader reader = Csv.Read(stream);
+        using IsomerAce.Data.CsvReader reader = Csv.From(stream).Open();
         long count = _connection.BulkInsert("Product", reader, transaction);
         transaction.Commit();
         return count;

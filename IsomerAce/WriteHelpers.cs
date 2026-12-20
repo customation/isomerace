@@ -99,8 +99,8 @@ internal abstract class RuntimeWriter<TWriter, TName>
     /// <summary>Writes <paramref name="value"/>, which is not null, without a name.</summary>
     public abstract void Element(object value, TWriter writer);
 
-    /// <summary>Writes every item <paramref name="value"/> holds, as a collection without a name.</summary>
-    public abstract void All(object value, TWriter writer);
+    /// <summary>Writes every item <paramref name="value"/> holds, as a collection without a name; how many there were.</summary>
+    public abstract long All(object value, TWriter writer);
 
     /// <summary>The method for items of this class, bound to the shape <paramref name="sample"/> has.</summary>
     public abstract Action<object, TWriter> For(object sample);
@@ -114,7 +114,7 @@ internal sealed class RuntimeWriter<TWriter, TName, TClass>(WriteTable<TWriter, 
 {
     private WriterMethod<Action<TClass, TWriter, TName>>? _named;
     private WriterMethod<Action<TClass, TWriter>>? _element;
-    private Action<TClass, TWriter>? _all;
+    private Func<TClass, TWriter, long>? _all;
 
     public override void Named(object value, TWriter writer, TName name)
     {
@@ -128,10 +128,10 @@ internal sealed class RuntimeWriter<TWriter, TName, TClass>(WriteTable<TWriter, 
         _element.Method!((TClass)value, writer);
     }
 
-    public override void All(object value, TWriter writer)
+    public override long All(object value, TWriter writer)
     {
         _all ??= table.Many<TClass>();
-        _all((TClass)value, writer);
+        return _all((TClass)value, writer);
     }
 
     public override Action<object, TWriter> For(object sample)
@@ -141,4 +141,22 @@ internal sealed class RuntimeWriter<TWriter, TName, TClass>(WriteTable<TWriter, 
     }
 
     public override WritePlan Plan(object sample) => table.PlanOf((TClass)sample);
+}
+
+/// <summary>A sequence that counts the elements that pass, for a write that says how many it wrote.</summary>
+internal sealed class CountingSequence<T>(IEnumerable<T> items) : IEnumerable<T>
+{
+    /// <summary>How many elements have been taken.</summary>
+    public long Count { get; private set; }
+
+    public IEnumerator<T> GetEnumerator()
+    {
+        foreach (T item in items)
+        {
+            Count++;
+            yield return item;
+        }
+    }
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }

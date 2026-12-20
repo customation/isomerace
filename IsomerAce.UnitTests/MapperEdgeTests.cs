@@ -40,8 +40,8 @@ public class MapperEdgeTests
     [Fact]
     public void ANullLiteralGivesTheDefault()
     {
-        Assert.Null(Mapper<PartDto>.Map(null));
-        Assert.Equal(0, Mapper<int>.Map(null));
+        Assert.Null(Mapper<PartDto>.Map((object?)null));
+        Assert.Equal(0, Mapper<int>.Map((object?)null));
     }
 
     [Fact]
@@ -250,7 +250,7 @@ public class MapperEdgeTests
         Assert.Throws<NotSupportedException>(() => Mapper<object, PartDto>.AssertMapped());
 
         // It still maps one item, as the inferred form does.
-        Assert.Equal("a", Mapper<DataRow, PartDto>.Map(Table((1, "a")).Rows[0]).Name);
+        Assert.Equal("a", Mapper<PartDto>.Map<DataRow>(Table((1, "a")).Rows[0]).Name);
     }
 
     [Fact]
@@ -273,7 +273,7 @@ public class MapperEdgeTests
     [Fact]
     public void MapAllOfATypedPairSaysWhenItIsGivenNothing()
     {
-        Assert.Throws<ArgumentNullException>(() => Mapper<Part, PartDto>.MapAll(null!));
+        Assert.Throws<ArgumentNullException>(() => Mapper<PartDto>.MapAll((object)null!));
     }
 
     /// <summary>

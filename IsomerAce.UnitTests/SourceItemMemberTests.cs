@@ -127,7 +127,7 @@ public sealed class SourceItemMemberTests
     [Fact]
     public void ANullItemGivesNoStringAndLeavesTheMemberAsItWas()
     {
-        Scalars result = new CellSource().Map<Scalars>(Record(("text", Cell.Null)));
+        Scalars result = Mapper<Scalars>.Map(new CellSource().Item(Record(("text", Cell.Null))));
 
         Assert.Equal("kept", result.Text);
     }
@@ -135,7 +135,7 @@ public sealed class SourceItemMemberTests
     [Fact]
     public void ANullItemGivesNoNullableNumberAndLeavesTheMemberAsItWas()
     {
-        Scalars result = new CellSource().Map<Scalars>(Record(("number", Cell.Null)));
+        Scalars result = Mapper<Scalars>.Map(new CellSource().Item(Record(("number", Cell.Null))));
 
         Assert.Equal(7, result.Number);
     }
@@ -143,7 +143,7 @@ public sealed class SourceItemMemberTests
     [Fact]
     public void ANullItemGivesNoObjectAndNoList()
     {
-        Scalars result = new CellSource().Map<Scalars>(Record(("any", Cell.Null), ("numbers", Cell.Null)));
+        Scalars result = Mapper<Scalars>.Map(new CellSource().Item(Record(("any", Cell.Null), ("numbers", Cell.Null))));
 
         Assert.Null(result.Any);
         Assert.Null(result.Numbers);
@@ -152,7 +152,7 @@ public sealed class SourceItemMemberTests
     [Fact]
     public void ANullItemWhereANumberIsWantedIsReadAsAnyOtherAndFailsWithTheSourcesOwnMessage()
     {
-        Exception error = Assert.ThrowsAny<Exception>(() => new CellSource().Map<Counter>(Record(("size", Cell.Null))));
+        Exception error = Assert.ThrowsAny<Exception>(() => Mapper<Counter>.Map(new CellSource().Item(Record(("size", Cell.Null)))));
 
         Assert.Contains("A number is wanted, and this is a Null.", error.Message, StringComparison.Ordinal);
     }
@@ -165,21 +165,21 @@ public sealed class SourceItemMemberTests
     [Fact]
     public void ANullItemFillsANullableConstructorParameterWithItsDefault()
     {
-        Assert.Null(new CellSource().Map<Number>(Record(("value", Cell.Null))).Value);
-        Assert.Null(new CellSource().Map<Words>(Record(("text", Cell.Null))).Text);
+        Assert.Null(Mapper<Number>.Map(new CellSource().Item(Record(("value", Cell.Null)))).Value);
+        Assert.Null(Mapper<Words>.Map(new CellSource().Item(Record(("text", Cell.Null)))).Text);
     }
 
     [Fact]
     public void ANullItemLeavesAConstructorParameterWithADeclaredDefaultItsDefault()
     {
-        Assert.Equal(4, new CellSource().Map<NumberOr4>(Record(("value", Cell.Null))).Value);
+        Assert.Equal(4, Mapper<NumberOr4>.Map(new CellSource().Item(Record(("value", Cell.Null)))).Value);
     }
 
     [Fact]
     public void ANullItemWhereANullableStructIsWantedIsNoValueWhetherOrNotTheSourceRefusesItems()
     {
-        Scalars lenient = new PlainCellSourceWithNull().Map<Scalars>(Record(("point", Cell.Null)));
-        Scalars strict = new CellSource().Map<Scalars>(Record(("point", Cell.Null)));
+        Scalars lenient = Mapper<Scalars>.Map(new PlainCellSourceWithNull().Item(Record(("point", Cell.Null))));
+        Scalars strict = Mapper<Scalars>.Map(new CellSource().Item(Record(("point", Cell.Null))));
 
         Assert.Null(lenient.Point);
         Assert.Null(strict.Point);
@@ -194,7 +194,7 @@ public sealed class SourceItemMemberTests
     [Fact]
     public void ANullableStructIsStillBuiltFromARecord()
     {
-        Scalars result = new CellSource().Map<Scalars>(Record(("point", Record(("x", Cell.Number(3))))));
+        Scalars result = Mapper<Scalars>.Map(new CellSource().Item(Record(("point", Record(("x", Cell.Number(3)))))));
 
         Assert.Equal(3, result.Point!.Value.X);
     }
@@ -202,7 +202,7 @@ public sealed class SourceItemMemberTests
     [Fact]
     public void AnItemThatIsNotNullIsReadAsBefore()
     {
-        Scalars result = new CellSource().Map<Scalars>(Record(("text", Cell.Text("t")), ("number", Cell.Number(2))));
+        Scalars result = Mapper<Scalars>.Map(new CellSource().Item(Record(("text", Cell.Text("t")), ("number", Cell.Number(2)))));
 
         Assert.Equal("t", result.Text);
         Assert.Equal(2, result.Number);
@@ -213,7 +213,7 @@ public sealed class SourceItemMemberTests
     [Fact]
     public void AListOfAnInterfaceGetsTheConversionToIt()
     {
-        Likes result = new ConvertingCellSource().Map<Likes>(Record(("items", Cell.List(Cell.Number(5), Cell.Number(6)))));
+        Likes result = Mapper<Likes>.Map(new ConvertingCellSource().Item(Record(("items", Cell.List(Cell.Number(5), Cell.Number(6))))));
 
         Assert.All(result.Items!, item => Assert.IsType<Converted>(item));
         Assert.Equal([1000, 1000], result.Items!.Select(item => item.Version));
@@ -222,7 +222,7 @@ public sealed class SourceItemMemberTests
     [Fact]
     public void AListOfAnInterfaceHoldsTheItemsAsTheyAreWithoutAConversionToIt()
     {
-        Likes result = new ConvertingCellSource(toInterface: false).Map<Likes>(Record(("items", Cell.List(Cell.Number(5)))));
+        Likes result = Mapper<Likes>.Map(new ConvertingCellSource(toInterface: false).Item(Record(("items", Cell.List(Cell.Number(5))))));
 
         Cell item = Assert.IsType<Cell>(Assert.Single(result.Items!));
         Assert.Equal(CellKind.Number, item.Kind);
@@ -231,8 +231,8 @@ public sealed class SourceItemMemberTests
     [Fact]
     public void ARootThatIsAnInterfaceTheItemImplementsIsTheItemOrItsConversion()
     {
-        Assert.IsType<Cell>(new CellSource().Map<ICellLike>(Cell.Number(1)));
-        Assert.IsType<Converted>(new ConvertingCellSource().Map<ICellLike>(Cell.Number(1)));
+        Assert.IsType<Cell>(Mapper<ICellLike>.Map(new CellSource().Item(Cell.Number(1))));
+        Assert.IsType<Converted>(Mapper<ICellLike>.Map(new ConvertingCellSource().Item(Cell.Number(1))));
     }
 
     // ---- the elements of a sequence of the source's own items
@@ -242,7 +242,7 @@ public sealed class SourceItemMemberTests
     {
         Cell items = Cell.List(Cell.Number(1), Cell.Number(2));
 
-        Likes result = new ConvertingCellSource().Map<Likes>(Record(("sequence", items), ("listed", items), ("cells", items)));
+        Likes result = Mapper<Likes>.Map(new ConvertingCellSource().Item(Record(("sequence", items), ("listed", items), ("cells", items))));
 
         Assert.Equal([100, 100], result.Sequence!.Select(cell => cell.Version));
         Assert.Equal([100, 100], result.Listed!.Select(cell => cell.Version));
@@ -254,7 +254,7 @@ public sealed class SourceItemMemberTests
     {
         Cell items = Cell.List(Cell.Number(1), Cell.Number(2));
 
-        Likes result = new ConvertingCellSource(toItem: false).Map<Likes>(Record(("sequence", items)));
+        Likes result = Mapper<Likes>.Map(new ConvertingCellSource(toItem: false).Item(Record(("sequence", items))));
 
         Assert.Equal([0, 0], result.Sequence!.Select(cell => cell.Version));
     }
@@ -264,7 +264,7 @@ public sealed class SourceItemMemberTests
     [Fact]
     public void AnItemMappedToItsOwnStructTypeIsTheItemAsItIs()
     {
-        Cell result = new PlainCellSource().Map<Cell>(Cell.Number(5));
+        Cell result = Mapper<Cell>.Map(new PlainCellSource().Item(Cell.Number(5)));
 
         Assert.Equal(CellKind.Number, result.Kind);
         Assert.Equal(5L, result.Payload);
@@ -273,7 +273,7 @@ public sealed class SourceItemMemberTests
     [Fact]
     public void AnItemMappedToItsOwnStructTypeIsConvertedByTheExactConversion()
     {
-        Cell result = new ConvertingCellSource().Map<Cell>(Cell.Number(5));
+        Cell result = Mapper<Cell>.Map(new ConvertingCellSource().Item(Cell.Number(5)));
 
         Assert.Equal(CellKind.Number, result.Kind);
         Assert.Equal(100, result.Version);
@@ -282,8 +282,8 @@ public sealed class SourceItemMemberTests
     [Fact]
     public void ManyItemsMappedToTheirOwnStructTypeAreEachConvertedToo()
     {
-        List<Cell> plain = new PlainCellSource().MapAll<Cell>([Cell.Number(1), Cell.Text("t")]);
-        List<Cell> converted = new ConvertingCellSource().MapAll<Cell>([Cell.Number(1), Cell.Text("t")]);
+        List<Cell> plain = Mapper<Cell>.MapAll(new PlainCellSource().Items([Cell.Number(1), Cell.Text("t")]));
+        List<Cell> converted = Mapper<Cell>.MapAll(new ConvertingCellSource().Items([Cell.Number(1), Cell.Text("t")]));
 
         Assert.Equal([CellKind.Number, CellKind.Text], plain.Select(cell => cell.Kind));
         Assert.Equal([100, 100], converted.Select(cell => cell.Version));
@@ -299,7 +299,7 @@ public sealed class SourceItemMemberTests
 
         foreach (string member in new[] { "array", "list", "set", "sequence" })
         {
-            CellException error = Assert.Throws<CellException>(() => source.Map<Arrays>(Record((member, items))));
+            CellException error = Assert.Throws<CellException>(() => Mapper<Arrays>.Map(source.Item(Record((member, items)))));
             InvalidOperationException inner = Assert.IsType<InvalidOperationException>(error.InnerException);
 
             Assert.Contains("The element at index 1 could not be read as Int32: enumerator failed at 1", error.Message, StringComparison.Ordinal);
@@ -359,7 +359,7 @@ public sealed class SourceItemMemberTests
         WireBag source = new();
         Dictionary<string, string> item = new(StringComparer.OrdinalIgnoreCase) { ["title"] = "T", ["name"] = "wrong" };
 
-        ReadOnlyThing result = source.Map<ReadOnlyThing>(item);
+        ReadOnlyThing result = Mapper<ReadOnlyThing>.Map(source.Item(item));
 
         Assert.Equal("T", result.Name);
     }
@@ -370,7 +370,7 @@ public sealed class SourceItemMemberTests
         WireBag source = new();
         Dictionary<string, string> item = new(StringComparer.OrdinalIgnoreCase) { ["title"] = "T", ["count"] = "9" };
 
-        ReadOnlyThing result = source.Map<ReadOnlyThing>(item);
+        ReadOnlyThing result = Mapper<ReadOnlyThing>.Map(source.Item(item));
 
         Assert.Equal(4, result.Count);
         Assert.Contains("Includes Count", source.Asked);
@@ -383,7 +383,7 @@ public sealed class SourceItemMemberTests
         PlainBag source = new();
         Dictionary<string, string> item = new(StringComparer.OrdinalIgnoreCase) { ["title"] = "T", ["name"] = "N", ["count"] = "9" };
 
-        ReadOnlyThing result = source.Map<ReadOnlyThing>(item);
+        ReadOnlyThing result = Mapper<ReadOnlyThing>.Map(source.Item(item));
 
         Assert.Equal("N", result.Name);
         Assert.Equal(9, result.Count);

@@ -88,7 +88,7 @@ public sealed class JsonSqlServerTests : IDisposable
         using (SqlCommand command = new(Select, _connection))
         using (SqlDataReader reader = command.ExecuteReader())
         {
-            Json.WriteAll(reader, stream);
+            Mapper.WriteAll(reader, Json.To(stream));
         }
 
         Assert.Equal(SerializedRows(), Encoding.UTF8.GetString(stream.ToArray()));
@@ -105,7 +105,7 @@ public sealed class JsonSqlServerTests : IDisposable
         using (SqlCommand command = new(Select, _connection))
         using (SqlDataReader reader = await command.ExecuteReaderAsync())
         {
-            await Json.WriteAllAsync(reader, stream);
+            await Mapper.WriteAllAsync(reader, Json.To(stream));
         }
 
         string text = Encoding.UTF8.GetString(stream.ToArray());
@@ -122,7 +122,7 @@ public sealed class JsonSqlServerTests : IDisposable
         using (SqlCommand command = new(Select, _connection))
         using (SqlDataReader reader = command.ExecuteReader())
         {
-            Json.WriteAll(reader, stream);
+            Mapper.WriteAll(reader, Json.To(stream));
         }
 
         Assert.Equal("[]", Encoding.UTF8.GetString(stream.ToArray()));
@@ -132,9 +132,9 @@ public sealed class JsonSqlServerTests : IDisposable
     public void AJsonArrayIsStreamedIntoABulkInsert()
     {
         List<Item> items = Items(2_000);
-        using MemoryStream stream = new(Json.Utf8All(items));
+        using MemoryStream stream = new(Mapper.WriteAll(items, Json.ToUtf8()));
 
-        Assert.Equal(items.Count, _connection.BulkInsert("#JsonSample", Json.ReadAll<Item>(stream)));
+        Assert.Equal(items.Count, _connection.BulkInsert("#JsonSample", Mapper<Item>.Stream(Json.From(stream))));
 
         List<Stored> rows = [.. _connection.Query<Stored>("select * from #JsonSample order by Id")];
 

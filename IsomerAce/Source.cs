@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Data;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Runtime.ExceptionServices;
 
 namespace IsomerAce;
 
@@ -198,8 +197,8 @@ public abstract class Source<TItem> : IUserFailures
     /// A null reference is a null item whatever this says, and is never passed
     /// to it. Asked for each item that is read, and only by a source that overrides
     /// it: for one that does not, nothing is emitted. Asked too for an item that is
-    /// written through a target (<see cref="Write{TWriter, TName}"/>,
-    /// <see cref="WriteAll{TWriter, TName}"/>, <see cref="For{TWriter, TName}"/>): a
+    /// written through a target (<c>Mapper.Write(source.Item(item), output)</c>, <c>Mapper.WriteAll(source.Items(items), output)</c>,
+    /// <see cref="For{TWriter, TName}"/>): a
     /// null item is written as a null reference is, with the target's null put for
     /// an element, and the one for a root. It must not throw.
     /// </para>
@@ -216,7 +215,7 @@ public abstract class Source<TItem> : IUserFailures
     /// <para>
     /// Asked after <see cref="IsNull"/>, at the start of every compiled method
     /// that builds an object from the values of an item: the root of
-    /// <see cref="Map{TTarget}(TItem)"/>, a member that is an object, an element
+    /// <c>Mapper&lt;T&gt;.Map(source.Item(item))</c>, a member that is an object, an element
     /// of a collection of objects, a fill, a fold. A text means the item is
     /// refused and nothing is read from it. The refusal is reported through
     /// <see cref="Failed"/> like any failed read: for a member, an element of a
@@ -352,70 +351,35 @@ public abstract class Source<TItem> : IUserFailures
             description, typeof(T), SourceValue<TItem>.ReadKind.Try, new ValueRead(read, typeof(T), new ValueArgument<TArgument>(argument)));
     }
 
-    /// <summary>Maps one item. A null item (see <see cref="IsNull"/>) gives <c>default(TTarget)</c>.</summary>
-    /// <param name="item">The item to map.</param>
-    /// <exception cref="InvalidOperationException">The target cannot be built from the source.</exception>
-    public TTarget Map<TTarget>(TItem item) => For<TTarget>()(item);
+    /// <summary>
+    /// One item with this source, for <see cref="Mapper{TTarget}"/>: <c>Mapper&lt;T&gt;.Map(source.Item(item))</c>
+    /// maps it, <c>Mapper&lt;T&gt;.Map(source.Item(item), target)</c> fills an existing target from it, and
+    /// <c>Mapper.Write(source.Item(item), target.To(writer))</c> writes it. A null item (see
+    /// <see cref="IsNull"/>) gives <c>default</c>, and leaves a target that is filled as it is.
+    /// An item of a source registered with <see cref="Mapper.AddSource{TItem}"/> needs none of this.
+    /// </summary>
+    /// <param name="item">The item.</param>
+    public SourceItem<TItem> Item(TItem item) => new(this, item);
 
     /// <summary>
-    /// Sets the members of an existing <paramref name="target"/> from
-    /// <paramref name="item"/>, and returns the target.
+    /// The items with this source, for <see cref="Mapper{TTarget}"/>: <c>Mapper&lt;T&gt;.MapAll(source.Items(items))</c>
+    /// maps every item, <c>Mapper&lt;T&gt;.Stream(source.Items(items))</c> hands each target out as soon as the
+    /// items that belong to it have passed, and <c>Mapper.WriteAll(source.Items(items), target.To(writer))</c>
+    /// writes them as a collection without a name. Where the source <see cref="Folds"/> and the target collects
+    /// from it, items with the same key give one target, in the order the keys first came; streamed, the items of
+    /// one target must come together.
     /// </summary>
-    /// <param name="item">The item to map; a null item (see <see cref="IsNull"/>) leaves the target as it is.</param>
-    /// <param name="target">The object to set.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="target"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">The target is not an object with members, or cannot be filled from the source.</exception>
-    public TTarget Map<TTarget>(TItem item, TTarget target)
-    {
-        if (target is null)
-        {
-            throw new ArgumentNullException(nameof(target));
-        }
-
-        Filling<TTarget>()(item, target);
-        return target;
-    }
-
-    /// <summary>
-    /// Maps every item. Where the source <see cref="Folds"/> and the target
-    /// collects from it, items with the same key give one target, in the order
-    /// the keys first came.
-    /// </summary>
-    /// <param name="items">The items to map.</param>
+    /// <param name="items">The items.</param>
     /// <exception cref="ArgumentNullException"><paramref name="items"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">The target cannot be built from the source.</exception>
-    public List<TTarget> MapAll<TTarget>(IEnumerable<TItem> items)
+    public SourceItems<TItem> Items(IEnumerable<TItem> items)
     {
         ArgumentNullException.ThrowIfNull(items);
-        return Folding<TTarget>() is { } fold ? CollectionMaps.Folded(items, fold) : CollectionMaps.Each(items, For<TTarget>());
-    }
-
-    /// <summary>
-    /// As <see cref="MapAll{TTarget}"/>, handing each target out as soon as the
-    /// items that belong to it have passed. Where the target is folded, the
-    /// items of one target must come together: nothing but the target being
-    /// made is held, and one key for each that was handed out.
-    /// </summary>
-    /// <remarks>
-    /// The method is compiled when this is called; the items are read as the
-    /// result is enumerated. A target is whole when it is handed out. An item
-    /// that cannot be read comes after the target that its key finished.
-    /// </remarks>
-    /// <param name="items">The items to map.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="items"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">
-    /// The target cannot be built from the source; or, when enumerating, the
-    /// items of a folded target do not come together.
-    /// </exception>
-    public IEnumerable<TTarget> Stream<TTarget>(IEnumerable<TItem> items)
-    {
-        ArgumentNullException.ThrowIfNull(items);
-        return Folding<TTarget>() is { } fold ? Streamed(items, fold) : Each(items, For<TTarget>());
+        return new(this, items);
     }
 
     /// <summary>
     /// The compiled method, for callers that map many items in a loop of
-    /// their own. It is the one <see cref="Map{TTarget}(TItem)"/> uses.
+    /// their own. It is the one <c>Mapper&lt;TTarget&gt;.Map(source.Item(item))</c> uses.
     /// </summary>
     /// <exception cref="InvalidOperationException">The target cannot be built from the source.</exception>
     public Func<TItem, TTarget> For<TTarget>()
@@ -446,36 +410,9 @@ public abstract class Source<TItem> : IUserFailures
     }
 
     /// <summary>
-    /// Writes one item to <paramref name="writer"/> through <paramref name="target"/>,
-    /// read by this source. For a source that is not registered; an item
-    /// of a registered source is written by <c>target.Write</c>.
-    /// </summary>
-    /// <param name="item">The item to write.</param>
-    /// <param name="writer">What to write it to.</param>
-    /// <param name="target">How values are written.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="target"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">A value has no put that takes it, or the source does not list its <see cref="Names"/>.</exception>
-    public void Write<TWriter, TName>(TItem item, TWriter writer, Target<TWriter, TName> target) => For(target)(item, writer);
-
-    /// <summary>
-    /// Writes every item to <paramref name="writer"/> through <paramref name="target"/>,
-    /// as a collection without a name, each read by this source.
-    /// </summary>
-    /// <param name="items">The items to write.</param>
-    /// <param name="writer">What to write them to.</param>
-    /// <param name="target">How values are written.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="items"/> or <paramref name="target"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">A value has no put that takes it, or the source does not list its <see cref="Names"/>.</exception>
-    public void WriteAll<TWriter, TName>(IEnumerable<TItem> items, TWriter writer, Target<TWriter, TName> target)
-    {
-        ArgumentNullException.ThrowIfNull(items);
-        target.WriteItems(items, writer, For(target));
-    }
-
-    /// <summary>
     /// The compiled method that writes an item through <paramref name="target"/>,
     /// for callers that write many items in a loop of their own. It is the one
-    /// <see cref="Write{TWriter, TName}"/> uses.
+    /// <c>Mapper.Write(source.Item(item), target.To(writer))</c> uses.
     /// </summary>
     /// <param name="target">How values are written.</param>
     /// <exception cref="ArgumentNullException"><paramref name="target"/> is null.</exception>
@@ -671,52 +608,31 @@ public abstract class Source<TItem> : IUserFailures
         }
     }
 
-    private static IEnumerable<TTarget> Each<TTarget>(IEnumerable<TItem> items, Func<TItem, TTarget> map)
+    /// <summary>Maps one item: what <c>Mapper&lt;TTarget&gt;.Map(source.Item(item))</c> does.</summary>
+    internal TTarget MapItem<TTarget>(TItem item) => For<TTarget>()(item);
+
+    /// <summary>Fills an existing target from one item: what <c>Mapper&lt;TTarget&gt;.Map(source.Item(item), target)</c> does.</summary>
+    internal TTarget FillItem<TTarget>(TItem item, TTarget target)
     {
-        foreach (TItem item in items)
+        if (target is null)
         {
-            yield return map(item);
+            throw new ArgumentNullException(nameof(target));
         }
+
+        Filling<TTarget>()(item, target);
+        return target;
     }
+
+    /// <summary>Maps every item: what <c>Mapper&lt;TTarget&gt;.MapAll(source.Items(items))</c> does.</summary>
+    internal List<TTarget> MapItems<TTarget>(IEnumerable<TItem> items)
+        => Folding<TTarget>() is { } fold ? CollectionMaps.Folded(items, fold) : CollectionMaps.Each(items, For<TTarget>());
 
     /// <summary>
-    /// The targets of a fold as the items come: each is handed out when the
-    /// first item of the next key has been taken, the last when the items end.
+    /// Maps every item as the items come: what <c>Mapper&lt;TTarget&gt;.Stream(source.Items(items))</c> does.
+    /// The method is compiled when this is called; the items are read as the result is enumerated.
     /// </summary>
-    private static IEnumerable<TTarget> Streamed<TTarget>(IEnumerable<TItem> items, CompiledFold<TItem, TTarget> fold)
-    {
-        object[] state = fold.BeginStream();
-        FoldRoots<TTarget> roots = CompiledFold<TItem, TTarget>.Roots(state);
-        Action<TItem, object[]> step = fold.Step;
-        ExceptionDispatchInfo? failure = null;
-
-        foreach (TItem item in items)
-        {
-            try
-            {
-                step(item, state);
-            }
-            catch (Exception error) when (roots.HasFinished)
-            {
-                // The item is bad, but the target that its key finished is whole: it goes out first.
-                failure = ExceptionDispatchInfo.Capture(error);
-            }
-
-            if (roots.TryTake(out TTarget? finished))
-            {
-                yield return finished;
-            }
-
-            // Before another item is read, so that a failure of the read does not take its place.
-            roots.Check();
-            failure?.Throw();
-        }
-
-        if (roots.TakeLast(out TTarget? last))
-        {
-            yield return last;
-        }
-    }
+    internal IEnumerable<TTarget> StreamItems<TTarget>(IEnumerable<TItem> items)
+        => Folding<TTarget>() is { } fold ? Streams.Each(items, null, fold) : Streams.Each(items, For<TTarget>(), null);
 
     private Action<TItem, TTarget> Filling<TTarget>()
     {

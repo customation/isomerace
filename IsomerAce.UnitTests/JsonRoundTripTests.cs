@@ -97,12 +97,12 @@ public sealed class JsonRoundTripTests
 
     private static T RoundTrip<T>(T value)
     {
-        string text = Json.Text(value);
-        T? back = Json.Read<T>(text);
+        string text = Mapper.Write(value, Json.ToText());
+        T? back = Mapper<T>.Map(Json.From(text));
 
         Assert.NotNull(back);
         SameValues(value, back, typeof(T).Name);
-        Assert.Equal(text, Json.Text(back));
+        Assert.Equal(text, Mapper.Write(back, Json.ToText()));
         return back;
     }
 
@@ -236,25 +236,25 @@ public sealed class JsonRoundTripTests
     public void AnObjectWrittenWithACamelCaseTargetIsReadBySourceDefault()
     {
         JsonWritingEqualityTests.Order order = new() { Id = 7, Customer = "Ada", Address = new JsonWritingEqualityTests.Address { City = "London" }, Total = 25.5m };
-        string text = Writing.Web.Text(order);
+        string text = Mapper.Write(order, Json.ToText(Writing.Web));
 
         Assert.StartsWith("{\"id\":7,\"customer\":\"Ada\"", text);
-        SameValues(order, Json.Read<JsonWritingEqualityTests.Order>(text), "Order");
+        SameValues(order, Mapper<JsonWritingEqualityTests.Order>.Map(Json.From(text)), "Order");
     }
 
     [Fact]
-    public void AListOfObjectsComesBackThroughReadAndReadAll()
+    public void AListOfObjectsComesBackThroughMapAndMapAll()
     {
         List<JsonWritingEqualityTests.Order> orders = [.. Enumerable.Range(1, 40).Select(id => new JsonWritingEqualityTests.Order { Id = id, Customer = "c" + id, Total = id / 8m })];
-        string text = Json.TextAll(orders);
+        string text = Mapper.WriteAll(orders, Json.ToText());
 
-        SameValues(orders, Json.Read<List<JsonWritingEqualityTests.Order>>(text), "orders");
-        SameValues(orders, Json.ReadAll<JsonWritingEqualityTests.Order>(text), "orders");
+        SameValues(orders, Mapper<List<JsonWritingEqualityTests.Order>>.Map(Json.From(text)), "orders");
+        SameValues(orders, Mapper<JsonWritingEqualityTests.Order>.MapAll(Json.From(text)), "orders");
 
         using MemoryStream stream = new();
-        Json.WriteAll(orders, stream);
+        Mapper.WriteAll(orders, Json.To(stream));
         stream.Position = 0;
-        SameValues(orders, Json.ReadAll<JsonWritingEqualityTests.Order>(stream).ToList(), "orders");
+        SameValues(orders, Mapper<JsonWritingEqualityTests.Order>.Stream(Json.From(stream)).ToList(), "orders");
     }
 
     [Fact]
@@ -262,10 +262,10 @@ public sealed class JsonRoundTripTests
     {
         const string text = "{\"a\":[1,2.50,\"x\",null,{\"b\":true}],\"c\":{}}";
 
-        JsonElement element = Json.Read<JsonElement>(text);
+        JsonElement element = Mapper<JsonElement>.Map(Json.From(text));
 
-        Assert.Equal(text, Json.Text(element));
-        Assert.Equal(text, Json.Text(Json.Read<object>(text)));
+        Assert.Equal(text, Mapper.Write(element, Json.ToText()));
+        Assert.Equal(text, Mapper.Write(Mapper<object>.Map(Json.From(text)), Json.ToText()));
     }
 
     public sealed class Product
@@ -285,9 +285,9 @@ public sealed class JsonRoundTripTests
         const string text = "[{\"id\":1,\"name\":\"Anvil, large\",\"price\":2.5,\"active\":true},{\"id\":2,\"price\":4}]";
         CsvTarget csv = new();
 
-        Assert.Equal("1,\"Anvil, large\",2.5,true\n", csv.Lines(Json.Read<Product>("{\"id\":1,\"name\":\"Anvil, large\",\"price\":2.5,\"active\":true}")));
-        Assert.Equal("1,\"Anvil, large\",2.5,true\n2,,4,false\n", csv.LinesOfAll(Json.ReadAll<Product>(text)));
-        Assert.Equal("[{\"Id\":1,\"Name\":\"Anvil, large\",\"Price\":2.5,\"Active\":true},{\"Id\":2,\"Name\":null,\"Price\":4,\"Active\":false}]", Json.TextAll(Json.ReadAll<Product>(text)));
+        Assert.Equal("1,\"Anvil, large\",2.5,true\n", csv.Lines(Mapper<Product>.Map(Json.From("{\"id\":1,\"name\":\"Anvil, large\",\"price\":2.5,\"active\":true}"))));
+        Assert.Equal("1,\"Anvil, large\",2.5,true\n2,,4,false\n", csv.LinesOfAll(Mapper<Product>.MapAll(Json.From(text))));
+        Assert.Equal("[{\"Id\":1,\"Name\":\"Anvil, large\",\"Price\":2.5,\"Active\":true},{\"Id\":2,\"Name\":null,\"Price\":4,\"Active\":false}]", Mapper.WriteAll(Mapper<Product>.MapAll(Json.From(text)), Json.ToText()));
     }
 
     [Fact]
@@ -315,13 +315,13 @@ public sealed class JsonRoundTripTests
 
         using (DbDataReader reader = table.CreateDataReader())
         {
-            Json.WriteAll(reader, stream);
+            Mapper.WriteAll(reader, Json.To(stream));
         }
 
-        Assert.Equal(Encoding.UTF8.GetBytes(Json.TextAll(table)), stream.ToArray());
+        Assert.Equal(Encoding.UTF8.GetBytes(Mapper.WriteAll(table, Json.ToText())), stream.ToArray());
 
         stream.Position = 0;
-        List<Product> through = Json.ReadAll<Product>(stream).ToList();
+        List<Product> through = Mapper<Product>.Stream(Json.From(stream)).ToList();
 
         Assert.Equal(50, through.Count);
         SameValues(direct, through, "products");
@@ -345,14 +345,14 @@ public sealed class JsonRoundTripTests
 
         using (DbDataReader reader = table.CreateDataReader())
         {
-            await Json.WriteAllAsync(reader, stream);
+            await Mapper.WriteAllAsync(reader, Json.To(stream));
         }
 
         stream.Position = 0;
 
         List<Product> through = [];
 
-        await foreach (Product product in Json.ReadAllAsync<Product>(stream))
+        await foreach (Product product in Mapper<Product>.StreamAsync(Json.From(stream)))
         {
             through.Add(product);
         }

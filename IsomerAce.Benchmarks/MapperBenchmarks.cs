@@ -96,7 +96,7 @@ public class MapperBenchmarks
 
     [BenchmarkCategory("Flat")]
     [Benchmark(Baseline = true, Description = "Flat: Mapper<,>")]
-    public PersonDto FlatTyped() => Mapper<Person, PersonDto>.Map(_person);
+    public PersonDto FlatTyped() => Mapper<PersonDto>.Map(_person);
 
     [BenchmarkCategory("Flat")]
     [Benchmark(Description = "Flat: Mapper<>")]
@@ -108,7 +108,7 @@ public class MapperBenchmarks
 
     [BenchmarkCategory("Invoice")]
     [Benchmark(Baseline = true, Description = "Invoice: Mapper<,>")]
-    public InvoiceDto InvoiceTyped() => Mapper<Invoice, InvoiceDto>.Map(_invoice);
+    public InvoiceDto InvoiceTyped() => Mapper<InvoiceDto>.Map(_invoice);
 
     [BenchmarkCategory("Invoice")]
     [Benchmark(Description = "Invoice: Mapper<>")]
@@ -116,7 +116,7 @@ public class MapperBenchmarks
 
     [BenchmarkCategory("List1000")]
     [Benchmark(Baseline = true, Description = "List1000: Mapper<,>")]
-    public List<PersonDto> List1000Typed() => Mapper<Person, PersonDto>.MapAll(_people);
+    public List<PersonDto> List1000Typed() => Mapper<PersonDto>.MapAll(_people);
 
     [BenchmarkCategory("List1000")]
     [Benchmark(Description = "List1000: Mapper<>")]
@@ -124,7 +124,7 @@ public class MapperBenchmarks
 
     [BenchmarkCategory("Fill")]
     [Benchmark(Baseline = true, Description = "Fill: Mapper<,>")]
-    public PersonDto FillTyped() => Mapper<Person, PersonDto>.Map(_person, _existing);
+    public PersonDto FillTyped() => Mapper<PersonDto>.Map(_person, _existing);
 
     [BenchmarkCategory("Fill")]
     [Benchmark(Description = "Fill: Mapper<>")]

@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Reflection;
 
 namespace IsomerAce;
@@ -21,14 +22,14 @@ namespace IsomerAce;
 /// <para>
 /// A value is written by the first of these rules that applies. It is
 /// <em>named</em> where it is a value of an object, and an <em>element</em>
-/// where it has no name: the item given to <see cref="Write{TSource}"/>, an
+/// where it has no name: the item given to <see cref="Mapper.Write{TSource, TResult}"/>, an
 /// element of a collection. "A put for T" is <see cref="Put{T}"/> for a named
 /// value and <see cref="PutElement{T}"/> for an element.
 /// </para>
 /// <list type="number">
 /// <item>A put for exactly the value's type, a nullable wrapper removed.</item>
 /// <item>A put that an open <see cref="Put(Func{Type, Delegate?})"/> or <see cref="PutElement(Func{Type, Delegate?})"/> gives for the type: the first registered that gives one. It takes the place of what the engine would do with the type, also for a class or a collection.</item>
-/// <item>A conversion registered with <see cref="MapperConversions"/> from the type to one there is a put for: the first such put in registration order.</item>
+/// <item>A conversion registered with <see cref="Mapper.AddConversion{TFrom, TTo}"/> from the type to one there is a put for: the first such put in registration order.</item>
 /// <item>A value declared as <see cref="object"/> is written as the class it turns out to have, by these rules for that class. <see cref="DBNull"/> is null.</item>
 /// <item>A dictionary with string keys is an object whose values are its entries, each key a name.</item>
 /// <item>A sequence (an array, a list, a set, anything that is an <c>IEnumerable&lt;T&gt;</c>, but not text) is a collection whose elements are written by these rules.</item>
@@ -266,8 +267,8 @@ public abstract class Target<TWriter, TName>
 
     /// <summary>
     /// What begins and ends a collection without a name: what
-    /// <see cref="WriteAll{TSource}"/> writes, a sequence given to
-    /// <see cref="Write{TSource}"/>, a collection in a collection. Without it
+    /// <see cref="Mapper.WriteAll{TSource, TResult}"/> writes, a sequence given to
+    /// <see cref="Mapper.Write{TSource, TResult}"/>, a collection in a collection. Without it
     /// nothing is written around the elements.
     /// </summary>
     /// <param name="begin">Called before the elements.</param>
@@ -314,39 +315,33 @@ public abstract class Target<TWriter, TName>
     // ---- writing ----
 
     /// <summary>
-    /// Writes one item: an object, a dictionary, a single value, a sequence (as
-    /// a collection), a <see cref="System.Data.DataRow"/>, the row a reader is
-    /// on, or an item of a registered source. An item declared as
-    /// <see cref="object"/> is written as the class it is. A null item is
-    /// <see cref="PutNullElement"/>.
+    /// An output that writes to <paramref name="writer"/>, which stays the caller's: for
+    /// <see cref="Mapper.Write{TSource, TResult}"/>, <see cref="Mapper.WriteAll{TSource, TResult}"/> and
+    /// <see cref="Mapper.WriteAllAsync{TSource, TResult}"/>, which give back the number of items written.
     /// </summary>
-    /// <param name="item">The item to write.</param>
-    /// <param name="writer">What to write it to.</param>
-    /// <exception cref="InvalidOperationException">A value has no put that takes it, or a source does not know its values before an item is read.</exception>
-    public void Write<TSource>(TSource item, TWriter writer) => For<TSource>()(item, writer);
-
-    /// <summary>
-    /// Writes every item of a source that holds many, as a collection without a
-    /// name: a sequence, a <see cref="System.Data.DataTable"/>, its rows, every
-    /// remaining row of a reader. A source declared as <see cref="object"/> is
-    /// written as the class it is.
-    /// </summary>
-    /// <param name="items">The items to write.</param>
-    /// <param name="writer">What to write them to.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="items"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">The source is one item, or a value has no put that takes it.</exception>
-    public void WriteAll<TSource>(TSource items, TWriter writer)
+    /// <remarks>
+    /// <c>Mapper.Write(item, target.To(writer))</c> writes one item: an object, a dictionary, a single
+    /// value, a sequence (as a collection), a <see cref="System.Data.DataRow"/>, the row a reader is on,
+    /// an item of a registered source, or <c>source.Item(item)</c>. An item declared as
+    /// <see cref="object"/> is written as the class it is, and a null item is <see cref="PutNullElement"/>.
+    /// <c>Mapper.WriteAll</c> writes every item of a source that holds many as a collection without a
+    /// name: a sequence, a <see cref="System.Data.DataTable"/>, its rows, every remaining row of a reader,
+    /// <c>source.Items(items)</c>.
+    /// </remarks>
+    /// <param name="writer">What to write to.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="writer"/> is null.</exception>
+    public Output<long> To(TWriter writer)
     {
-        if (items is null)
+        if (writer is null)
         {
-            throw new ArgumentNullException(nameof(items));
+            throw new ArgumentNullException(nameof(writer));
         }
 
-        _table.Many<TSource>()(items, writer);
+        return new TargetOutput<TWriter, TName>(this, writer);
     }
 
     /// <summary>
-    /// The compiled method <see cref="Write{TSource}"/> uses, for a loop of
+    /// The compiled method that writes one <typeparamref name="TSource"/>, for a loop of
     /// one's own. It is the same method each time. For a source whose type
     /// does not say what it holds (a reader, a row) it looks the shape up on
     /// each call; <see cref="For{TSource}(TSource)"/> looks it up once.
@@ -422,21 +417,156 @@ public abstract class Target<TWriter, TName>
     /// <summary>The method for items of a source that is not registered, compiled if it is not yet.</summary>
     /// <param name="source">The source the items are read through, here and in the objects of its own item type.</param>
     internal Action<TItem, TWriter> ForSource<TItem>(Source<TItem> source)
-    {
-        WriteTable<TWriter, TName> table = new(this, (typeof(TItem), () => source.Begin(new CompileScope())));
-        return ((WriterMethod<Action<TItem, TWriter>>)table.Method(typeof(TItem), named: false)).Method!;
-    }
+        => ((WriterMethod<Action<TItem, TWriter>>)TableOf(source).Method(typeof(TItem), named: false)).Method!;
 
-    /// <summary>Every item through <paramref name="write"/>, as a collection without a name.</summary>
-    internal void WriteItems<TItem>(IEnumerable<TItem> items, TWriter writer, Action<TItem, TWriter> write)
+    /// <summary>What is written of the items of a source that is not registered.</summary>
+    internal WritePlan PlanFor<TItem>(Source<TItem> source) => TableOf(source).Method(typeof(TItem), named: false).Plan!;
+
+    /// <summary>A table of its own for a source that is not registered, so that an item inside an item is read through the same source.</summary>
+    private WriteTable<TWriter, TName> TableOf<TItem>(Source<TItem> source) => new(this, (typeof(TItem), () => source.Begin(new CompileScope())));
+
+    /// <summary>Every item through <paramref name="write"/>, as a collection without a name; how many there were.</summary>
+    internal long WriteItems<TItem>(IEnumerable<TItem> items, TWriter writer, Action<TItem, TWriter> write)
     {
-        ((Action<TWriter>?)Writes.Items?.Begin)?.Invoke(writer);
+        _table.BeginItems(writer);
+        long count = 0;
 
         foreach (TItem item in items)
         {
             write(item, writer);
+            count++;
         }
 
-        ((Action<TWriter>?)Writes.Items?.End)?.Invoke(writer);
+        _table.EndItems(writer);
+        return count;
+    }
+
+    /// <summary>Every item of a source that holds many, as a collection without a name; how many there were.</summary>
+    /// <exception cref="ArgumentNullException"><paramref name="items"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">The source is one item, or a value has no put that takes it.</exception>
+    internal long WriteMany<TSource>(TSource items, TWriter writer)
+    {
+        if (items is null)
+        {
+            throw new ArgumentNullException(nameof(items));
+        }
+
+        return _table.Many<TSource>()(items, writer);
+    }
+
+    /// <summary>
+    /// As <see cref="WriteMany{TSource}"/>: the rows of a reader and the items of an asynchronous
+    /// sequence are read without blocking, and they and the elements of a sequence in memory are written
+    /// one at a time, with <paramref name="written"/> after each; anything else (a table, the items of a
+    /// source) is written as <see cref="WriteMany{TSource}"/> writes it.
+    /// </summary>
+    internal Task<long> WriteManyAsync<TSource>(TSource items, TWriter writer, Func<TWriter, CancellationToken, ValueTask> written,
+        CancellationToken cancellationToken)
+    {
+        if (items is null)
+        {
+            throw new ArgumentNullException(nameof(items));
+        }
+
+        if (AsyncWrites<TSource>.Write is { } write)
+        {
+            return write(this, items, writer, written, cancellationToken);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(WriteMany(items, writer));
+    }
+
+    /// <summary>Every remaining row of <paramref name="reader"/>, read without blocking.</summary>
+    private async Task<long> WriteRowsAsync(DbDataReader reader, TWriter writer, Func<TWriter, CancellationToken, ValueTask> written,
+        CancellationToken cancellationToken)
+    {
+        Action<DbDataReader, TWriter> write = For(reader);
+        _table.BeginItems(writer);
+        long count = 0;
+
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            write(reader, writer);
+            count++;
+            await written(writer, cancellationToken).ConfigureAwait(false);
+        }
+
+        _table.EndItems(writer);
+        return count;
+    }
+
+    /// <summary>
+    /// The items of an asynchronous sequence. The method that writes an item is looked up with the first
+    /// item (for a type that says what it holds, before it; for items of a kind, such as rows, the kind's
+    /// method for the call), so an empty sequence is an empty collection whatever its type.
+    /// </summary>
+    private async Task<long> WriteItemsAsync<T>(IAsyncEnumerable<T> items, TWriter writer, Func<TWriter, CancellationToken, ValueTask> written,
+        CancellationToken cancellationToken)
+    {
+        // A type that says what it holds is compiled now, so that one that cannot be written fails before anything is; any other waits for the first item.
+        Action<T, TWriter>? write = TryFor(out Action<T, TWriter>? known) ? known : _table.Session<T>();
+        _table.BeginItems(writer);
+        long count = 0;
+
+        await foreach (T item in items.WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // An object is written as the class it is, so a sequence of them can hold items of any class.
+            write ??= typeof(T) == typeof(object) ? For<T>() : For(item);
+            write(item, writer);
+            count++;
+            await written(writer, cancellationToken).ConfigureAwait(false);
+        }
+
+        _table.EndItems(writer);
+        return count;
+    }
+
+    /// <summary>How a <typeparamref name="TSource"/> is written without blocking: null for one that holds its items in memory.</summary>
+    private static class AsyncWrites<TSource>
+    {
+        public static readonly Func<Target<TWriter, TName>, TSource, TWriter, Func<TWriter, CancellationToken, ValueTask>, CancellationToken, Task<long>>? Write = Find();
+
+        private static Func<Target<TWriter, TName>, TSource, TWriter, Func<TWriter, CancellationToken, ValueTask>, CancellationToken, Task<long>>? Find()
+        {
+            if (typeof(DbDataReader).IsAssignableFrom(typeof(TSource)))
+            {
+                return (target, items, writer, written, cancellationToken)
+                    => target.WriteRowsAsync((DbDataReader)(object)items!, writer, written, cancellationToken);
+            }
+
+            Type? sequence = typeof(TSource).IsGenericType && typeof(TSource).GetGenericTypeDefinition() == typeof(IAsyncEnumerable<>)
+                ? typeof(TSource)
+                : typeof(TSource).GetInterfaces().FirstOrDefault(type => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IAsyncEnumerable<>));
+
+            if (sequence is not null)
+            {
+                return Bind(nameof(Sequence), sequence.GetGenericArguments()[0]);
+            }
+
+            // The elements of a sequence in memory, one at a time, so that what is written can be sent on between them.
+            return Routes.IsSequence(typeof(TSource)) && SourceKinds.Find(typeof(TSource)) is null
+                && CollectionMaps.ElementType(typeof(TSource)) is { } element
+                    ? Bind(nameof(InMemory), element)
+                    : null;
+        }
+
+        private static Func<Target<TWriter, TName>, TSource, TWriter, Func<TWriter, CancellationToken, ValueTask>, CancellationToken, Task<long>> Bind(
+            string method, Type element)
+            => (Func<Target<TWriter, TName>, TSource, TWriter, Func<TWriter, CancellationToken, ValueTask>, CancellationToken, Task<long>>)
+                typeof(AsyncWrites<TSource>).GetMethod(method, BindingFlags.NonPublic | BindingFlags.Static)!
+                    .MakeGenericMethod(element)
+                    .CreateDelegate(typeof(Func<Target<TWriter, TName>, TSource, TWriter, Func<TWriter, CancellationToken, ValueTask>, CancellationToken, Task<long>>));
+
+        private static Task<long> Sequence<T>(Target<TWriter, TName> target, TSource items, TWriter writer,
+            Func<TWriter, CancellationToken, ValueTask> written, CancellationToken cancellationToken)
+            => target.WriteItemsAsync((IAsyncEnumerable<T>)(object)items!, writer, written, cancellationToken);
+
+        private static Task<long> InMemory<T>(Target<TWriter, TName> target, TSource items, TWriter writer,
+            Func<TWriter, CancellationToken, ValueTask> written, CancellationToken cancellationToken)
+            => target.WriteItemsAsync(Streams.Async((IEnumerable<T>)(object)items!, cancellationToken), writer, written, cancellationToken);
     }
 }

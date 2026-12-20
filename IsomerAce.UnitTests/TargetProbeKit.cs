@@ -156,7 +156,7 @@ public sealed class ProbeTarget : Target<StringBuilder, string>
     public string Text<TSource>(TSource item)
     {
         StringBuilder writer = new();
-        Write(item, writer);
+        Mapper.Write(item, To(writer));
         return writer.ToString();
     }
 
@@ -164,7 +164,7 @@ public sealed class ProbeTarget : Target<StringBuilder, string>
     public string TextOfAll<TSource>(TSource items)
     {
         StringBuilder writer = new();
-        WriteAll(items, writer);
+        Mapper.WriteAll(items, To(writer));
         return writer.ToString();
     }
 }
@@ -217,7 +217,7 @@ public sealed class PlainTarget : Target<StringBuilder, string>
     public string Text<TSource>(TSource item)
     {
         StringBuilder writer = new();
-        Write(item, writer);
+        Mapper.Write(item, To(writer));
         return writer.ToString();
     }
 }

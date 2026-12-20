@@ -21,7 +21,7 @@ public sealed class CollectionCopiesDocumentationTests
         Mapper<Draft, Draft>.Configure(map => map.CopyCollections().EmptyCollectionsForNull());
 
         Draft draft = new() { Steps = [new Step { Id = "a" }, new Step { Id = "b" }] };
-        Draft copy = Mapper<Draft, Draft>.Map(draft);
+        Draft copy = Mapper<Draft>.Map(draft);
         // copy.Steps is a new List<Step> with the same Step objects; copy.Tags, null on the original, is an empty list
 
         Assert.NotSame(draft.Steps, copy.Steps);

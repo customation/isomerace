@@ -192,21 +192,21 @@ public sealed class ConstructorDefaultTests
     [Fact]
     public void AnObjectWithoutTheMembersGetsEveryKindOfDeclaredDefault()
     {
-        AssertDeclared(Mapper<Idless, Defaults>.Map(new Idless { Id = 7 }), 7);
+        AssertDeclared(Mapper<Defaults>.Map(new Idless { Id = 7 }), 7);
     }
 
     [Fact]
     public void ADictionaryWithoutTheKeysGetsEveryKindOfDeclaredDefault()
     {
-        AssertDeclared(Mapper<Dictionary<string, object?>, Defaults>.Map(new() { ["Id"] = 7 }), 7);
-        AssertDeclared(Mapper<Dictionary<string, int>, Defaults>.Map(new() { ["Id"] = 7 }), 7);
+        AssertDeclared(Mapper<Defaults>.Map<Dictionary<string, object?>>(new() { ["Id"] = 7 }), 7);
+        AssertDeclared(Mapper<Defaults>.Map<Dictionary<string, int>>(new() { ["Id"] = 7 }), 7);
     }
 
     [Fact]
     public void ASourceOfOnesOwnWithoutTheValuesGetsEveryKindOfDeclaredDefault()
     {
         // Values that are not there when the method is compiled.
-        AssertDeclared(new BagSource("Id").Map<Defaults>(Item(("Id", "7")))!, 7);
+        AssertDeclared(Mapper<Defaults>.Map(new BagSource("Id").Item(Item(("Id", "7"))))!, 7);
 
         // Values that each item may not have: one compiled method serves every item, and each item decides.
         ProbingSource probing = new();
@@ -235,8 +235,8 @@ public sealed class ConstructorDefaultTests
     {
         BagSource source = new("Id", "Number", "Text", "Mood", "Optional", "Tiny", "Stamp");
 
-        Defaults made = source.Map<Defaults>(Item(
-            ("Id", "1"), ("Number", "42"), ("Text", "given"), ("Mood", "Calm"), ("Optional", "Calm"), ("Tiny", "None"), ("Stamp", "2001-02-03")))!;
+        Defaults made = Mapper<Defaults>.Map(source.Item(Item(
+            ("Id", "1"), ("Number", "42"), ("Text", "given"), ("Mood", "Calm"), ("Optional", "Calm"), ("Tiny", "None"), ("Stamp", "2001-02-03"))))!;
 
         Assert.Equal(42, made.Number);
         Assert.Equal("given", made.Text);
@@ -249,7 +249,7 @@ public sealed class ConstructorDefaultTests
         Assert.Equal(5L, made.Big);
         Assert.Equal(12.34m, made.Price);
 
-        Defaults row = Mapper<Dictionary<string, object?>, Defaults>.Map(new() { ["Id"] = 1, ["Number"] = 42, ["Mood"] = Mood.Calm })!;
+        Defaults row = Mapper<Defaults>.Map<Dictionary<string, object?>>(new() { ["Id"] = 1, ["Number"] = 42, ["Mood"] = Mood.Calm })!;
 
         Assert.Equal(42, row.Number);
         Assert.Equal(Mood.Calm, row.Mood);
@@ -292,9 +292,9 @@ public sealed class ConstructorDefaultTests
         table.Rows.Add(5);
 
         Check(Mapper<Attributed>.MapAll(table).Single());
-        Check(Mapper<Dictionary<string, object?>, Attributed>.Map(new(StringComparer.OrdinalIgnoreCase) { ["Id"] = 5 }));
-        Check(new BagSource("Id").Map<Attributed>(Item(("Id", "5")))!);
-        Check(new ProbingSource().Map<Attributed>(Item(("Id", "5")))!);
+        Check(Mapper<Attributed>.Map<Dictionary<string, object?>>(new(StringComparer.OrdinalIgnoreCase) { ["Id"] = 5 }));
+        Check(Mapper<Attributed>.Map(new BagSource("Id").Item(Item(("Id", "5"))))!);
+        Check(Mapper<Attributed>.Map(new ProbingSource().Item(Item(("Id", "5"))))!);
     }
 
     [Fact]
@@ -303,8 +303,8 @@ public sealed class ConstructorDefaultTests
         // The values are found when the method is compiled, and an item does not have them.
         foreach (Plain made in new[]
         {
-            new ProbingSource().Map<Plain>(Item(("Id", "3")))!,
-            Mapper<Dictionary<string, object?>, Plain>.Map(new() { ["Id"] = 3 })!,
+            Mapper<Plain>.Map(new ProbingSource().Item(Item(("Id", "3"))))!,
+            Mapper<Plain>.Map<Dictionary<string, object?>>(new() { ["Id"] = 3 })!,
         })
         {
             Assert.Equal(new Plain(3, null, 0, Mood.Calm, null), made);

@@ -122,7 +122,7 @@ public sealed class JsonReadByDefaultTests
     [Fact]
     public void ThePairOfAnElementAndAClassReadsJson()
     {
-        Order order = Mapper<JsonElement, Order>.Map(Parse("""{"id":5,"customer":"C"}"""))!;
+        Order order = Mapper<Order>.Map<JsonElement>(Parse("""{"id":5,"customer":"C"}"""))!;
 
         Assert.Equal(5, order.Id);
         Assert.Equal("C", order.Customer);
@@ -152,7 +152,7 @@ public sealed class JsonReadByDefaultTests
     {
         try
         {
-            MapperSources.Add(new CountingSource());
+            Mapper.AddSource(new CountingSource());
 
             // A method compiled before keeps the source it was made with, so this is a type nothing else maps.
             Counted counted = Mapper<Counted>.Map(Parse("""{"id":7,"customer":"Ada","other":1}"""))!;
@@ -162,7 +162,7 @@ public sealed class JsonReadByDefaultTests
         }
         finally
         {
-            MapperSources.Add(JsonSource.Default);
+            Mapper.AddSource(JsonSource.Default);
         }
 
         Assert.Equal("Ada", Mapper<Counted2>.Map(Parse("""{"id":7,"customer":"Ada"}"""))!.Customer);
@@ -171,7 +171,7 @@ public sealed class JsonReadByDefaultTests
     [Fact]
     public void TheDefaultSourceIsTheOneRegisteredWithTheMapperToo()
     {
-        MapperSources.Add(JsonSource.Default);
+        Mapper.AddSource(JsonSource.Default);
 
         Order order = Mapper<Order>.Map(Parse("""{"id":4}"""))!;
 

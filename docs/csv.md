@@ -4,36 +4,50 @@
 using IsomerAce.Data;
 
 // A file straight into a table. Nothing is held in memory.
-long rows = connection.BulkInsert("Orders", Csv.Read("orders.csv"));
+long rows = connection.BulkInsert("Orders", Csv.File("orders.csv"));
 
 // The two halves on their own.
-foreach (Order order in Csv.Read<Order>("orders.csv")) { ... }        // a file as objects, one at a time
-long written = connection.BulkInsert("Orders", orders);               // objects into a table
-long copied = target.BulkInsert("Orders", source.ExecuteReader(sql)); // one database into another
+foreach (Order order in Mapper<Order>.Stream(Csv.File("orders.csv"))) { ... }   // a file as objects, one at a time
+long written = connection.BulkInsert("Orders", orders);                         // objects into a table
+long copied = target.BulkInsert("Orders", source.ExecuteReader(sql));           // one database into another
 ```
 
-Each has an `Async` form: `Csv.ReadAsync<T>` gives an `IAsyncEnumerable<T>`,
-and `BulkInsertAsync` takes a cancellation token.
+Each has an `Async` form: `Mapper<T>.StreamAsync(Csv.File(path))` gives an
+`IAsyncEnumerable<T>`, and `BulkInsertAsync` takes a cancellation token.
 
 ## Reading a CSV file
 
-`Csv.Read(path)` or `Csv.Read(stream)` gives a `CsvReader`, which is a
-`DbDataReader`: forward only, one row at a time, with the column names from
-the header. Anything that takes a reader takes it: `BulkInsert`,
-`Mapper<T>.MapAll`, your own loop.
+A CSV file is data that you hand to `Mapper<T>`: `Csv.File(path)` is the
+file, and `Csv.From(stream)` a stream of CSV, such as a request body. Neither
+reads anything until the mapper does.
 
-`Csv.Read<T>(path)` gives one `T` per row, through the same compiled mappers
-as a query: classes, records, structs, nullable and enum members, columns
-matched to members by name. The file is opened when the loop starts and
-closed when it ends or is left. `Csv.ReadAsync<T>` never reads the stream
-synchronously, header included, so it can read a request body.
+| | |
+|---|---|
+| `Mapper<T>.Stream(Csv.File(path))` | One `T` per row, handed out as the file is read. |
+| `Mapper<T>.MapAll(Csv.File(path))` | A `List<T>` of the whole file. |
+| `Mapper<T>.StreamAsync(Csv.From(stream), ct)` | The same without blocking. |
+| `Mapper<T>.Map(Csv.File(path))` | The first row, or the default of `T` for a file without rows. |
+| `Csv.File(path).Open()` | A `CsvReader`, for the caller who wants the reader itself. |
+
+Rows go through the same compiled mappers as a query: classes, records,
+structs, nullable and enum members, columns matched to members by name. A file
+is opened when the read starts and closed when it ends or is left, also when
+mapping throws. A stream you pass is closed with it, unless it is given as
+`Csv.From(stream, leaveOpen: true)`. `StreamAsync` and `MapAllAsync` never read
+the stream synchronously, header included, so they can read a request body.
+
+`Csv.File(path).Open()` and `Csv.From(stream).Open()` (and `OpenAsync`) give a
+`CsvReader`, which is a `DbDataReader`: forward only, one row at a time, with
+the column names from the header. Anything that takes a reader takes it:
+`BulkInsert`, `Mapper<T>.MapAll`, your own loop. The reader is yours to dispose.
 
 A file that is a join (an order on each of its lines) is folded as it is read
-when `T` has a collection member: each order is handed out when the rows of
-the next one begin. The rows of one order must come together; see
-[Folding as the rows come](folding.md#folding-as-the-rows-come).
-`Mapper<Order>.MapAll(Csv.Read(path))` reads the whole file first and takes
-the rows in any order.
+by `Stream` when `T` has a collection member: each order is handed out when the
+rows of the next one begin. The rows of one order must come together, and one
+key is kept for each order handed out, so that one whose rows come apart is
+found; see [Folding as the rows come](folding.md#folding-as-the-rows-come).
+`Mapper<Order>.MapAll(Csv.File(path))` reads the whole file first and takes the
+rows in any order.
 
 The file is read as bytes into one buffer and split where it lies. A field
 becomes a string only when a string is asked for: an `int` member or an
@@ -75,13 +89,14 @@ them.
 
 A value that cannot be read is an error that names the line, the column and
 the text. A conversion of your own from `string`, registered with
-`MapperConversions.Add`, is used in place of the built-in reading for that
+`Mapper.AddConversion`, is used in place of the built-in reading for that
 type.
 
 ## Bulk insert
 
 `BulkInsert(table, rows)` writes every row and returns how many. The rows are
-a reader (a CSV file, another query) or any sequence of objects.
+a CSV file (`Csv.File(path)`, `Csv.From(stream)`, opened and closed by the
+call), a reader (another query) or any sequence of objects.
 
 - **Columns go by name**, as members do: ignoring case, and failing that
   ignoring underscores, so `order_id` goes to `OrderId`. The order of the

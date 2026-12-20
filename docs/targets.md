@@ -33,8 +33,7 @@ public abstract class Target<TWriter, TName>
     protected virtual bool Includes(MemberInfo member);
     protected virtual TName NameOf(MemberInfo member, string name);
 
-    public void Write<TSource>(TSource item, TWriter writer);
-    public void WriteAll<TSource>(TSource items, TWriter writer);
+    public Output<long> To(TWriter writer);
     public Action<TSource, TWriter> For<TSource>();
     public Action<TSource, TWriter> For<TSource>(TSource sample);
     public bool TryFor<TSource>(out Action<TSource, TWriter>? write);
@@ -48,7 +47,10 @@ public abstract class Target<TWriter, TName>
 The `protected` methods that register say what the target can write. Call them
 in the constructor. The two `virtual` ones say which members are written and
 under what name; override them where the target has attributes of its own to
-honour (see [Members](#members)). The rest writes.
+honour (see [Members](#members)). `To(writer)` is the rest: it makes the
+output that `Mapper.Write` and `Mapper.WriteAll` write to, over a writer that
+stays yours (see [Writing](#writing)); `For` gives the compiled method, for
+a loop of your own.
 
 ## A JSON target
 
@@ -123,7 +125,7 @@ using MemoryStream stream = new();
 
 using (Utf8JsonWriter writer = new(stream))
 {
-    json.Write(order, writer);
+    Mapper.Write(order, json.To(writer));
 }
 
 string text = Encoding.UTF8.GetString(stream.ToArray());
@@ -136,22 +138,41 @@ and two lines, `text` is:
 {"Id":7,"Customer":"Ada","Address":{"City":"London","Street":"Main St"},"Total":25.5,"Placed":null,"Lines":[{"Product":"Anvil","Quantity":2},{"Product":"Rope","Quantity":1}]}
 ```
 
-`Write` takes the item first and the writer second, as `Source<TItem>.Map(item,
-target)` takes the source first. The same target writes a list of orders:
-`json.WriteAll(orders, writer)` gives an array of such objects.
+`Mapper.Write` takes the item first and the output second, as `Mapper<T>.Map`
+takes what it reads first. `json.To(writer)` is the output: this target, writing
+to this writer, and it gives back how many items were written. The same target
+writes a list of orders: `Mapper.WriteAll(orders, json.To(writer))` gives an
+array of such objects.
+
+## Writing
+
+`Mapper` writes, and a target says how. Each call is an item or items, and an
+output:
+
+| | |
+|---|---|
+| `Mapper.Write(item, output)` | One item: an object, a dictionary, a single value, a sequence as a collection, a row, a source's item. |
+| `Mapper.WriteAll(items, output)` | Every item of a list, a table, a reader or a sequence, as a collection without a name. |
+| `Mapper.WriteAllAsync(items, output, cancellationToken)` | The same for a `DbDataReader` and an `IAsyncEnumerable<T>`, reading without blocking. |
+
+`target.To(writer)` gives the output for a writer that you own: it is left as
+it is, and the call gives back the number of items written. The library's JSON
+outputs (`Json.ToText()`, `Json.To(stream)`) make the writer themselves and
+give back the text or the count; see [JSON](json.md#writing). Your own output is
+[below](#an-output-of-your-own).
 
 ## Two contexts
 
 A value is written **named** where it is a value of an object: a member, a
 column, a key. It is written as an **element** where it has no name: the item
-given to `Write`, an element of a collection. Each registration is for one of
+given to `Mapper.Write`, an element of a collection. Each registration is for one of
 the two.
 
 There are three kinds of thing: a **single value**, an **object** (named
-values) and a **collection** (elements). `Write(5, writer)` writes a single
-value as an element. `Write(order, writer)` writes an object as an element.
-`Write(new List<string?> { "a", null }, writer)` writes a collection as an
-element, which with the JSON target above is `["a",null]`.
+values) and a **collection** (elements). `Mapper.Write(5, json.To(writer))` writes
+a single value as an element. `Mapper.Write(order, json.To(writer))` writes an
+object as an element. `Mapper.Write(new List<string?> { "a", null }, json.To(writer))`
+writes a collection as an element, which with the JSON target above is `["a",null]`.
 
 ## What a target registers
 
@@ -191,7 +212,7 @@ PutNullElement(writer => writer.WriteNullValue());
 ```
 
 **`Item(begin, end)`** begins and ends an object without a name: each item
-given to `Write`, each element that is an object. Without it nothing is written
+given to `Mapper.Write`, each element that is an object. Without it nothing is written
 around the values of an item. A CSV line target ends the line here.
 
 ```csharp
@@ -214,7 +235,7 @@ Collection((writer, name) => writer.WriteStartArray(name), writer => writer.Writ
 ```
 
 **`Items(begin, end)`** begins and ends a collection without a name: what
-`WriteAll` writes, a list given to `Write`, a list in a list. Without it
+`Mapper.WriteAll` writes, a list given to `Mapper.Write`, a list in a list. Without it
 nothing is written around the elements.
 
 ```csharp
@@ -245,7 +266,7 @@ is an `int` that may be missing.
 2. **A put an open `Put` or `PutElement` gives for the type** (see
    [Open puts](#open-puts)). It takes the place of what the engine would do with
    the type, also for a class or a collection.
-3. **A conversion registered with `MapperConversions.Add`** from the value's
+3. **A conversion registered with `Mapper.AddConversion`** from the value's
    type to a type the target has a put for: the value is converted, then put.
    Where several puts qualify, the first registered is the one.
 4. **The value is declared as `object`.** It is written as the class it
@@ -318,8 +339,8 @@ public sealed class Ticket
 StringBuilder numbers = new();
 StringBuilder text = new();
 
-new NumbersFirst().Write(new Ticket { Status = Status.Closed }, numbers);   // Status=2;
-new TextFirst().Write(new Ticket { Status = Status.Closed }, text);          // Status='Closed';
+Mapper.Write(new Ticket { Status = Status.Closed }, new NumbersFirst().To(numbers));   // Status=2;
+Mapper.Write(new Ticket { Status = Status.Closed }, new TextFirst().To(text));          // Status='Closed';
 ```
 
 Register `Put<string>` last unless numbers should be text.
@@ -335,9 +356,9 @@ public sealed class Reading
     public Celsius Outside { get; set; }
 }
 
-MapperConversions.Add<Celsius, double>(static celsius => celsius.Degrees);
+Mapper.AddConversion<Celsius, double>(static celsius => celsius.Degrees);
 
-json.Write(new Reading { Outside = new Celsius(21.5) }, writer);   // {"Outside":21.5}
+Mapper.Write(new Reading { Outside = new Celsius(21.5) }, json.To(writer));   // {"Outside":21.5}
 ```
 
 A value that no rule takes is an `InvalidOperationException` when the method is
@@ -501,8 +522,8 @@ public sealed class CsvTarget : Target<CsvLine, string>
 CsvTarget csv = new();
 CsvLine line = new();
 
-csv.Write(order, line);
-csv.Write(new Order { Id = 8, Customer = "Smith, J" }, line);
+Mapper.Write(order, csv.To(line));
+Mapper.Write(new Order { Id = 8, Customer = "Smith, J" }, csv.To(line));
 ```
 
 `line.Text` is:
@@ -573,8 +594,8 @@ false)` a member, a member written in the place of its object or a column that
 is missing is left out, and the put is for a dictionary entry whose value is
 null.
 
-A null item given to `Write` is a missing element: `PutNullElement`. A null
-`items` given to `WriteAll` is an `ArgumentNullException`.
+A null item given to `Mapper.Write` is a missing element: `PutNullElement`. A null
+`items` given to `Mapper.WriteAll` is an `ArgumentNullException`.
 
 ## Dictionaries
 
@@ -632,7 +653,7 @@ public sealed class DictionaryTarget : Target<Cursor, string>
 DictionaryTarget dictionaries = new();
 Cursor cursor = new();
 
-dictionaries.Write(order, cursor);
+Mapper.Write(order, dictionaries.To(cursor));
 
 Dictionary<string, object?> values = (Dictionary<string, object?>)cursor.Result!;
 // values["Id"] is 7, values["Address"] is a Dictionary<string, object?>,
@@ -647,8 +668,8 @@ and gives `{"Value":{"Product":"Anvil","Quantity":2}}`, `{"Value":5}` and
 `{"Value":null}`.
 
 A single item declared as `object` is written as the class it is, also by this
-target: `dictionaries.Write<object>(order, cursor)` makes the same dictionary
-as `Write(order, cursor)`.
+target: `Mapper.Write((object)order, dictionaries.To(cursor))` makes the same
+dictionary as `Mapper.Write(order, dictionaries.To(cursor))`.
 
 A `Dictionary<string, int>` member gives an object under the member's name:
 `{"Counts":{"a":1,"b":2}}`.
@@ -672,31 +693,31 @@ A query streamed to JSON, one row at a time, with the JSON target above:
 ```csharp
 using DbDataReader reader = command.ExecuteReader();   // select Id, Name, Price from Item order by Id
 
-json.WriteAll(reader, writer);
+Mapper.WriteAll(reader, json.To(writer));
 ```
 
 ```
 [{"Id":1,"Name":"Anvil","Price":2.5},{"Id":2,"Name":null,"Price":4},{"Id":3,"Name":"Rope","Price":0.5}]
 ```
 
-- **`Write(reader, writer)`** writes the row the reader is on, as one item. It
+- **`Mapper.Write(reader, output)`** writes the row the reader is on, as one item. It
   does not move the reader.
-- **`WriteAll(reader, writer)`** writes every remaining row between `Items`'s
+- **`Mapper.WriteAll(reader, output)`** writes every remaining row between `Items`'s
   begin and end. For a reader with several results, the next result is
   written by the next call, after `NextResult()`; each may have its own shape.
 - **A `DataRow`** is one item. **A `DataTable`** and **a `DataRowCollection`**
-  are many: `WriteAll(table, writer)`. A table with no rows is an empty
+  are many: `Mapper.WriteAll(table, output)`. A table with no rows is an empty
   collection.
 - **A list or array of rows or records**, and any `IEnumerable<T>` of them, is
   many items. Rows of different tables may be mixed in one list; each is
   written as its table is.
-- **A CSV file**: `Csv.Read` gives a reader whose fields are text. A field
+- **A CSV file**: `Csv.File(path).Open()` gives a reader whose fields are text. A field
   that is empty is null.
 
 ```csharp
-using CsvReader csv = Csv.Read("items.csv");   // Id,Name / 1,Anvil / 2,
+using CsvReader csv = Csv.File("items.csv").Open();   // Id,Name / 1,Anvil / 2,
 
-json.WriteAll(csv, writer);   // [{"Id":"1","Name":"Anvil"},{"Id":"2","Name":null}]
+Mapper.WriteAll(csv, json.To(writer));   // [{"Id":"1","Name":"Anvil"},{"Id":"2","Name":null}]
 ```
 
 A reader on one result is fast through the same loop as any other source. For
@@ -719,7 +740,7 @@ writer.WriteEndArray();
 target has no way to write at all (a list in a target without `Collection`) is
 left out and listed by `Unwritten(reader)`.
 
-`Write` of a table, or `WriteAll` of a single row or reader of one row, is an
+`Mapper.Write` of a table, or `Mapper.WriteAll` of a single row or reader of one row, is an
 `InvalidOperationException` that says which to use: "A DataTable holds many
 items. Use WriteAll." and "A DataRow is one item. Use Write."
 
@@ -739,15 +760,15 @@ before any item is read. Without them the engine says so:
 the line's fields are not known before an item is read, so JsonTarget cannot write them. Give the source its Names.
 ```
 
-Where the source is not registered, three members of `Source<TItem>` take the
-target:
+Where the source is not registered, `Item` and `Items` of `Source<TItem>` wrap
+what you hold so that the output can be written from it:
 
 ```csharp
 NamedLineSource people = new(new Field("Id", 0, 4), new Field("Name", 4, 12), new Field("Born", 16, 10), new Field("Score", 26, 8));
 string ada = "42  Ada         1815-12-10123.5   ";
 
-people.Write(ada, writer, json);                 // {"Id":"42","Name":"Ada","Born":"1815-12-10","Score":"123.5"}
-people.WriteAll(new[] { ada, ada }, line, csv);  // two lines: 42,Ada,1815-12-10,123.5
+Mapper.Write(people.Item(ada), json.To(writer));                 // {"Id":"42","Name":"Ada","Born":"1815-12-10","Score":"123.5"}
+Mapper.WriteAll(people.Items([ada, ada]), csv.To(line));         // two lines: 42,Ada,1815-12-10,123.5
 Action<string, Utf8JsonWriter> write = people.For(json);
 ```
 
@@ -756,7 +777,7 @@ The values are what the source reads: this source reads text, so the JSON has
 numbers as strings. A source that reads an `int` has a number. The method is
 kept in the source instance, for each target.
 
-A source that is registered with `MapperSources.Add` is reached through the
+A source that is registered with `Mapper.AddSource` is reached through the
 target, like any other type:
 
 ```csharp
@@ -779,9 +800,9 @@ public sealed class BadgeSource : Source<Badge>
     };
 }
 
-MapperSources.Add(new BadgeSource());
+Mapper.AddSource(new BadgeSource());
 
-json.Write(new Badge(3, "Visitor"), writer);   // {"Id":3,"Label":"Visitor"}
+Mapper.Write(new Badge(3, "Visitor"), json.To(writer));   // {"Id":3,"Label":"Visitor"}
 ```
 
 A badge that is a member of another object is written by its source too, under
@@ -796,9 +817,78 @@ A read that fails is reported as for mapping, through the source's `Failed`.
 The description says what was being written: `Field 'Boom' could not be written
 as 'Boom'`.
 
+## An output of your own
+
+`target.To(writer)` writes to a writer you made. An output of your own makes
+the writer itself, and gives back what it finished with: text, a file, a
+response. It derives from `Output<TWriter, TName, TResult>`, made with the
+target that writes, and has two members to override:
+
+```csharp
+public abstract class Output<TWriter, TName, TResult> : Output<TResult>
+{
+    protected Output(Target<TWriter, TName> target);
+
+    protected abstract TResult Write(Writable<TWriter> items);
+    protected abstract Task<TResult> WriteAsync(Writable<TWriter> items, CancellationToken cancellationToken);
+    protected virtual ValueTask Written(TWriter writer, CancellationToken cancellationToken);
+}
+```
+
+`Mapper.Write` and `Mapper.WriteAll` call `Write`, and `Mapper.WriteAllAsync`
+calls `WriteAsync`. Each makes or takes a writer, has the items written to it
+with `items.WriteTo(writer)` (or `items.WriteToAsync(writer, cancellationToken)`),
+finishes, and returns the result. The output does not see the type of the items:
+the engine has already chosen the method of the target that writes them, and
+`Writable<TWriter>` is what carries it. With the CSV target above, an output
+that gives the lines as text:
+
+```csharp
+public sealed class CsvText(CsvTarget target) : Output<CsvLine, string, string>(target)
+{
+    protected override string Write(Writable<CsvLine> items)
+    {
+        CsvLine line = new();
+        items.WriteTo(line);
+        return line.Text.ToString();
+    }
+
+    protected override async Task<string> WriteAsync(Writable<CsvLine> items, CancellationToken cancellationToken)
+    {
+        CsvLine line = new();
+        await items.WriteToAsync(line, cancellationToken);
+        return line.Text.ToString();
+    }
+}
+
+CsvText output = new(new CsvTarget());
+
+string one = Mapper.Write(order, output);          // "7,Ada,London,Main St,25.5,\n"
+string many = Mapper.WriteAll(orders, output);     // a line for each order
+string awaited = await Mapper.WriteAllAsync(reader, output, cancellationToken);
+```
+
+- **One output serves every call, on any thread**, as long as it keeps nothing of
+  a call in its own fields: the writer made inside `Write` is the call's own.
+  Make the output once and keep it.
+- **A `Writable` is valid for the call that was handed it.** The engine uses
+  it again for the next call on the thread, so do not keep it, and do not
+  hand it to another thread.
+- **`WriteToAsync` reads a reader or an async sequence without blocking** and
+  calls `Written(writer, cancellationToken)` after each item, so that an output
+  that sends on what it holds (the JSON stream output does, at about 16 KB) can
+  keep memory flat. The default does nothing. The elements of a list, an array
+  or another sequence in memory get the same call after each; a table or the
+  items of a source are written as `WriteTo` writes them.
+- **A failure** leaves the writer to the output: clear it away in `Write`
+  before the exception goes on.
+
+The JSON outputs are written this way, on this public contract:
+`Json.ToText()`, `Json.ToUtf8()`, `Json.To(stream)` and `Json.To(bufferWriter)`.
+
 ## For a loop of your own
 
-`Write` looks the method up in the target on each call. For a loop, ask for it
+`Mapper.Write` looks the method up in the target on each call. For a loop, ask for it
 once:
 
 ```csharp
@@ -814,7 +904,7 @@ foreach (Order order in orders)
 writer.WriteEndArray();
 ```
 
-`For<Order>()` gives the same delegate each time. It writes what `Write`
+`For<Order>()` gives the same delegate each time. It writes what `Mapper.Write`
 writes. For a type that does not say what it holds (a reader, a row) `For<T>()`
 looks the shape up on each call; `For(sample)` looks it up once.
 
@@ -856,7 +946,7 @@ source without `Names`, a table, which is many items).
   each write).
 - **`Includes`, `NameOf` and the open puts cost nothing when a value is
   written.** They are asked while a method is compiled; a target that overrides
-  or registers none of them compiles and runs the same code as before.
+  or registers none of them compiles and runs the same code as one that has no such member.
 - **A list or an array is walked without an enumerator**; any other sequence by
   its own enumerator.
 - **Compiling takes a lock** in the target, once for each type, and is safe
@@ -898,9 +988,9 @@ source without `Names`, a table, which is many items).
   lead back to it (the message about a cycle, or the writer's own limit on
   depth) or raise an error of their own. A relative `Uri` fails because it has
   no `AbsolutePath`. Register a conversion to text for the type
-  (`MapperConversions.Add`, rule 3) where such a member is wanted.
-- **No async form** in `Target` itself (the JSON target has `WriteAllAsync`
-  of its own), and no writer of CSV of the library's own: a target of your own
-  writes it.
+  (`Mapper.AddConversion`, rule 3) where such a member is wanted.
+- **No async form** in `Target` itself: `Mapper.WriteAllAsync` is asynchronous
+  for a reader or an async sequence where the output is (`Json.To(stream)` is),
+  and no writer of CSV of the library's own: a target of your own writes it.
 
 [Back to the README](../README.md)

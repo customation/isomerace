@@ -67,7 +67,7 @@ public sealed class SourceItemSequenceTests
     {
         RunSource source = new(form);
 
-        Lists lists = source.Map<Lists>(Record(("list", Ints(1, 2, 3)), ("array", Ints(4, 5)), ("set", Ints(6, 6, 7))))!;
+        Lists lists = Mapper<Lists>.Map(source.Item(Record(("list", Ints(1, 2, 3)), ("array", Ints(4, 5)), ("set", Ints(6, 6, 7)))))!;
 
         Assert.Equal([1, 2, 3], lists.List);
         Assert.Equal([4, 5], lists.Array!);
@@ -78,7 +78,7 @@ public sealed class SourceItemSequenceTests
     [MemberData(nameof(Forms))]
     public void AnEmptySequenceGivesAnEmptyCollection(SequenceKind form)
     {
-        Lists lists = new RunSource(form).Map<Lists>(Record(("list", Ints()), ("array", Ints()), ("set", Ints())))!;
+        Lists lists = Mapper<Lists>.Map(new RunSource(form).Item(Record(("list", Ints()), ("array", Ints()), ("set", Ints()))))!;
 
         Assert.Empty(lists.List!);
         Assert.Empty(lists.Array!);
@@ -89,7 +89,7 @@ public sealed class SourceItemSequenceTests
     [MemberData(nameof(Forms))]
     public void ASequenceWantedAsAnInterfaceIsBuiltAsAList(SequenceKind form)
     {
-        Lists lists = new RunSource(form).Map<Lists>(Record(("sequence", Ints(1, 2))))!;
+        Lists lists = Mapper<Lists>.Map(new RunSource(form).Item(Record(("sequence", Ints(1, 2)))))!;
 
         Assert.Equal([1, 2], lists.Sequence);
     }
@@ -98,8 +98,8 @@ public sealed class SourceItemSequenceTests
     [MemberData(nameof(Forms))]
     public void AListOfObjectsIsBuiltFromAStructSequence(SequenceKind form)
     {
-        Lists lists = new RunSource(form).Map<Lists>(Record(("nodes", Cell.List(
-            Record(("name", Cell.Text("a"))), Cell.Null, Record(("name", Cell.Text("b")))))))!;
+        Lists lists = Mapper<Lists>.Map(new RunSource(form).Item(Record(("nodes", Cell.List(
+            Record(("name", Cell.Text("a"))), Cell.Null, Record(("name", Cell.Text("b"))))))))!;
 
         Assert.Equal(["a", null, "b"], lists.Nodes!.Select(node => node?.Name));
     }
@@ -110,18 +110,18 @@ public sealed class SourceItemSequenceTests
     {
         RunSource source = new(form);
 
-        Assert.Equal([1, 2], source.Map<List<int>>(Ints(1, 2)));
-        Assert.Equal([3], source.Map<int[]>(Ints(3)));
-        Assert.Equal([1, 2], source.MapAll<List<int>>([Ints(1), Ints(2)]).Select(list => list[0]));
+        Assert.Equal([1, 2], Mapper<List<int>>.Map(source.Item(Ints(1, 2))));
+        Assert.Equal([3], Mapper<int[]>.Map(source.Item(Ints(3))));
+        Assert.Equal([1, 2], Mapper<List<int>>.MapAll(source.Items([Ints(1), Ints(2)])).Select(list => list[0]));
     }
 
     [Theory]
     [MemberData(nameof(Forms))]
     public void ADictionaryIsBuiltFromAStructSequenceOfEntries(SequenceKind form)
     {
-        Lists lists = new RunSource(form).Map<Lists>(Record(
+        Lists lists = Mapper<Lists>.Map(new RunSource(form).Item(Record(
             ("counts", Record(("a", Cell.Number(1)), ("b", Cell.Number(2)), ("a", Cell.Number(3)))),
-            ("nodes2", Record(("n", Record(("name", Cell.Text("x"))))))))!;
+            ("nodes2", Record(("n", Record(("name", Cell.Text("x")))))))))!;
 
         Assert.Equal(new Dictionary<string, int> { ["a"] = 3, ["b"] = 2 }, lists.Counts);
         Assert.Equal("x", lists.Nodes2!["n"]!.Name);
@@ -131,7 +131,7 @@ public sealed class SourceItemSequenceTests
     [MemberData(nameof(Forms))]
     public void ASequenceThatTheConversionFailsToMakeIsAMemberFailure(SequenceKind form)
     {
-        DataException failure = Assert.Throws<DataException>(() => new RunSource(form).Map<Lists>(Record(("list", Cell.Number(1)))));
+        DataException failure = Assert.Throws<DataException>(() => Mapper<Lists>.Map(new RunSource(form).Item(Record(("list", Cell.Number(1))))));
 
         Assert.Contains("Property 'list' could not be read into Lists.List", failure.Message);
         Assert.Contains("A list is wanted, and this is a Number.", failure.Message);
@@ -145,9 +145,9 @@ public sealed class SourceItemSequenceTests
     {
         Cell items = Cell.List(Cell.Number(1), Cell.Number(2), Cell.Text("x"));
 
-        DataException list = Assert.Throws<DataException>(() => new RunSource(form).Map<Lists>(Record(("list", items))));
-        DataException array = Assert.Throws<DataException>(() => new RunSource(form).Map<Lists>(Record(("array", items))));
-        DataException set = Assert.Throws<DataException>(() => new RunSource(form).Map<Lists>(Record(("set", items))));
+        DataException list = Assert.Throws<DataException>(() => Mapper<Lists>.Map(new RunSource(form).Item(Record(("list", items)))));
+        DataException array = Assert.Throws<DataException>(() => Mapper<Lists>.Map(new RunSource(form).Item(Record(("array", items)))));
+        DataException set = Assert.Throws<DataException>(() => Mapper<Lists>.Map(new RunSource(form).Item(Record(("set", items)))));
 
         foreach (DataException failure in new[] { list, array, set })
         {
@@ -160,7 +160,7 @@ public sealed class SourceItemSequenceTests
     public void AFailingEntryIsNamedByItsKey(SequenceKind form)
     {
         DataException failure = Assert.Throws<DataException>(
-            () => new RunSource(form).Map<Lists>(Record(("counts", Record(("a", Cell.Number(1)), ("b", Cell.Text("x")))))));
+            () => Mapper<Lists>.Map(new RunSource(form).Item(Record(("counts", Record(("a", Cell.Number(1)), ("b", Cell.Text("x"))))))));
 
         Assert.Contains("The entry 'b' could not be read as Int32: A number is wanted, and this is a Text.", failure.Message);
     }
@@ -173,9 +173,9 @@ public sealed class SourceItemSequenceTests
         RunSource source = new(form, counts);
         Cell items = Ints(1, 2, 3, 4);
 
-        DataException list = Assert.Throws<DataException>(() => source.Map<Lists>(Record(("list", items))));
-        DataException array = Assert.Throws<DataException>(() => source.Map<Lists>(Record(("array", items))));
-        DataException set = Assert.Throws<DataException>(() => source.Map<Lists>(Record(("set", items))));
+        DataException list = Assert.Throws<DataException>(() => Mapper<Lists>.Map(source.Item(Record(("list", items)))));
+        DataException array = Assert.Throws<DataException>(() => Mapper<Lists>.Map(source.Item(Record(("array", items)))));
+        DataException set = Assert.Throws<DataException>(() => Mapper<Lists>.Map(source.Item(Record(("set", items)))));
 
         foreach (DataException failure in new[] { list, array, set })
         {
@@ -194,10 +194,10 @@ public sealed class SourceItemSequenceTests
         Cell entries = Record(("a", Cell.Number(1)), ("b", Cell.Number(2)));
 
         SequenceCounts later = new() { FailAt = 1 };
-        DataException afterOne = Assert.Throws<DataException>(() => new RunSource(form, later).Map<Lists>(Record(("counts", entries))));
+        DataException afterOne = Assert.Throws<DataException>(() => Mapper<Lists>.Map(new RunSource(form, later).Item(Record(("counts", entries)))));
 
         SequenceCounts first = new() { FailAt = 0 };
-        DataException none = Assert.Throws<DataException>(() => new RunSource(form, first).Map<Lists>(Record(("counts", entries))));
+        DataException none = Assert.Throws<DataException>(() => Mapper<Lists>.Map(new RunSource(form, first).Item(Record(("counts", entries)))));
 
         Assert.Contains("The entry 'a' could not be read as Int32: ", afterOne.Message);
         Assert.Contains("The entries could not be read: ", none.Message);
@@ -212,13 +212,13 @@ public sealed class SourceItemSequenceTests
         SequenceCounts counts = new();
         RunSource source = new(form, counts);
 
-        source.Map<Lists>(Record(("list", Ints(1, 2)), ("array", Ints(3)), ("set", Ints(4)), ("counts", Record(("a", Cell.Number(1))))));
+        Mapper<Lists>.Map(source.Item(Record(("list", Ints(1, 2)), ("array", Ints(3)), ("set", Ints(4)), ("counts", Record(("a", Cell.Number(1)))))));
 
         Assert.Equal(4, counts.Opened);
         Assert.Equal(4, counts.Disposed);
 
-        Assert.Throws<DataException>(() => source.Map<Lists>(Record(("list", Cell.List(Cell.Number(1), Cell.Text("x"))))));
-        Assert.Throws<DataException>(() => source.Map<Lists>(Record(("counts", Record(("a", Cell.Text("x")))))));
+        Assert.Throws<DataException>(() => Mapper<Lists>.Map(source.Item(Record(("list", Cell.List(Cell.Number(1), Cell.Text("x")))))));
+        Assert.Throws<DataException>(() => Mapper<Lists>.Map(source.Item(Record(("counts", Record(("a", Cell.Text("x"))))))));
 
         Assert.Equal(6, counts.Opened);
         Assert.Equal(6, counts.Disposed);
@@ -231,7 +231,7 @@ public sealed class SourceItemSequenceTests
     {
         HeldSource source = new();
 
-        Lists lists = source.Map<Lists>(Cell.Null)!;
+        Lists lists = Mapper<Lists>.Map(source.Item(Cell.Null))!;
 
         Assert.Equal([5, 6], lists.List);
         Assert.Equal([5, 6], lists.Array!);
@@ -282,8 +282,8 @@ public sealed class SourceItemSequenceTests
     [Fact]
     public void TheFirstRegisteredConversionThatMakesASequenceIsTheSequence()
     {
-        Assert.Equal([1], new OrderedSource(structFirst: true).Map<List<int>>(Cell.Null));
-        Assert.Equal([2], new OrderedSource(structFirst: false).Map<List<int>>(Cell.Null));
+        Assert.Equal([1], Mapper<List<int>>.Map(new OrderedSource(structFirst: true).Item(Cell.Null)));
+        Assert.Equal([2], Mapper<List<int>>.Map(new OrderedSource(structFirst: false).Item(Cell.Null)));
     }
 
     [Fact]
@@ -291,9 +291,9 @@ public sealed class SourceItemSequenceTests
     {
         PlainCellSource source = new();
 
-        Assert.Equal([1, 2], source.Map<List<int>>(Ints(1, 2)));
-        Assert.Equal([1, 2], source.Map<int[]>(Ints(1, 2)));
-        Assert.Equal([1, 2], source.Map<HashSet<int>>(Ints(1, 2))!.Order());
+        Assert.Equal([1, 2], Mapper<List<int>>.Map(source.Item(Ints(1, 2))));
+        Assert.Equal([1, 2], Mapper<int[]>.Map(source.Item(Ints(1, 2))));
+        Assert.Equal([1, 2], Mapper<HashSet<int>>.Map(source.Item(Ints(1, 2)))!.Order());
     }
 
 #if NET

@@ -1,5 +1,3 @@
-using System.Buffers;
-using System.Data.Common;
 using System.Globalization;
 using System.Reflection;
 using System.Text.Encodings.Web;
@@ -31,10 +29,10 @@ namespace IsomerAce.Json;
 /// </para>
 /// <para>
 /// The encoder given to the constructor escapes names, and the values of the
-/// forms that make a writer of their own (<see cref="Text{TSource}"/>,
-/// <see cref="Utf8{TSource}"/> and those that take a stream or a buffer writer).
-/// A writer a caller makes has the encoder of its own options: the names have
-/// been encoded by the target's.
+/// outputs that make a writer of their own (<see cref="Json.ToText"/>,
+/// <see cref="Json.ToUtf8"/> and those that take a stream or a buffer writer).
+/// A writer a caller makes, for <see cref="Target{TWriter, TName}.To"/>, has the
+/// encoder of its own options: the names have been encoded by the target's.
 /// </para>
 /// <para>
 /// The class is not sealed: derive from it and register what the target does
@@ -44,11 +42,12 @@ namespace IsomerAce.Json;
 /// </remarks>
 public class JsonTarget : Target<Utf8JsonWriter, JsonEncodedText>
 {
-    /// <summary>How much a writer holds before <c>WriteAllAsync</c> sends it to the stream.</summary>
-    private const int FlushSize = 16 * 1024;
-
     private readonly JsonWriterOptions _options;
     private readonly JavaScriptEncoder? _encoder;
+
+    /// <summary>The outputs that give text and a new array: one each, made when first wanted, as they keep nothing of a call.</summary>
+    private JsonTextOutput? _text;
+    private JsonUtf8Output? _utf8;
 
     /// <summary>Names as they are, numbers for enums, nulls written, the default encoder.</summary>
     public JsonTarget()
@@ -92,262 +91,14 @@ public class JsonTarget : Target<Utf8JsonWriter, JsonEncodedText>
     /// <summary>The target with camel case names, as <see cref="JsonSerializerDefaults.Web"/> writes them.</summary>
     public static JsonTarget Web { get; } = new(JsonNamingPolicy.CamelCase);
 
-    /// <summary>Writes one item as JSON text.</summary>
-    /// <param name="item">The item to write: an object, a dictionary, a single value, a sequence.</param>
-    /// <returns>The JSON.</returns>
-    /// <exception cref="InvalidOperationException">A value has no put that takes it.</exception>
-    /// <exception cref="ArgumentException">A number is NaN or infinite.</exception>
-    public string Text<TSource>(TSource item)
-    {
-        JsonOutput output = JsonOutput.Rent();
+    /// <summary>The options of the writers the target's outputs make.</summary>
+    internal JsonWriterOptions WriterOptions => _options;
 
-        try
-        {
-            WriteTo(item, output);
-            return output.Text();
-        }
-        finally
-        {
-            output.Return();
-        }
-    }
+    /// <summary>The output of <see cref="Json.ToText"/> for this target.</summary>
+    internal JsonTextOutput TextOutput => _text ??= new JsonTextOutput(this);
 
-    /// <summary>Writes every item of a source that holds many as one JSON array, as text.</summary>
-    /// <param name="items">The items: a sequence, a table, a reader.</param>
-    /// <returns>The JSON.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="items"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">The source is one item, or a value has no put that takes it.</exception>
-    /// <exception cref="ArgumentException">A number is NaN or infinite.</exception>
-    public string TextAll<TSource>(TSource items)
-    {
-        JsonOutput output = JsonOutput.Rent();
-
-        try
-        {
-            WriteAllTo(items, output);
-            return output.Text();
-        }
-        finally
-        {
-            output.Return();
-        }
-    }
-
-    /// <summary>Writes one item as JSON in UTF-8.</summary>
-    /// <param name="item">The item to write.</param>
-    /// <returns>The JSON, in a new array.</returns>
-    /// <exception cref="InvalidOperationException">A value has no put that takes it.</exception>
-    /// <exception cref="ArgumentException">A number is NaN or infinite.</exception>
-    public byte[] Utf8<TSource>(TSource item)
-    {
-        JsonOutput output = JsonOutput.Rent();
-
-        try
-        {
-            WriteTo(item, output);
-            return output.ToArray();
-        }
-        finally
-        {
-            output.Return();
-        }
-    }
-
-    /// <summary>Writes every item of a source that holds many as one JSON array, in UTF-8.</summary>
-    /// <param name="items">The items: a sequence, a table, a reader.</param>
-    /// <returns>The JSON, in a new array.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="items"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">The source is one item, or a value has no put that takes it.</exception>
-    /// <exception cref="ArgumentException">A number is NaN or infinite.</exception>
-    public byte[] Utf8All<TSource>(TSource items)
-    {
-        JsonOutput output = JsonOutput.Rent();
-
-        try
-        {
-            WriteAllTo(items, output);
-            return output.ToArray();
-        }
-        finally
-        {
-            output.Return();
-        }
-    }
-
-    /// <summary>Writes one item as JSON in UTF-8 to a stream. The stream is not closed.</summary>
-    /// <remarks>Completed buffers are sent as the item is written. Buffer space depends on the largest token, not the whole result.</remarks>
-    /// <param name="item">The item to write.</param>
-    /// <param name="utf8">Where the JSON goes.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="utf8"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">A value has no put that takes it.</exception>
-    /// <exception cref="ArgumentException">A number is NaN or infinite.</exception>
-    public void Write<TSource>(TSource item, Stream utf8)
-    {
-        ArgumentNullException.ThrowIfNull(utf8);
-
-        using JsonStreamOutput output = new(utf8);
-        try
-        {
-            WriteTo(item, output);
-            output.Flush();
-        }
-        catch (Exception error)
-        {
-            output.RethrowIfWrapped(error);
-            throw;
-        }
-    }
-
-    /// <summary>Writes every item of a source that holds many as one JSON array in UTF-8 to a stream. The stream is not closed.</summary>
-    /// <remarks>Completed buffers are sent while the source is read. Buffer space depends on the largest token, not the whole result.</remarks>
-    /// <param name="items">The items: a sequence, a table, a reader.</param>
-    /// <param name="utf8">Where the JSON goes.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="items"/> or <paramref name="utf8"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">The source is one item, or a value has no put that takes it.</exception>
-    /// <exception cref="ArgumentException">A number is NaN or infinite.</exception>
-    public void WriteAll<TSource>(TSource items, Stream utf8)
-    {
-        ArgumentNullException.ThrowIfNull(items);
-        ArgumentNullException.ThrowIfNull(utf8);
-
-        using JsonStreamOutput output = new(utf8);
-        try
-        {
-            WriteAllTo(items, output);
-            output.Flush();
-        }
-        catch (Exception error)
-        {
-            output.RethrowIfWrapped(error);
-            throw;
-        }
-    }
-
-    /// <summary>Writes one item as JSON in UTF-8 to a buffer writer.</summary>
-    /// <param name="item">The item to write.</param>
-    /// <param name="utf8">Where the JSON goes.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="utf8"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">A value has no put that takes it.</exception>
-    /// <exception cref="ArgumentException">A number is NaN or infinite.</exception>
-    public void Write<TSource>(TSource item, IBufferWriter<byte> utf8)
-    {
-        ArgumentNullException.ThrowIfNull(utf8);
-        WriteTo(item, utf8);
-    }
-
-    /// <summary>Writes every item of a source that holds many as one JSON array in UTF-8 to a buffer writer.</summary>
-    /// <param name="items">The items: a sequence, a table, a reader.</param>
-    /// <param name="utf8">Where the JSON goes.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="items"/> or <paramref name="utf8"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">The source is one item, or a value has no put that takes it.</exception>
-    /// <exception cref="ArgumentException">A number is NaN or infinite.</exception>
-    public void WriteAll<TSource>(TSource items, IBufferWriter<byte> utf8)
-    {
-        ArgumentNullException.ThrowIfNull(utf8);
-        WriteAllTo(items, utf8);
-    }
-
-    /// <summary>
-    /// Writes every remaining row of a reader to a stream as an array of
-    /// objects. The rows are read without blocking, and what is written is sent
-    /// on whenever it has grown to about 16 KB, so a large result needs memory
-    /// for a part of it. An empty result is <c>[]</c>. The stream and the
-    /// reader are not closed.
-    /// </summary>
-    /// <param name="reader">The reader, on its result before the first row.</param>
-    /// <param name="utf8">Where the JSON goes.</param>
-    /// <param name="cancellation">Stops the writing between rows.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="reader"/> or <paramref name="utf8"/> is null.</exception>
-    /// <exception cref="OperationCanceledException">The writing was cancelled; what has been sent stays in the stream.</exception>
-    /// <exception cref="InvalidOperationException">A value has no put that takes it.</exception>
-    public async Task WriteAllAsync(DbDataReader reader, Stream utf8, CancellationToken cancellation = default)
-    {
-        ArgumentNullException.ThrowIfNull(reader);
-        ArgumentNullException.ThrowIfNull(utf8);
-
-        Action<DbDataReader, Utf8JsonWriter> write = For(reader);
-        Utf8JsonWriter writer = new(utf8, _options);
-
-        try
-        {
-            writer.WriteStartArray();
-
-            while (await reader.ReadAsync(cancellation).ConfigureAwait(false))
-            {
-                cancellation.ThrowIfCancellationRequested();
-                write(reader, writer);
-
-                if (writer.BytesPending >= FlushSize)
-                {
-                    await writer.FlushAsync(cancellation).ConfigureAwait(false);
-                }
-            }
-
-            writer.WriteEndArray();
-            await writer.FlushAsync(cancellation).ConfigureAwait(false);
-        }
-        catch
-        {
-            Abandon(writer);
-            throw;
-        }
-
-        await writer.DisposeAsync().ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// Writes the items of an asynchronous sequence to a stream as an array, as
-    /// <see cref="WriteAllAsync(DbDataReader, Stream, CancellationToken)"/> does
-    /// for a reader: what is written is sent on whenever it has grown to about
-    /// 16 KB. The method that writes an item is looked up with the first item
-    /// (for a type that says what it holds, the item is not looked at), so an
-    /// empty sequence is <c>[]</c> whatever its type. The stream is not closed.
-    /// </summary>
-    /// <typeparam name="T">The type of an item.</typeparam>
-    /// <param name="items">The items, for example the objects of a query that is not buffered.</param>
-    /// <param name="utf8">Where the JSON goes.</param>
-    /// <param name="cancellation">Stops the writing between items.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="items"/> or <paramref name="utf8"/> is null.</exception>
-    /// <exception cref="OperationCanceledException">The writing was cancelled; what has been sent stays in the stream.</exception>
-    /// <exception cref="InvalidOperationException">A value has no put that takes it.</exception>
-    public async Task WriteAllAsync<T>(IAsyncEnumerable<T> items, Stream utf8, CancellationToken cancellation = default)
-    {
-        ArgumentNullException.ThrowIfNull(items);
-        ArgumentNullException.ThrowIfNull(utf8);
-
-        // A type that says what it holds is compiled now, so that one that cannot be written fails before anything is; any other waits for the first item.
-        Action<T, Utf8JsonWriter>? write = TryFor(out Action<T, Utf8JsonWriter>? known) ? known : null;
-        Utf8JsonWriter writer = new(utf8, _options);
-
-        try
-        {
-            writer.WriteStartArray();
-
-            await foreach (T item in items.WithCancellation(cancellation).ConfigureAwait(false))
-            {
-                cancellation.ThrowIfCancellationRequested();
-
-                // An object is written as the class it is, so a sequence of them can hold items of any class.
-                write ??= typeof(T) == typeof(object) ? For<T>() : For(item);
-                write(item, writer);
-
-                if (writer.BytesPending >= FlushSize)
-                {
-                    await writer.FlushAsync(cancellation).ConfigureAwait(false);
-                }
-            }
-
-            writer.WriteEndArray();
-            await writer.FlushAsync(cancellation).ConfigureAwait(false);
-        }
-        catch
-        {
-            Abandon(writer);
-            throw;
-        }
-
-        await writer.DisposeAsync().ConfigureAwait(false);
-    }
+    /// <summary>The output of <see cref="Json.ToUtf8"/> for this target.</summary>
+    internal JsonUtf8Output Utf8Output => _utf8 ??= new JsonUtf8Output(this);
 
     /// <summary>Whether the member is written: not one that <c>[JsonIgnore]</c> leaves out.</summary>
     protected override bool Includes(MemberInfo member) => !JsonAttributes.Ignored(member, reading: false);
@@ -360,7 +111,7 @@ public class JsonTarget : Target<Utf8JsonWriter, JsonEncodedText>
     /// Lets go of a writer after a failure: what it still holds is dropped, not sent on, so that the
     /// failure that is thrown is the one that happened and not one of a stream that is gone.
     /// </summary>
-    private static void Abandon(Utf8JsonWriter writer)
+    internal static void Abandon(Utf8JsonWriter writer)
     {
         try
         {
@@ -406,44 +157,6 @@ public class JsonTarget : Target<Utf8JsonWriter, JsonEncodedText>
         }
 
         return new string(characters);
-    }
-
-    private void WriteTo<TSource>(TSource item, IBufferWriter<byte> utf8)
-    {
-        Utf8JsonWriter writer = new(utf8, _options);
-
-        try
-        {
-            base.Write(item, writer);
-            writer.Flush();
-        }
-        catch
-        {
-            Abandon(writer);
-            throw;
-        }
-
-        writer.Dispose();
-    }
-
-    private void WriteAllTo<TSource>(TSource items, IBufferWriter<byte> utf8)
-    {
-        ArgumentNullException.ThrowIfNull(items);
-
-        Utf8JsonWriter writer = new(utf8, _options);
-
-        try
-        {
-            base.WriteAll(items, writer);
-            writer.Flush();
-        }
-        catch
-        {
-            Abandon(writer);
-            throw;
-        }
-
-        writer.Dispose();
     }
 
     /// <summary>The numbers, and what is a number in text, each named and as an element.</summary>

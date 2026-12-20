@@ -24,8 +24,8 @@ public class CompilationBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        if (Mapper<Source, Result>.Map(new Source { Id = 7 }).Id != 7) throw new InvalidOperationException("Mapping differs.");
-        _ = Mapper<WarmSource, Result>.Compiled;
+        if (Mapper<Result>.Map(new Source { Id = 7 }).Id != 7) throw new InvalidOperationException("Mapping differs.");
+        _ = Mapper<Result>.For<WarmSource>();
         _methods = new Delegate[Callers];
         _phase = new Barrier(Callers + 1);
         _workers = [.. Enumerable.Range(0, Callers).Select(i => new Thread(() =>
@@ -36,7 +36,7 @@ public class CompilationBenchmarks
                 if (_stop) return;
                 try
                 {
-                    _methods[i] = _cold ? Mapper<Source, Result>.Compiled : Mapper<WarmSource, Result>.Compiled;
+                    _methods[i] = _cold ? Mapper<Result>.For<Source>() : Mapper<Result>.For<WarmSource>();
                 }
                 catch (Exception error)
                 {

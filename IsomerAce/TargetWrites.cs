@@ -209,7 +209,7 @@ internal sealed class TargetWrites<TWriter, TName>
 
     /// <summary>
     /// The first put whose type a conversion registered with
-    /// <see cref="MapperConversions"/> makes of <paramref name="type"/>, or null.
+    /// <see cref="Mapper.AddConversion{TFrom, TTo}"/> makes of <paramref name="type"/>, or null.
     /// </summary>
     public PutFunction? Converted(Type type, bool named) => Array.Find(Puts(named), put => Conversions.HasCustom(type, put.Type));
 

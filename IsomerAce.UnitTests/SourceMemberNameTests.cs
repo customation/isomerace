@@ -198,7 +198,7 @@ public sealed class SourceMemberNameTests
     {
         BagSource source = new(["full_name", "Name", "yrs", "Age", "Secret", "City"]);
 
-        Person person = source.Map<Person>(new()
+        Person person = Mapper<Person>.Map(source.Item(new()
         {
             ["full_name"] = "Ada",
             ["Name"] = "wrong",
@@ -206,7 +206,7 @@ public sealed class SourceMemberNameTests
             ["Age"] = "1",
             ["Secret"] = "s",
             ["City"] = "Paris",
-        })!;
+        }))!;
 
         Assert.Equal("Ada", person.Name);
         Assert.Equal(36, person.Age);
@@ -227,7 +227,7 @@ public sealed class SourceMemberNameTests
         BagSource source = new(["full_name", "Secret"]);
         Person person = new() { Name = "before", Secret = "kept" };
 
-        source.Map(new Dictionary<string, string> { ["full_name"] = "Ada", ["Secret"] = "s" }, person);
+        Mapper<Person>.Map(source.Item(new Dictionary<string, string> { ["full_name"] = "Ada", ["Secret"] = "s" }), person);
 
         Assert.Equal("Ada", person.Name);
         Assert.Equal("kept", person.Secret);
@@ -238,7 +238,7 @@ public sealed class SourceMemberNameTests
     {
         BagSource source = new(["full_name", "yrs", "City"]);
 
-        source.Map<Person>(new() { ["full_name"] = "Ada", ["yrs"] = "36", ["City"] = "Paris" });
+        Mapper<Person>.Map(source.Item(new() { ["full_name"] = "Ada", ["yrs"] = "36", ["City"] = "Paris" }));
         int asked = source.Asked.Count;
         Func<Dictionary<string, string>, Person?> map = source.For<Person>();
 
@@ -262,7 +262,7 @@ public sealed class SourceMemberNameTests
     {
         BagSource source = new(["first", "second", "Value"]);
 
-        Assert.Equal("1", source.Map<Aliased>(new() { ["first"] = "1", ["second"] = "2", ["Value"] = "3" })!.Value);
+        Assert.Equal("1", Mapper<Aliased>.Map(source.Item(new() { ["first"] = "1", ["second"] = "2", ["Value"] = "3" }))!.Value);
 
         Assert.Contains(source.Given, given => given.SequenceEqual(["first", "second", "Value"]));
     }
@@ -274,7 +274,7 @@ public sealed class SourceMemberNameTests
             ["alpha", "beta", "Value"],
             names: (member, given) => member.Name == "Value" ? ["beta", "alpha", .. given] : given);
 
-        Assert.Equal("b", source.Map<Aliased>(new() { ["alpha"] = "a", ["beta"] = "b", ["Value"] = "v" })!.Value);
+        Assert.Equal("b", Mapper<Aliased>.Map(source.Item(new() { ["alpha"] = "a", ["beta"] = "b", ["Value"] = "v" }))!.Value);
         Assert.Contains(source.Given, given => given.SequenceEqual(["first", "second", "Value"]));
     }
 
@@ -286,7 +286,7 @@ public sealed class SourceMemberNameTests
             includes: _ => true,
             names: (member, given) => member.Name switch { "City" => [], "Name" => ["full_name"], _ => [.. given] });
 
-        Person person = source.Map<Person>(new() { ["full_name"] = "Ada", ["City"] = "Paris", ["Name"] = "x" })!;
+        Person person = Mapper<Person>.Map(source.Item(new() { ["full_name"] = "Ada", ["City"] = "Paris", ["Name"] = "x" }))!;
 
         Assert.Equal("Ada", person.Name);
         Assert.Null(person.City);
@@ -297,7 +297,7 @@ public sealed class SourceMemberNameTests
     {
         BagSource source = new(["Name", "Age", "Secret", "City"], includes: _ => true, names: (_, given) => given);
 
-        Person person = source.Map<Person>(new() { ["Name"] = "Ada", ["Age"] = "36", ["Secret"] = "s", ["City"] = "Paris" })!;
+        Person person = Mapper<Person>.Map(source.Item(new() { ["Name"] = "Ada", ["Age"] = "36", ["Secret"] = "s", ["City"] = "Paris" }))!;
 
         Assert.Equal(("Ada", 36, "s", "Paris"), (person.Name, person.Age, person.Secret, person.City));
     }
@@ -309,7 +309,7 @@ public sealed class SourceMemberNameTests
     {
         BagSource source = new(["label", "Name", "Sides", "Corners"]);
 
-        Shape shape = source.Map<Shape>(new() { ["label"] = "tri", ["Name"] = "wrong", ["Sides"] = "9", ["Corners"] = "5" })!;
+        Shape shape = Mapper<Shape>.Map(source.Item(new() { ["label"] = "tri", ["Name"] = "wrong", ["Sides"] = "9", ["Corners"] = "5" }))!;
 
         Assert.Equal("tri", shape.Name);
 
@@ -319,7 +319,7 @@ public sealed class SourceMemberNameTests
         Assert.DoesNotContain("Sides", source.Looked);
 
         // The parameter's own name is not tried either: with no label, the name is missing.
-        Assert.Null(source.Map<Shape>(new() { ["Name"] = "x" })!.Name);
+        Assert.Null(Mapper<Shape>.Map(source.Item(new() { ["Name"] = "x" }))!.Name);
     }
 
     [Fact]
@@ -327,7 +327,7 @@ public sealed class SourceMemberNameTests
     {
         BagSource source = new(["Secret", "Other"]);
 
-        InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => source.Map<NeedsSecret>(new() { ["Secret"] = "1" }));
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => Mapper<NeedsSecret>.Map(source.Item(new() { ["Secret"] = "1" })));
 
         Assert.Contains("cannot be built", error.Message);
     }
@@ -337,7 +337,7 @@ public sealed class SourceMemberNameTests
     {
         BagSource source = new(["count"]);
 
-        Assert.Equal(4, source.Map<Counter>(new() { ["count"] = "4" })!.Total);
+        Assert.Equal(4, Mapper<Counter>.Map(source.Item(new() { ["count"] = "4" }))!.Total);
 
         Assert.Contains("count", source.Looked);
         Assert.DoesNotContain(source.Asked, asked => asked.EndsWith(".count", StringComparison.OrdinalIgnoreCase));
@@ -351,7 +351,7 @@ public sealed class SourceMemberNameTests
     {
         BagSource source = new(["Id", "CustomerFull", "CustomerName", "CustomerNote", "ShipFull", "DeliveryFull", "PrivateFull", "PrivateName"]);
 
-        Order order = source.Map<Order>(new()
+        Order order = Mapper<Order>.Map(source.Item(new()
         {
             ["Id"] = "1",
             ["CustomerFull"] = "Ada",
@@ -361,7 +361,7 @@ public sealed class SourceMemberNameTests
             ["DeliveryFull"] = "wrong",
             ["PrivateFull"] = "p",
             ["PrivateName"] = "p",
-        })!;
+        }))!;
 
         Assert.Equal(1, order.Id);
         Assert.Equal("Ada", order.Customer!.Name);
@@ -391,7 +391,7 @@ public sealed class SourceMemberNameTests
             new() { ["No"] = "2", ["Owner"] = "Bob", ["RowsId"] = "12", ["RowsCode"] = "gear", ["ExtraId"] = "3", ["ExtraSku"] = "z", ["Id"] = "98", ["LinesId"] = "7" },
         ];
 
-        foreach (List<Basket> baskets in new[] { source.MapAll<Basket>(rows), [.. source.Stream<Basket>(rows)] })
+        foreach (List<Basket> baskets in new[] { Mapper<Basket>.MapAll(source.Items(rows)), [.. Mapper<Basket>.Stream(source.Items(rows))] })
         {
             Assert.Equal(2, baskets.Count);
             Assert.Equal((1, "Ada"), (baskets[0].Id, baskets[0].Owner));
@@ -410,7 +410,7 @@ public sealed class SourceMemberNameTests
         FoldingBag source = new("Id", "LinesId");
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(
-            () => source.MapAll<Unkeyed>([new() { ["Id"] = "1", ["LinesId"] = "2" }]));
+            () => Mapper<Unkeyed>.MapAll(source.Items([new() { ["Id"] = "1", ["LinesId"] = "2" }])));
 
         Assert.Contains("nothing tells one Unkeyed from another", error.Message);
         Assert.Contains("left out", error.Message);
@@ -423,8 +423,8 @@ public sealed class SourceMemberNameTests
     {
         ListedBag source = new("A", "B");
 
-        Assert.Equal(7, source.Map<int>(new() { ["A"] = "7", ["B"] = "x" }));
-        Assert.Equal((7, "x"), source.Map<(int, string)>(new() { ["A"] = "7", ["B"] = "x" }));
+        Assert.Equal(7, Mapper<int>.Map(source.Item(new() { ["A"] = "7", ["B"] = "x" })));
+        Assert.Equal((7, "x"), Mapper<(int, string)>.Map(source.Item(new() { ["A"] = "7", ["B"] = "x" })));
         Assert.Empty(source.Asked);
     }
 
@@ -438,12 +438,12 @@ public sealed class SourceMemberNameTests
         PlainBag plain = new("a_name", "b_name", "Name", "Id");
         Dictionary<string, string> item = new() { ["a_name"] = "A", ["b_name"] = "B", ["Name"] = "N", ["Id"] = "1" };
 
-        Assert.Equal("A", one.Map<Row>(item)!.Name);
-        Assert.Equal("B", two.Map<Row>(item)!.Name);
-        Assert.Equal("N", plain.Map<Row>(item)!.Name);
-        Assert.Equal("A", one.Map<Row>(item)!.Name);
-        Assert.Equal("B", two.Map<Row>(item)!.Name);
-        Assert.Equal("N", plain.Map<Row>(item)!.Name);
+        Assert.Equal("A", Mapper<Row>.Map(one.Item(item))!.Name);
+        Assert.Equal("B", Mapper<Row>.Map(two.Item(item))!.Name);
+        Assert.Equal("N", Mapper<Row>.Map(plain.Item(item))!.Name);
+        Assert.Equal("A", Mapper<Row>.Map(one.Item(item))!.Name);
+        Assert.Equal("B", Mapper<Row>.Map(two.Item(item))!.Name);
+        Assert.Equal("N", Mapper<Row>.Map(plain.Item(item))!.Name);
 
         Assert.Contains("Name", plain.Looked);
         Assert.DoesNotContain("a_name", plain.Looked);
@@ -454,7 +454,7 @@ public sealed class SourceMemberNameTests
     public void ARowAndAnObjectMappedToTheSameTypeAfterwardsStillUseTheEnginesNames()
     {
         BagSource source = new(["full_name", "yrs", "City"]);
-        source.Map<Person>(new() { ["full_name"] = "Ada", ["yrs"] = "36", ["City"] = "Paris" });
+        Mapper<Person>.Map(source.Item(new() { ["full_name"] = "Ada", ["yrs"] = "36", ["City"] = "Paris" }));
 
         using DataTable table = new();
         table.Columns.Add("Name", typeof(string));
@@ -467,12 +467,12 @@ public sealed class SourceMemberNameTests
 
         Assert.Equal(("row", 5, "kept"), (fromRow.Name, fromRow.Age, fromRow.Secret));
 
-        Person fromDictionary = Mapper<Dictionary<string, object?>, Person>.Map(new() { ["Name"] = "dict", ["Secret"] = "s", ["full_name"] = "no" })!;
+        Person fromDictionary = Mapper<Person>.Map<Dictionary<string, object?>>(new() { ["Name"] = "dict", ["Secret"] = "s", ["full_name"] = "no" })!;
 
         Assert.Equal(("dict", "s"), (fromDictionary.Name, fromDictionary.Secret));
 
         // And the source itself still answers as it did.
-        Assert.Equal("Ada", source.Map<Person>(new() { ["full_name"] = "Ada" })!.Name);
+        Assert.Equal("Ada", Mapper<Person>.Map(source.Item(new() { ["full_name"] = "Ada" }))!.Name);
     }
 
     [Fact]
@@ -480,7 +480,7 @@ public sealed class SourceMemberNameTests
     {
         PlainBag source = new("Name", "Age", "Secret", "City", "full_name");
 
-        Person person = source.Map<Person>(new() { ["Name"] = "Ada", ["Age"] = "36", ["Secret"] = "s", ["City"] = "Paris", ["full_name"] = "no" })!;
+        Person person = Mapper<Person>.Map(source.Item(new() { ["Name"] = "Ada", ["Age"] = "36", ["Secret"] = "s", ["City"] = "Paris", ["full_name"] = "no" }))!;
 
         Assert.Equal(("Ada", 36, "s", "Paris"), (person.Name, person.Age, person.Secret, person.City));
         Assert.DoesNotContain("full_name", source.Looked);

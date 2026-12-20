@@ -92,7 +92,7 @@ public sealed class JsonPostgresTests : IDisposable
         using (NpgsqlCommand command = new(Select, _connection))
         using (NpgsqlDataReader reader = command.ExecuteReader())
         {
-            Json.WriteAll(reader, stream);
+            Mapper.WriteAll(reader, Json.To(stream));
         }
 
         Assert.Equal(SerializedRows(), Encoding.UTF8.GetString(stream.ToArray()));
@@ -109,7 +109,7 @@ public sealed class JsonPostgresTests : IDisposable
         using (NpgsqlCommand command = new(Select, _connection))
         using (NpgsqlDataReader reader = await command.ExecuteReaderAsync())
         {
-            await Json.WriteAllAsync(reader, stream);
+            await Mapper.WriteAllAsync(reader, Json.To(stream));
         }
 
         string text = Encoding.UTF8.GetString(stream.ToArray());
@@ -126,7 +126,7 @@ public sealed class JsonPostgresTests : IDisposable
         using (NpgsqlCommand command = new(Select, _connection))
         using (NpgsqlDataReader reader = command.ExecuteReader())
         {
-            Json.WriteAll(reader, stream);
+            Mapper.WriteAll(reader, Json.To(stream));
         }
 
         Assert.Equal("[]", Encoding.UTF8.GetString(stream.ToArray()));
@@ -136,9 +136,9 @@ public sealed class JsonPostgresTests : IDisposable
     public void AJsonArrayIsStreamedIntoABulkInsert()
     {
         List<Item> items = Items(2_000);
-        using MemoryStream stream = new(Json.Utf8All(items));
+        using MemoryStream stream = new(Mapper.WriteAll(items, Json.ToUtf8()));
 
-        Assert.Equal(items.Count, _connection.BulkInsert("json_sample", Json.ReadAll<Item>(stream)));
+        Assert.Equal(items.Count, _connection.BulkInsert("json_sample", Mapper<Item>.Stream(Json.From(stream))));
 
         List<Stored> rows = [.. _connection.Query<Stored>("select * from json_sample order by id")];
 

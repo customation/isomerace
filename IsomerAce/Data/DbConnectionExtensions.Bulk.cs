@@ -176,6 +176,45 @@ public static partial class DbConnectionExtensions
     }
 
     /// <summary>
+    /// Writes the rows of CSV data to <paramref name="table"/>, and returns the
+    /// number of rows written. The data is opened for the call and closed when it
+    /// returns, also when it fails; the rows are read and written one at a time.
+    /// </summary>
+    /// <remarks>
+    /// As <see cref="BulkInsert(DbConnection, string, DbDataReader, DbTransaction?, int?, bool)"/>,
+    /// with the columns of the file: each field is converted to its table column's type.
+    /// </remarks>
+    /// <param name="connection">The connection to write to. Opened for the call when it is closed.</param>
+    /// <param name="table">
+    /// The table's name as it is written in a query, with its schema and
+    /// quotes where it needs them: <c>dbo.Orders</c>, <c>"Order Lines"</c>.
+    /// It is put into SQL as it is: it must never come from a user's input.
+    /// </param>
+    /// <param name="rows">The CSV data: <c>Csv.File(path)</c> or <c>Csv.From(stream)</c>.</param>
+    /// <param name="transaction">The transaction to write in.</param>
+    /// <param name="commandTimeout">
+    /// Seconds each command may run. SQL Server's bulk copy takes it for the
+    /// whole copy, and has no limit when it is null; PostgreSQL's
+    /// <c>COPY</c> takes it for each read and write on the connection; zero
+    /// is no limit.
+    /// </param>
+    /// <param name="keepIdentity">Whether identity values come from the rows, rather than from the database.</param>
+    /// <exception cref="FormatException">The data breaks the CSV format.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A column of the file has no column in the table, or no column is left to write.
+    /// </exception>
+    /// <exception cref="DataException">
+    /// A value cannot be converted to its table column's type. The message
+    /// names both columns.
+    /// </exception>
+    public static long BulkInsert(this DbConnection connection, string table, CsvInput rows,
+        DbTransaction? transaction = null, int? commandTimeout = null, bool keepIdentity = false)
+    {
+        using CsvReader reader = rows.Open();
+        return BulkInsert(connection, table, reader, transaction, commandTimeout, keepIdentity);
+    }
+
+    /// <summary>
     /// Writes all remaining rows of <paramref name="rows"/> to
     /// <paramref name="table"/>, and returns the number of rows written. The
     /// rows are read and written one at a time; none are held in memory.
@@ -305,6 +344,46 @@ public static partial class DbConnectionExtensions
         await
 #endif
         using ObjectReader<T> reader = new(rows);
+        return await BulkInsertAsync(connection, table, reader, transaction, commandTimeout, keepIdentity, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// As <see cref="BulkInsert(DbConnection, string, CsvInput, DbTransaction?, int?, bool)"/>,
+    /// without blocking: no read of the data is synchronous, the header's included.
+    /// </summary>
+    /// <param name="connection">The connection to write to. Opened for the call when it is closed.</param>
+    /// <param name="table">
+    /// The table's name as it is written in a query, with its schema and
+    /// quotes where it needs them: <c>dbo.Orders</c>, <c>"Order Lines"</c>.
+    /// It is put into SQL as it is: it must never come from a user's input.
+    /// </param>
+    /// <param name="rows">The CSV data: <c>Csv.File(path)</c> or <c>Csv.From(stream)</c>.</param>
+    /// <param name="transaction">The transaction to write in.</param>
+    /// <param name="commandTimeout">
+    /// Seconds each command may run. SQL Server's bulk copy takes it for the
+    /// whole copy, and has no limit when it is null; PostgreSQL's
+    /// <c>COPY</c> takes it for each read and write on the connection; zero
+    /// is no limit.
+    /// </param>
+    /// <param name="keepIdentity">Whether identity values come from the rows, rather than from the database.</param>
+    /// <param name="cancellationToken">
+    /// Cancels the operation. It then fails like any other failed write: no
+    /// rows are kept, except in a transaction without savepoints.
+    /// </param>
+    /// <exception cref="FormatException">The data breaks the CSV format.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A column of the file has no column in the table, or no column is left to write.
+    /// </exception>
+    /// <exception cref="DataException">
+    /// A value cannot be converted to its table column's type. The message
+    /// names both columns.
+    /// </exception>
+    public static async Task<long> BulkInsertAsync(this DbConnection connection, string table, CsvInput rows,
+        DbTransaction? transaction = null, int? commandTimeout = null, bool keepIdentity = false,
+        CancellationToken cancellationToken = default)
+    {
+        await using CsvReader reader = await rows.OpenAsync(cancellationToken).ConfigureAwait(false);
         return await BulkInsertAsync(connection, table, reader, transaction, commandTimeout, keepIdentity, cancellationToken)
             .ConfigureAwait(false);
     }

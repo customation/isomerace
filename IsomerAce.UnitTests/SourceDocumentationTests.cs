@@ -229,7 +229,7 @@ public sealed class SourceDocumentationTests
     {
         LineSource people = new(new("Id", 0, 4), new("Name", 4, 12), new("Born", 16, 10), new("Score", 26, 8));
 
-        Person ada = people.Map<Person>("42  Ada         1815-12-10123.5   ");
+        Person ada = Mapper<Person>.Map(people.Item("42  Ada         1815-12-10123.5   "));
 
         Assert.Equal(42, ada.Id);
         Assert.Equal("Ada", ada.Name);
@@ -242,8 +242,8 @@ public sealed class SourceDocumentationTests
     {
         NamedLineSource people = new(new("Id", 0, 4), new("Name", 4, 12));
 
-        Assert.Equal((42, "Ada"), people.Map<(int, string)>("42  Ada         "));
-        Assert.Equal(42, people.Map<int>("42  Ada         "));
+        Assert.Equal((42, "Ada"), Mapper<(int, string)>.Map(people.Item("42  Ada         ")));
+        Assert.Equal(42, Mapper<int>.Map(people.Item("42  Ada         ")));
     }
 
     [Fact]
@@ -251,7 +251,7 @@ public sealed class SourceDocumentationTests
     {
         LetterSource letters = new();
 
-        Letters result = letters.Map<Letters>("xyz");
+        Letters result = Mapper<Letters>.Map(letters.Item("xyz"));
 
         Assert.Equal(["A", "B", "C"], letters.Log);
         Assert.Equal(("x", "y", "z"), (result.A, result.B, result.C));
@@ -262,7 +262,7 @@ public sealed class SourceDocumentationTests
     {
         JsonSource json = new();
 
-        Person person = json.Map<Person>(JsonDocument.Parse("""{"name":"Ada","age":36,"home":{"city":"London"}}""").RootElement);
+        Person person = Mapper<Person>.Map(json.Item(JsonDocument.Parse("""{"name":"Ada","age":36,"home":{"city":"London"}}""").RootElement));
 
         Assert.Equal("Ada", person.Name);
         Assert.Equal(36, person.Age);
@@ -272,13 +272,13 @@ public sealed class SourceDocumentationTests
     [Fact]
     public void TheRegistrationExampleReadsAnItemThroughItsSourceWhereverItIsMet()
     {
-        MapperSources.Add(new TicketSource());
+        Mapper.AddSource(new TicketSource());
         Ticket ticket = new("hello");
 
         Summary summary = Mapper<Summary>.Map(ticket);
         List<Summary> all = Mapper<Summary>.MapAll(new List<Ticket> { ticket, new("hi") });
         Summary filled = Mapper<Summary>.Map(ticket, new Summary { Text = "old" });
-        Summary byPair = Mapper<Ticket, Summary>.Map(ticket);
+        Summary byPair = Mapper<Summary>.Map(ticket);
 
         Assert.Equal(("hello", 5), (summary.Text, summary.Length));
         Assert.Equal([5, 2], all.Select(item => item.Length));
@@ -291,7 +291,7 @@ public sealed class SourceDocumentationTests
     {
         LineSource people = new(new Field("Id", 0, 4));
 
-        DataException error = Assert.Throws<DataException>(() => people.Map<Person>("x   "));
+        DataException error = Assert.Throws<DataException>(() => Mapper<Person>.Map(people.Item("x   ")));
 
         Assert.StartsWith("Field 'Id' at 0 could not be read into Person.Id (Int32): ", error.Message, StringComparison.Ordinal);
         Assert.IsType<FormatException>(error.InnerException);
@@ -307,15 +307,165 @@ public sealed class SourceDocumentationTests
             "2  Bob             ",
         ];
 
-        List<Order> orders = new ExportSource().MapAll<Order>(lines);
+        List<Order> orders = Mapper<Order>.MapAll(new ExportSource().Items(lines));
         List<Order> streamed = [];
 
-        foreach (Order order in new ExportSource().Stream<Order>(lines))
+        foreach (Order order in Mapper<Order>.Stream(new ExportSource().Items(lines)))
         {
             streamed.Add(order);
         }
 
         Assert.Equal([2, 0], orders.Select(order => order.Lines.Count));
         Assert.Equal([2, 0], streamed.Select(order => order.Lines.Count));
+    }
+
+    public readonly struct RecordsFile(string path) : IInput
+    {
+        T IInput.Map<T>() => Mapper<T>.Map(Records().FirstOrDefault());
+
+        List<T> IInput.MapAll<T>() => Mapper<T>.MapAll(Records());
+
+        IEnumerable<T> IInput.Stream<T>() => Mapper<T>.Stream(Records());
+
+        Task<List<T>> IInput.MapAllAsync<T>(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(Mapper<T>.MapAll(Records()));
+        }
+
+        IAsyncEnumerable<T> IInput.StreamAsync<T>(CancellationToken cancellationToken) => Mapper<T>.StreamAsync(Records(), cancellationToken);
+
+        // An iterator: the file is opened when the first record is asked for, and closed when the enumeration ends or is left.
+        private IEnumerable<Dictionary<string, object?>> Records()
+        {
+            foreach (string line in File.ReadLines(path))
+            {
+                yield return line.Split(';')
+                    .Select(field => field.Split(['='], 2))
+                    .ToDictionary(pair => pair[0], pair => (object?)pair[1]);
+            }
+        }
+    }
+
+    public static class Records
+    {
+        public static RecordsFile File(string path) => new(path);
+    }
+
+    private static string RecordsText => "Id=7;Name=Ada\nId=8;Name=Bob\nId=9;Name=Cy\n";
+
+    private static string PeopleFile()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "isomerace-people-" + Guid.NewGuid().ToString("N") + ".txt");
+        File.WriteAllText(path, RecordsText);
+        return path;
+    }
+
+    [Fact]
+    public void AnInputOfYourOwnIsHandedToTheMapper()
+    {
+        string path = PeopleFile();
+
+        try
+        {
+            List<Person> people = Mapper<Person>.MapAll(Records.File(path));
+            List<Person> streamed = [];
+
+            foreach (Person person in Mapper<Person>.Stream(Records.File(path)))
+            {
+                streamed.Add(person);
+            }
+
+            Assert.Equal([(7, "Ada"), (8, "Bob"), (9, "Cy")], people.Select(person => (person.Id, person.Name)));
+            Assert.Equal([7, 8, 9], streamed.Select(person => person.Id));
+            Assert.Equal((7, "Ada"), (Mapper<Person>.Map(Records.File(path))!.Id, Mapper<Person>.Map(Records.File(path))!.Name));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task AnInputOfYourOwnIsReadAsynchronouslyToo()
+    {
+        string path = PeopleFile();
+
+        try
+        {
+            Assert.Equal(3, (await Mapper<Person>.MapAllAsync(Records.File(path))).Count);
+
+            List<Person> streamed = [];
+
+            await foreach (Person person in Mapper<Person>.StreamAsync(Records.File(path)))
+            {
+                streamed.Add(person);
+            }
+
+            Assert.Equal([7, 8, 9], streamed.Select(person => person.Id));
+
+            using CancellationTokenSource cancel = new();
+            cancel.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Mapper<Person>.MapAllAsync(Records.File(path), cancel.Token));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void AnInputOfYourOwnOpensAtTheFirstMoveNextAndClosesWhereTheLoopIsLeft()
+    {
+        string path = PeopleFile();
+
+        try
+        {
+            IEnumerable<Person> people = Mapper<Person>.Stream(Records.File(path));
+
+            Assert.True(IsClosed(path));
+
+            foreach (Person person in people)
+            {
+                Assert.False(IsClosed(path));
+                break;
+            }
+
+            Assert.True(IsClosed(path));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void AnInputIsReadIntoNewObjectsAndNotOntoAnExistingOne()
+    {
+        string path = PeopleFile();
+
+        try
+        {
+            InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => Mapper<Person>.Map(Records.File(path), new Person()));
+
+            Assert.Contains("without a target", error.Message);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    private static bool IsClosed(string path)
+    {
+        try
+        {
+            using FileStream exclusive = new(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
     }
 }

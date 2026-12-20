@@ -42,6 +42,15 @@ internal static class RowSourceKinds
     private static Action<TSource, TTarget> FillWithCast<TBase, TSource, TTarget>(Action<TBase, TTarget> fill)
         => (source, target) => fill((TBase)(object)source!, target);
 
+    /// <summary>As <see cref="Adapt"/>, for the function that writes every item and counts them.</summary>
+    private static Func<TSource, TWriter, long> AdaptCount<TBase, TSource, TWriter>(Func<TBase, TWriter, long> write)
+        => (object)write as Func<TSource, TWriter, long> ?? ((source, writer) => write((TBase)(object)source!, writer));
+
+    /// <summary>As <see cref="Adapt"/>, for a function that also takes a cancellation token.</summary>
+    private static Func<TSource, CancellationToken, TResult> AdaptAsync<TBase, TSource, TResult>(Func<TBase, CancellationToken, TResult> function)
+        => (object)function as Func<TSource, CancellationToken, TResult>
+            ?? ((source, cancellationToken) => function((TBase)(object)source!, cancellationToken));
+
     private static InvalidOperationException NoMethodForMany(string name)
         => new($"{name} holds many items. Ask for the method with one of its rows.");
 
@@ -110,6 +119,21 @@ internal static class RowSourceKinds
             // A sequence that does not say what it holds: only when it holds rows and nothing else.
             return sources.All(source => source is DataRow) ? RowMappers<TTarget>.MapAll(sources.Cast<DataRow>()) : null;
         }
+
+        public override IEnumerable<TTarget>? StreamTogether<TSource, TTarget>(IEnumerable<TSource> sources)
+        {
+            if (!RowMappers<TTarget>.CouldFold)
+            {
+                return null;
+            }
+
+            if (sources is IEnumerable<DataRow> rows)
+            {
+                return RowMappers<TTarget>.Stream(rows);
+            }
+
+            return sources.All(source => source is DataRow) ? RowMappers<TTarget>.Stream(sources.Cast<DataRow>()) : null;
+        }
     }
 
     private sealed class TableKind : SourceKind
@@ -129,8 +153,8 @@ internal static class RowSourceKinds
 
         public override Action<TSource, TWriter>? WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table) => null;
 
-        public override Action<TSource, TWriter> WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
-            => AdaptFill<DataTable, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).WriteAll);
+        public override Func<TSource, TWriter, long> WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
+            => AdaptCount<DataTable, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).WriteAll);
 
         public override Action<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
             => throw NoMethodForMany("A DataTable");
@@ -178,8 +202,8 @@ internal static class RowSourceKinds
 
         public override Action<TSource, TWriter>? WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table) => null;
 
-        public override Action<TSource, TWriter> WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
-            => AdaptFill<DataRowCollection, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).WriteAll);
+        public override Func<TSource, TWriter, long> WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
+            => AdaptCount<DataRowCollection, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).WriteAll);
 
         public override Action<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
             => throw NoMethodForMany("A DataRowCollection");
@@ -233,6 +257,58 @@ internal static class RowSourceKinds
                 : throw new InvalidOperationException("A data record that is not a reader is one item. Use Map."));
         }
 
+        public override Func<TSource, CancellationToken, Task<List<TTarget>>>? ManyAsync<TSource, TTarget>()
+        {
+            if (typeof(DbDataReader).IsAssignableFrom(typeof(TSource)))
+            {
+                return AdaptAsync<DbDataReader, TSource, Task<List<TTarget>>>(RowMappers<TTarget>.MapAllAsync);
+            }
+
+            // Declared as an interface: a reader that turns out to be one that can be awaited is.
+            return Many<TSource, TTarget>() is { } many
+                ? (sources, cancellationToken) => sources is DbDataReader reader
+                    ? RowMappers<TTarget>.MapAllAsync(reader, cancellationToken)
+                    : Task.FromResult(many(sources))
+                : null;
+        }
+
+        public override Func<TSource, IEnumerable<TTarget>>? Stream<TSource, TTarget>()
+        {
+            if (typeof(DbDataReader).IsAssignableFrom(typeof(TSource)))
+            {
+                return Adapt<DbDataReader, TSource, IEnumerable<TTarget>>(RowMappers<TTarget>.Stream);
+            }
+
+            if (typeof(IDataReader).IsAssignableFrom(typeof(TSource)))
+            {
+                return Adapt<IDataReader, TSource, IEnumerable<TTarget>>(RowMappers<TTarget>.Stream);
+            }
+
+            // A record that is a sequence of something is handed out as that sequence.
+            if (CollectionMaps.ElementType(typeof(TSource)) != null)
+            {
+                return null;
+            }
+
+            return Adapt<IDataRecord, TSource, IEnumerable<TTarget>>(record => record is IDataReader reader
+                ? RowMappers<TTarget>.Stream(reader)
+                : throw new InvalidOperationException("A data record that is not a reader is one item. Use Map."));
+        }
+
+        public override Func<TSource, CancellationToken, IAsyncEnumerable<TTarget>>? StreamAsync<TSource, TTarget>()
+        {
+            if (typeof(DbDataReader).IsAssignableFrom(typeof(TSource)))
+            {
+                return AdaptAsync<DbDataReader, TSource, IAsyncEnumerable<TTarget>>(RowMappers<TTarget>.StreamAsync);
+            }
+
+            return Stream<TSource, TTarget>() is { } stream
+                ? (sources, cancellationToken) => sources is DbDataReader reader
+                    ? RowMappers<TTarget>.StreamAsync(reader, cancellationToken)
+                    : Streams.Async(stream(sources), cancellationToken)
+                : null;
+        }
+
         public override Func<TSource, TTarget> For<TSource, TTarget>(TSource sample)
             => sample is DbDataReader reader
                 ? Adapt<DbDataReader, TSource, TTarget>(RowMappers<TTarget>.For(reader))
@@ -247,18 +323,18 @@ internal static class RowSourceKinds
                 : AdaptFill<IDataRecord, TSource, TWriter>(writers.Write);
         }
 
-        public override Action<TSource, TWriter>? WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
+        public override Func<TSource, TWriter, long>? WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
         {
             RowWriters<TWriter, TName> writers = RowWriters<TWriter, TName>.Of(table);
 
             if (typeof(DbDataReader).IsAssignableFrom(typeof(TSource)))
             {
-                return AdaptFill<DbDataReader, TSource, TWriter>(writers.WriteAll);
+                return AdaptCount<DbDataReader, TSource, TWriter>(writers.WriteAll);
             }
 
             if (typeof(IDataReader).IsAssignableFrom(typeof(TSource)))
             {
-                return AdaptFill<IDataReader, TSource, TWriter>(writers.WriteAll);
+                return AdaptCount<IDataReader, TSource, TWriter>(writers.WriteAll);
             }
 
             // A record that is a sequence of something is written as that sequence.
@@ -268,15 +344,9 @@ internal static class RowSourceKinds
             }
 
             // Declared as a record only: it can be moved on if it turns out to be a reader.
-            return AdaptFill<IDataRecord, TSource, TWriter>((record, writer) =>
-            {
-                if (record is not IDataReader reader)
-                {
-                    throw WriteKinds.OneItem("A data record that is not a reader");
-                }
-
-                writers.WriteAll(reader, writer);
-            });
+            return AdaptCount<IDataRecord, TSource, TWriter>((record, writer) => record is IDataReader reader
+                ? writers.WriteAll(reader, writer)
+                : throw WriteKinds.OneItem("A data record that is not a reader"));
         }
 
         public override Action<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)

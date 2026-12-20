@@ -5,6 +5,9 @@
 Maps data from one shape to another, close to the speed of hand-written
 code: database rows to objects, objects to objects, dictionaries to objects.
 
+- **One front.** `Mapper<T>` makes a `T` from what you hand it: an object, a
+  dictionary, a row, a reader, JSON, a CSV file. `Mapper` writes. The database
+  stays on the connection.
 - **One library** where you would otherwise take a micro-ORM and an object mapper.
 - **Close to code written by hand**, in speed and in memory: each mapping is
   compiled on first use for the exact shapes involved. The
@@ -13,6 +16,8 @@ code: database rows to objects, objects to objects, dictionaries to objects.
   code, also from a streamed query: each parent is handed out when its rows end.
 - **A CSV file streams into a table**, or into objects, through the same
   compiled mappers.
+- **Deep copies** of any object graph, with its sharing and cycles, and no
+  constructor or setter needed: `Mapper<Order>.DeepCopy(order)`.
 - **JSON, read and written** on System.Text.Json: objects, lists and
   dictionaries from text or a stream, a large array one element at a time, and
   a query's reader straight to a response stream.
@@ -52,25 +57,46 @@ each version.
 ```csharp
 using IsomerAce;
 using IsomerAce.Data;
+using IsomerAce.Json;
 
-// Rows to objects. Parameters come from an object; a collection is expanded for "in".
-List<Product> tools = connection.Query<Product>(
-    "select * from Product where Kind = @kind and Id in @ids",
-    new { kind = Kind.Tool, ids = new[] { 1, 2, 3 } });
+// Mapping is on Mapper<T>: hand it what you have, and a T comes out.
+Order order = Mapper<Order>.Map(Json.From(text));                        // JSON text, bytes or a stream, to one object
+List<Order> all = Mapper<Order>.MapAll(Json.From(utf8));                 // or to a list
+foreach (Order o in Mapper<Order>.Stream(Json.From(stream))) { }         // or one at a time
+foreach (Order o in Mapper<Order>.Stream(Csv.File("orders.csv"))) { }    // a CSV file, one at a time; closed at the end
+await foreach (Order o in Mapper<Order>.StreamAsync(Csv.From(body), cancellationToken)) { }
+OrderDto dto = Mapper<OrderDto>.Map(order);                              // object to object, by member name
+Order copy = Mapper<Order>.DeepCopy(order);                              // a deep copy
 
-// A join to parents with their children: one Order per order, each holding its lines.
+// Writing is on Mapper: an object, and where it goes.
+string json = Mapper.Write(order, Json.ToText());
+Mapper.WriteAll(orders, Json.To(stream));                                // a list, a reader or a sequence
+await Mapper.WriteAllAsync(reader, Json.To(response.Body), cancellationToken);
+
+// The database is on the connection.
+List<Order> rows = connection.Query<Order>("select * from Orders where Id = @id", new { id });
+connection.BulkInsert("Product", Csv.File("products.csv"));              // a file into a table
+```
+
+`Json.From` and `Csv.File` say where data comes from, and `Json.ToText` and
+`Json.To` where it goes. They do no mapping: that is done by `Mapper<T>` and
+`Mapper`, the same way for every kind of data. [`Mapper<T>`](docs/mapper.md)
+has the rule in full.
+
+A join comes back as parents holding their children, and parameters come from
+an object:
+
+```csharp
+// One Order per order, each holding its lines.
 List<Order> orders = connection.Query<Order>("""
     select o.Id, o.Customer, l.Id as LinesId, l.Product as LinesProduct, l.Quantity as LinesQuantity
     from Orders o left join Lines l on l.OrderId = o.Id
     """);
 
-// Objects to objects, by member name; the lines are mapped along with their order.
-OrderDto dto = Mapper<OrderDto>.Map(orders[0]);
-List<OrderDto> dtos = Mapper<OrderDto>.MapAll(orders);
-
-// A CSV file straight into a table, one row at a time; or as objects.
-long written = connection.BulkInsert("Product", Csv.Read("products.csv"));
-foreach (Product product in Csv.Read<Product>("products.csv")) { }
+// Parameters come from an object; a collection is expanded for "in".
+List<Product> tools = connection.Query<Product>(
+    "select * from Product where Kind = @kind and Id in @ids",
+    new { kind = Kind.Tool, ids = new[] { 1, 2, 3 } });
 
 // Anything you already hold: a dictionary, a DataRow, a DataTable, a reader.
 Person person = Mapper<Person>.Map(values);
@@ -81,36 +107,23 @@ Where the data is not rows, objects or dictionaries, write a source for it: a
 class that says which values an item has and how each is read. The engine does
 the conversions, nested objects, collections and folding, and compiles the
 method. [Your own sources](docs/sources.md) has a fixed-width line and a JSON
-element as examples.
+element as examples, and how to make an input of your own for `Mapper<T>`.
 
 The other way round, a target says how values are written to a writer of
 yours: a `Utf8JsonWriter`, a line of a CSV file, a dictionary being built. The
 engine reads the values from an object, a dictionary, a row, a table, a reader,
 a CSV file or a source of your own, and compiles the method that makes the
 calls. [Writing to targets](docs/targets.md) has a JSON, a CSV and a dictionary
-target as examples.
+target as examples, and how to make an output of your own for `Mapper`.
 
 JSON is both: a source and a target of the library's own, written on the same
-public API.
-
-```csharp
-using IsomerAce.Json;
-
-Order? order = Json.Read<Order>("""{"id":7,"customer":"Ada","lines":[{"product":"Anvil","quantity":2}]}""");
-
-string text = Json.Text(order);   // {"Id":7,"Customer":"Ada",...}
-
-// A query's rows straight to a response stream, without holding them.
-await Json.WriteAllAsync(reader, response.Body, cancellationToken);
-```
-
-[JSON](docs/json.md) has the rules, and where the text differs from
+public API. [JSON](docs/json.md) has the rules, and where the text differs from
 `JsonSerializer`'s.
 
 No configuration is needed for any of this. Names match by member name,
 ignoring case and underscores, and values are converted where types differ.
-The database layer is in the namespace `IsomerAce.Data`;
-everything else is in `IsomerAce`.
+The database layer is in the namespace `IsomerAce.Data`, JSON in
+`IsomerAce.Json`; everything else is in `IsomerAce`.
 
 ## What it does
 
@@ -118,14 +131,15 @@ everything else is in `IsomerAce`.
 |---|---|
 | [Queries](docs/queries.md) | `Query`, `QueryFirst`, `QuerySingle`, `Execute`, `ExecuteScalar`, `QueryMultiple`, unbuffered and async forms, parameters, stored procedures, table-valued parameters |
 | [What a row can become](docs/rows.md) | Classes, records, structs, tuples, single values, dictionaries, `dynamic`; nested objects from prefixed columns; conversions |
-| [CSV files and bulk insert](docs/csv.md) | A CSV file as a reader or as objects, streamed; rows, objects or a file written to a table with `SqlBulkCopy`, PostgreSQL `COPY` or a prepared insert |
+| [CSV files and bulk insert](docs/csv.md) | A CSV file as objects through `Mapper<T>`, or as a reader; rows, objects or a file written to a table with `SqlBulkCopy`, PostgreSQL `COPY` or a prepared insert |
 | [Folding](docs/folding.md) | A join into parents with their children, from rows, flat objects or dictionaries: keys, collections inside and beside each other, any order; folding a streamed query or file as it comes |
-| [`Mapper<T>`](docs/mapper.md) | One front for objects, dictionaries, rows, tables and readers; filling an existing object; copying |
+| [`Mapper<T>`](docs/mapper.md) | The front: objects, dictionaries, rows, tables, readers, JSON and CSV in, objects out; filling an existing object; one at a time; writing with `Mapper`; the rule |
 | [Objects to objects](docs/objects.md) | Flattening and its reverse, collections, derived classes, graphs with cycles, checks for unmapped members, projections inside a LINQ query |
-| [Measurements](docs/measurements.md) | Against hand-written code, Dapper, EF Core, linq2db, RepoDb, PetaPoco, AutoMapper, Mapster and Mapperly |
-| [JSON](docs/json.md) | `Json.Read`, `ReadAll` and a large array streamed one element at a time; `Json.Text`, `WriteAll` and `WriteAllAsync` for a reader or an async sequence; names, enums, dictionaries, `JsonElement` members, options, and what differs from `JsonSerializer` |
-| [Your own sources](docs/sources.md) | A `Source<TItem>` of your own for lines of text, JSON or any other item: values by name or probed per item, conversions, failures, folding and streaming, registration with `MapperSources.Add` |
-| [Writing to targets](docs/targets.md) | A `Target<TWriter, TName>` of your own for JSON, CSV lines, dictionaries or any writer: objects, rows, tables, readers, CSV files and your own sources written to it, flattening, what is left out |
+| [Deep copies](docs/copying.md) | `Mapper<T>.DeepCopy` of any object graph, field by field, with its sharing and cycles; what is copied and what is passed on, collections, `ShareOnCopy` and `CopyWith`, limits |
+| [Measurements](docs/measurements.md) | Against hand-written code and the libraries that do the same jobs, case by case |
+| [JSON](docs/json.md) | `Json.From` into `Mapper<T>`, a large array streamed one element at a time; `Json.ToText`, `ToUtf8` and `To` out of `Mapper.Write`, `WriteAll` and `WriteAllAsync` for a reader or an async sequence; names, enums, dictionaries, `JsonElement` members, options, and what differs from `JsonSerializer` |
+| [Your own sources](docs/sources.md) | A `Source<TItem>` of your own for lines of text, JSON or any other item: values by name or probed per item, conversions, failures, folding and streaming, registration with `Mapper.AddSource`; an input of your own |
+| [Writing to targets](docs/targets.md) | A `Target<TWriter, TName>` of your own for JSON, CSV lines, dictionaries or any writer: objects, rows, tables, readers, CSV files and your own sources written to it, flattening, what is left out; an output of your own |
 | [How it is built](docs/internals.md) | One engine: a plan, sources, and back ends; running the tests |
 
 ## How fast
@@ -143,6 +157,7 @@ them](docs/measurements.md).
 | Read a CSV file of 100,000 rows into objects | 51 ms, 96 MB | 17 ms, 12 MB | Sylvan: 16 ms. CsvHelper: 21 ms. Sep: 26 ms. All 12 MB |
 | Write 10,000 objects to a SQL Server table | 17 ms, 7.6 MB | 11 ms, 1.4 MB | Dapper: 729 ms, 18 MB |
 | Map a graph with cycles | 38 ns, 288 B | 165 ns, 288 B | AutoMapper: 660 ns, 960 B |
+| Deep copy of 1,000 orders with an address and 5 lines each | 83 µs, 453 KB | 213 µs, 422 KB | DeepCloner: 1.68 ms, 1,163 KB. Mapster: 85 µs, 453 KB |
 
 Against a database server the round trip is nearly all of the time, so
 libraries differ there in memory, not speed.
@@ -153,9 +168,9 @@ libraries differ there in memory, not speed.
 - **Folding:** arrays are not collected. An unbuffered query folds only rows
   that come together, one parent after another.
   [More limits](docs/folding.md) apply to objects and dictionaries.
-- **Against Dapper:** literal replacement in SQL text (`{=name}`), queries by
+- **Queries:** literal replacement in SQL text (`{=name}`), queries by
   a `Type` object instead of a type parameter, and returning the open reader.
-- **Against AutoMapper:** conditions on a member, hooks before and after a
+- **Object mapping:** conditions on a member, hooks before and after a
   map, a substitute value for null, profiles, open generic pairs, and derived
   types inside a query projection.
 - **Providers:** tested on SQLite, SQL Server, PostgreSQL and `DataTable`.

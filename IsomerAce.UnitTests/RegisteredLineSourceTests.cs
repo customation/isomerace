@@ -78,7 +78,7 @@ public sealed class RegisteredLineSourceTests
 
     static RegisteredLineSourceTests()
     {
-        MapperSources.Add(new ExportSource());
+        Mapper.AddSource(new ExportSource());
     }
 
     private static ExportLine Row(string id, string customer, string lineId, string product)
@@ -114,7 +114,7 @@ public sealed class RegisteredLineSourceTests
     [Fact]
     public void ThePairFoldsToo()
     {
-        List<Order> orders = Mapper<ExportLine, Order>.MapAll(Export);
+        List<Order> orders = Mapper<Order>.MapAll(Export);
 
         Assert.Equal([1, 2], orders.Select(order => order.Id));
         Assert.Equal(2, orders[0].Lines.Count);

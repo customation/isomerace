@@ -4,9 +4,9 @@ namespace IsomerAce;
 
 /// <summary>
 /// Maps a <typeparamref name="TSource"/> to a <typeparamref name="TTarget"/>
-/// with a method compiled for the pair on first use. The form of
-/// <see cref="Mapper{TTarget}"/> that names both types: for configuring a
-/// pair, asking what it leaves unmapped, and using it inside a query.
+/// with a method compiled for the pair on first use. The pair of types that
+/// <see cref="Mapper{TTarget}"/> maps with: for configuring it, asking what it
+/// leaves unmapped, and the expression a query provider translates.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -33,7 +33,7 @@ namespace IsomerAce;
 /// A class mapped to itself gives a new object with the same values in its
 /// public members: a copy one level deep (with collections of its own where
 /// the pair says so, see <see cref="MapConfiguration{TSource, TTarget}.CopyCollections"/> and
-/// <see cref="MapConfiguration{TSource, TTarget}.EmptyCollectionsForNull"/>), and <see cref="MapAll"/> does the
+/// <see cref="MapConfiguration{TSource, TTarget}.EmptyCollectionsForNull"/>), and <see cref="Mapper{TTarget}.MapAll{TSource}"/> does the
 /// same per element. A class that keeps its state elsewhere is not copied
 /// faithfully. A struct is assigned, which copies it. An abstract class or an
 /// interface cannot be mapped to itself: there is nothing to build.
@@ -88,11 +88,10 @@ public static class Mapper<TSource, TTarget>
                 : PlanEmitter.Fold<TSource, TTarget>(MapSources.For(typeof(TSource)), _options);
 
     /// <summary>
-    /// The compiled mapping method, for callers that map many objects and
-    /// want to hold on to it. After <see cref="Configure"/> this gives the
+    /// The compiled mapping method. After <see cref="Configure"/> this gives the
     /// method for the new configuration; one taken before stays as it was.
     /// </summary>
-    public static Func<TSource, TTarget> Compiled => _create ?? Compile();
+    internal static Func<TSource, TTarget> Compiled => _create ?? Compile();
 
     private static Func<TSource, TTarget> Compile()
     {
@@ -145,7 +144,7 @@ public static class Mapper<TSource, TTarget>
     /// The mapping as an expression, for query providers that translate it
     /// and so fetch only the columns the target needs:
     /// <c>query.Select(Mapper&lt;Order, OrderDto&gt;.Projection)</c>, or
-    /// <see cref="QueryableExtensions.MapTo{TSource, TTarget}"/>.
+    /// <see cref="Mapper{TTarget}.Project{TSource}"/>.
     /// </summary>
     /// <remarks>
     /// It builds the target directly from members of the source, without
@@ -212,7 +211,7 @@ public static class Mapper<TSource, TTarget>
     /// A null source gives the target type's default.
     /// </summary>
     /// <exception cref="InvalidOperationException">The target cannot be built from the source.</exception>
-    public static TTarget Map(TSource source) => Compiled(source);
+    internal static TTarget Map(TSource source) => Compiled(source);
 
     /// <summary>
     /// Sets the members of an existing <paramref name="target"/> from
@@ -220,7 +219,7 @@ public static class Mapper<TSource, TTarget>
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="target"/> is null.</exception>
     /// <exception cref="InvalidOperationException">The target is not an object, or the source is not one.</exception>
-    public static TTarget Map(TSource source, TTarget target)
+    internal static TTarget Map(TSource source, TTarget target)
     {
         if (target is null)
         {
@@ -240,30 +239,11 @@ public static class Mapper<TSource, TTarget>
         }
     }
 
-    /// <summary>Creates a <typeparamref name="TTarget"/> from each of <paramref name="sources"/>.</summary>
-    /// <exception cref="ArgumentNullException"><paramref name="sources"/> is null.</exception>
-    public static List<TTarget> MapAll(IEnumerable<TSource> sources)
-    {
-        ArgumentNullException.ThrowIfNull(sources);
-        return CollectionMaps.MapMany<TSource, TTarget>(sources);
-    }
-
-    /// <summary>
-    /// Makes the calls that follow with a value for the functions that need
-    /// more than the source: those set with
-    /// <see cref="MapConfiguration{TSource, TTarget}.Set{TContext, TMember}"/> and the
-    /// conversions added with <see cref="MapperConversions.Add{TFrom, TContext, TTo}"/>.
-    /// The value is in force until the call returns, for this pair and every
-    /// pair and conversion it reaches. A null value is no value.
-    /// </summary>
-    /// <param name="context">What differs from call to call: lookups, a tenant, a clock.</param>
-    public static MapperCall<TSource, TTarget> With<TContext>(TContext context) => new(context);
-
     /// <summary>
     /// Sets how particular target members are filled. Replaces any earlier
     /// configuration of the pair. Call it once, at start-up, before mapping:
     /// it is not safe while other threads map the pair, and a method taken
-    /// from <see cref="Compiled"/> earlier keeps the earlier configuration.
+    /// from <see cref="Mapper{TTarget}.For{T}"/> earlier keeps the earlier configuration.
     /// </summary>
     /// <exception cref="NotSupportedException">The source is a row, a table, a reader, or declared as <see cref="object"/>.</exception>
     public static void Configure(Action<MapConfiguration<TSource, TTarget>> configure)

@@ -57,7 +57,7 @@ public sealed class CsvTests(ITestOutputHelper output)
     private static List<string?[]> ReadAll(string text, CsvOptions? options = null)
     {
         List<string?[]> rows = [];
-        using CsvReader reader = Csv.Read(Stream(text), options);
+        using CsvReader reader = Csv.From(Stream(text), options).Open();
         while (reader.Read())
         {
             string?[] row = new string?[reader.FieldCount];
@@ -77,7 +77,7 @@ public sealed class CsvTests(ITestOutputHelper output)
     [Fact]
     public void TheReaderGivesNamesAndTypedValues()
     {
-        using CsvReader reader = Csv.Read(Stream(Typed));
+        using CsvReader reader = Csv.From(Stream(Typed)).Open();
 
         Assert.Equal(10, reader.FieldCount);
         Assert.Equal("Big", reader.GetName(1));
@@ -137,7 +137,7 @@ public sealed class CsvTests(ITestOutputHelper output)
     public void AByteOrderMarkIsSkipped()
     {
         byte[] bytes = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("Id,Name\n1,Æble\n")];
-        using CsvReader reader = Csv.Read(new MemoryStream(bytes));
+        using CsvReader reader = Csv.From(new MemoryStream(bytes)).Open();
 
         Assert.Equal("Id", reader.GetName(0));
         Assert.True(reader.Read());
@@ -148,7 +148,7 @@ public sealed class CsvTests(ITestOutputHelper output)
     public void AUtf16FileIsRead()
     {
         byte[] bytes = [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes("Id,Name\n1,Æble\n")];
-        using CsvReader reader = Csv.Read(new MemoryStream(bytes));
+        using CsvReader reader = Csv.From(new MemoryStream(bytes)).Open();
 
         Assert.Equal("Name", reader.GetName(1));
         Assert.True(reader.Read());
@@ -166,7 +166,7 @@ public sealed class CsvTests(ITestOutputHelper output)
     [Fact]
     public void WithoutAHeaderTheColumnsAreNumberedOrNamed()
     {
-        using (CsvReader numbered = Csv.Read(Stream("1,2\n3,4\n"), new CsvOptions { HasHeader = false }))
+        using (CsvReader numbered = Csv.From(Stream("1,2\n3,4\n"), new CsvOptions { HasHeader = false }).Open())
         {
             Assert.Equal("Column1", numbered.GetName(0));
             Assert.Equal("Column2", numbered.GetName(1));
@@ -174,7 +174,7 @@ public sealed class CsvTests(ITestOutputHelper output)
             Assert.Equal(1, numbered.GetInt32(0));
         }
 
-        using CsvReader named = Csv.Read(Stream("1,2\n3,4\n"), new CsvOptions { HasHeader = false, Columns = ["Id", "Count"] });
+        using CsvReader named = Csv.From(Stream("1,2\n3,4\n"), new CsvOptions { HasHeader = false, Columns = ["Id", "Count"] }).Open();
 
         Assert.Equal("Count", named.GetName(1));
         Assert.True(named.Read());
@@ -186,7 +186,7 @@ public sealed class CsvTests(ITestOutputHelper output)
     [Fact]
     public void ColumnsReplaceTheHeaderNames()
     {
-        using CsvReader reader = Csv.Read(Stream("x,y\n1,2\n"), new CsvOptions { Columns = ["Id", "Count"] });
+        using CsvReader reader = Csv.From(Stream("x,y\n1,2\n"), new CsvOptions { Columns = ["Id", "Count"] }).Open();
 
         Assert.Equal("Id", reader.GetName(0));
         Assert.True(reader.Read());
@@ -196,7 +196,7 @@ public sealed class CsvTests(ITestOutputHelper output)
     [Fact]
     public void RowsAreMappedOntoAClass()
     {
-        List<Row> rows = [.. Csv.Read<Row>(Stream(Typed))];
+        List<Row> rows = [.. Mapper<Row>.Stream(Csv.From(Stream(Typed)))];
 
         Assert.Equal(2, rows.Count);
         Assert.Equal(1, rows[0].Id);
@@ -218,7 +218,7 @@ public sealed class CsvTests(ITestOutputHelper output)
     [Fact]
     public void RowsAreMappedOntoAPositionalRecord()
     {
-        List<RowRecord> rows = [.. Csv.Read<RowRecord>(Stream(Typed))];
+        List<RowRecord> rows = [.. Mapper<RowRecord>.Stream(Csv.From(Stream(Typed)))];
 
         Assert.Equal(2, rows.Count);
         Assert.Equal(new RowRecord(1, 9_000_000_000, 149.90m, 0.125, true, new DateTime(2011, 9, 8, 13, 1, 56), Reference, "Anvil", 5, Color.Green), rows[0]);
@@ -230,7 +230,7 @@ public sealed class CsvTests(ITestOutputHelper output)
     public async Task RowsAreMappedAsynchronously()
     {
         List<Row> rows = [];
-        await foreach (Row row in Csv.ReadAsync<Row>(Stream(Typed)))
+        await foreach (Row row in Mapper<Row>.StreamAsync(Csv.From(Stream(Typed))))
         {
             rows.Add(row);
         }
@@ -244,7 +244,7 @@ public sealed class CsvTests(ITestOutputHelper output)
     {
         string text = "Id,Customer,LinesId,LinesProduct\n1,Ann,10,Anvil\n1,Ann,11,Saw\n2,Bob,12,Drill\n2,Bob,,\n";
 
-        using CsvReader reader = Csv.Read(Stream(text));
+        using CsvReader reader = Csv.From(Stream(text)).Open();
         List<Order> orders = Mapper<Order>.MapAll(reader);
 
         Assert.Equal(2, orders.Count);
@@ -277,7 +277,7 @@ public sealed class CsvTests(ITestOutputHelper output)
 
         stream.Position = 0;
         int index = 0;
-        using CsvReader reader = Csv.Read(stream);
+        using CsvReader reader = Csv.From(stream).Open();
         while (reader.Read())
         {
             Assert.Equal(index, reader.GetInt32(0));
@@ -318,13 +318,13 @@ public sealed class CsvTests(ITestOutputHelper output)
         try
         {
             File.WriteAllText(path, Typed);
-            using (CsvReader reader = Csv.Read(path))
+            using (CsvReader reader = Csv.File(path).Open())
             {
                 Assert.True(reader.Read());
                 Assert.Equal("Anvil", reader.GetString(7));
             }
 
-            Assert.Equal(2, Csv.Read<Row>(path).Count());
+            Assert.Equal(2, Mapper<Row>.Stream(Csv.File(path)).Count());
         }
         finally
         {
@@ -336,7 +336,7 @@ public sealed class CsvTests(ITestOutputHelper output)
     public void AStreamIsLeftOpenOnRequest()
     {
         MemoryStream stream = Stream(Typed);
-        using (CsvReader reader = Csv.Read(stream, leaveOpen: true))
+        using (CsvReader reader = Csv.From(stream, leaveOpen: true).Open())
         {
             while (reader.Read())
             {
@@ -344,7 +344,7 @@ public sealed class CsvTests(ITestOutputHelper output)
         }
 
         Assert.True(stream.CanRead);
-        Csv.Read(stream).Dispose();
+        Csv.From(stream).Open().Dispose();
         Assert.False(stream.CanRead);
     }
 
@@ -375,7 +375,7 @@ public sealed class CsvTests(ITestOutputHelper output)
     [Fact]
     public void AValueThatDoesNotParseNamesTheLineAndColumn()
     {
-        Exception error = Assert.ThrowsAny<Exception>(() => Csv.Read<Row>(Stream("Id,Name\n1,a\nabc,b\n")).ToList());
+        Exception error = Assert.ThrowsAny<Exception>(() => Mapper<Row>.Stream(Csv.From(Stream("Id,Name\n1,a\nabc,b\n"))).ToList());
 
         string message = error.ToString();
         Assert.Contains("Line 3", message);
@@ -385,21 +385,21 @@ public sealed class CsvTests(ITestOutputHelper output)
     [Fact]
     public void AnEmptyFileHasNoRows()
     {
-        Assert.Empty(Csv.Read<Row>(Stream("")));
-        using CsvReader reader = Csv.Read(Stream(""));
+        Assert.Empty(Mapper<Row>.Stream(Csv.From(Stream(""))));
+        using CsvReader reader = Csv.From(Stream("")).Open();
         Assert.False(reader.Read());
     }
 
     [Fact]
     public void AScalarColumnIsReadAsValues()
     {
-        Assert.Equal([1, 2, 3], Csv.Read<int>(Stream("N\n1\n2\n3\n")));
+        Assert.Equal([1, 2, 3], Mapper<int>.Stream(Csv.From(Stream("N\n1\n2\n3\n"))));
     }
 
     [Fact]
     public void ADbDataReaderTypeIsReturned()
     {
-        using DbDataReader reader = Csv.Read(Stream(Typed));
+        using DbDataReader reader = Csv.From(Stream(Typed)).Open();
 
         Assert.Equal(typeof(string), reader.GetFieldType(0));
     }
@@ -453,7 +453,7 @@ public sealed class CsvTests(ITestOutputHelper output)
     private static async Task<List<Pair>> ReadAllAsync(byte[] bytes, CsvOptions? options)
     {
         List<Pair> rows = [];
-        await foreach (Pair row in Csv.ReadAsync<Pair>(new AsyncOnlyStream(bytes), options))
+        await foreach (Pair row in Mapper<Pair>.StreamAsync(Csv.From(new AsyncOnlyStream(bytes), options)))
         {
             rows.Add(row);
         }
@@ -503,7 +503,7 @@ public sealed class CsvTests(ITestOutputHelper output)
         try
         {
             List<Pair> rows = [];
-            await foreach (Pair row in Csv.ReadAsync<Pair>(path))
+            await foreach (Pair row in Mapper<Pair>.StreamAsync(Csv.File(path)))
             {
                 rows.Add(row);
             }
@@ -617,7 +617,7 @@ public sealed class CsvTests(ITestOutputHelper output)
         const int Size = 70_000;
 
         RowAtATimeStream sync = new(BigRows(Count, Size));
-        List<Pair> rows = [.. Csv.Read<Pair>(sync)];
+        List<Pair> rows = [.. Mapper<Pair>.Stream(Csv.From(sync))];
 
         Assert.Equal(Count, rows.Count);
         Assert.All(rows.Select((row, i) => (row, i)), item =>
@@ -633,7 +633,7 @@ public sealed class CsvTests(ITestOutputHelper output)
 
         RowAtATimeStream async = new(BigRows(Count, Size));
         List<Pair> asyncRows = [];
-        await foreach (Pair row in Csv.ReadAsync<Pair>(async))
+        await foreach (Pair row in Mapper<Pair>.StreamAsync(Csv.From(async)))
         {
             asyncRows.Add(row);
         }
@@ -648,7 +648,7 @@ public sealed class CsvTests(ITestOutputHelper output)
         const int Size = 300_000;
         RowAtATimeStream stream = new(BigRows(3, Size));
 
-        List<Pair> rows = [.. Csv.Read<Pair>(stream)];
+        List<Pair> rows = [.. Mapper<Pair>.Stream(Csv.From(stream))];
 
         Assert.Equal(3, rows.Count);
         Assert.Equal(Size, rows[2].Name!.Length);
@@ -658,7 +658,7 @@ public sealed class CsvTests(ITestOutputHelper output)
     [Fact]
     public void AFloatOrDoubleFieldTakesNoWhiteSpaceButSpacesAndTabsAndStillReadsNaNAndInfinity()
     {
-        using CsvReader reader = Csv.Read(Stream("V\n 1.5 \n\t-2.25e1\t\nNaN\nInfinity\n-Infinity\n"));
+        using CsvReader reader = Csv.From(Stream("V\n 1.5 \n\t-2.25e1\t\nNaN\nInfinity\n-Infinity\n")).Open();
 
         double[] expected = [1.5, -22.5, double.NaN, double.PositiveInfinity, double.NegativeInfinity];
         foreach (double value in expected)
@@ -670,7 +670,7 @@ public sealed class CsvTests(ITestOutputHelper output)
 
         foreach (string bad in new[] { "\"\u000B1.5\"", "\"1.5\u000C\"", "\"\n1.5\"", "\"1.5\r\n\"", "\"\u00A01.5\"", "\"1.5\u2003\"", "\"1 .5\"" })
         {
-            using CsvReader other = Csv.Read(Stream("V\n" + bad + "\n"));
+            using CsvReader other = Csv.From(Stream("V\n" + bad + "\n")).Open();
             Assert.True(other.Read());
             Assert.Throws<FormatException>(() => other.GetDouble(0));
             Assert.Throws<FormatException>(() => other.GetFloat(0));
@@ -681,7 +681,7 @@ public sealed class CsvTests(ITestOutputHelper output)
     public void ALatin1ByteInAFieldIsAFormatExceptionNamingTheLineAndTheColumn()
     {
         byte[] bytes = [.. "Id,Name\n1,ok\n2,caf"u8, 0xE9, .. "\n"u8];
-        using CsvReader reader = Csv.Read(new MemoryStream(bytes));
+        using CsvReader reader = Csv.From(new MemoryStream(bytes)).Open();
 
         Assert.True(reader.Read());
         Assert.Equal("ok", reader.GetString(1));
@@ -695,11 +695,11 @@ public sealed class CsvTests(ITestOutputHelper output)
         Assert.Throws<FormatException>(() => reader.GetValue(1));
 
         // Mapped to objects, the same error stops the read.
-        Exception mapped = Assert.ThrowsAny<Exception>(() => Csv.Read<Pair>(new MemoryStream(bytes)).ToList());
+        Exception mapped = Assert.ThrowsAny<Exception>(() => Mapper<Pair>.Stream(Csv.From(new MemoryStream(bytes))).ToList());
         Assert.Contains("Line 3, column 'Name': the field is not valid UTF-8", mapped.ToString());
 
         // Named, the file is read.
-        using CsvReader latin1 = Csv.Read(new MemoryStream(bytes), new CsvOptions { Encoding = Encoding.Latin1 });
+        using CsvReader latin1 = Csv.From(new MemoryStream(bytes), new CsvOptions { Encoding = Encoding.Latin1 }).Open();
         Assert.True(latin1.Read());
         Assert.True(latin1.Read());
         Assert.Equal("café", latin1.GetString(1));
@@ -710,13 +710,13 @@ public sealed class CsvTests(ITestOutputHelper output)
     {
         byte[] bytes = [.. "Id,Na"u8, 0xE9, .. "me\n1,a\n"u8];
 
-        FormatException error = Assert.Throws<FormatException>(() => Csv.Read(new MemoryStream(bytes)));
+        FormatException error = Assert.Throws<FormatException>(() => Csv.From(new MemoryStream(bytes)).Open());
 
         Assert.Contains("Line 1", error.Message);
         Assert.Contains("column 2", error.Message);
         Assert.Contains("UTF-8", error.Message);
 
-        using CsvReader latin1 = Csv.Read(new MemoryStream(bytes), new CsvOptions { Encoding = Encoding.Latin1 });
+        using CsvReader latin1 = Csv.From(new MemoryStream(bytes), new CsvOptions { Encoding = Encoding.Latin1 }).Open();
         Assert.Equal("Naéme", latin1.GetName(1));
     }
 
@@ -727,7 +727,7 @@ public sealed class CsvTests(ITestOutputHelper output)
 
         Exception error = await Assert.ThrowsAnyAsync<Exception>(async () =>
         {
-            await foreach (Pair row in Csv.ReadAsync<Pair>(new MemoryStream(bytes)))
+            await foreach (Pair row in Mapper<Pair>.StreamAsync(Csv.From(new MemoryStream(bytes))))
             {
                 Assert.NotNull(row);
             }
@@ -752,7 +752,7 @@ public sealed class CsvTests(ITestOutputHelper output)
             text.Append(i).Append(",\"a, \"\"b\"\" ").Append('x', i % 70).Append("\"\n");
         }
 
-        List<Pair> rows = [.. Csv.Read<Pair>(Stream(text.ToString()))];
+        List<Pair> rows = [.. Mapper<Pair>.Stream(Csv.From(Stream(text.ToString())))];
 
         Assert.Equal(2000, rows.Count);
         Assert.Equal("a, \"b\" " + new string('x', 1999 % 70), rows[1999].Name);

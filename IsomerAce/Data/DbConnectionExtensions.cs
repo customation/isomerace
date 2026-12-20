@@ -98,19 +98,9 @@ public static partial class DbConnectionExtensions
             using DbCommand command = CreateCommand(connection, sql, param, transaction, commandTimeout, commandType);
             using DbDataReader reader = command.ExecuteReader(CommandBehavior.SingleResult);
 
-            RowStream<T> rows = RowMappers<T>.Stream(reader);
-
-            for (rows.Check(); reader.Read(); rows.Check())
+            foreach (T item in Mapper<T>.Stream(reader))
             {
-                if (rows.Row(reader, out T item))
-                {
-                    yield return item;
-                }
-            }
-
-            if (rows.End(out T last))
-            {
-                yield return last;
+                yield return item;
             }
         }
         finally
@@ -154,19 +144,9 @@ public static partial class DbConnectionExtensions
             using DbDataReader reader = await command
                 .ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken).ConfigureAwait(false);
 
-            RowStream<T> rows = RowMappers<T>.Stream(reader);
-
-            for (rows.Check(); await reader.ReadAsync(cancellationToken).ConfigureAwait(false); rows.Check())
+            await foreach (T item in Mapper<T>.StreamAsync(reader, cancellationToken).ConfigureAwait(false))
             {
-                if (rows.Row(reader, out T item))
-                {
-                    yield return item;
-                }
-            }
-
-            if (rows.End(out T last))
-            {
-                yield return last;
+                yield return item;
             }
         }
         finally

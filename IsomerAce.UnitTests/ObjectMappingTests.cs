@@ -111,7 +111,7 @@ public class ObjectMappingTests
     [Fact]
     public void MapsMembersByNameWithConversions()
     {
-        OrderDto dto = Mapper<Order, OrderDto>.Map(Sample());
+        OrderDto dto = Mapper<OrderDto>.Map<Order>(Sample());
 
         Assert.Equal(7L, dto.Id);
         Assert.Equal(new DateTime(2026, 12, 15), dto.Placed);
@@ -126,7 +126,7 @@ public class ObjectMappingTests
     [Fact]
     public void FlattensPathsThroughNestedObjects()
     {
-        OrderDto dto = Mapper<Order, OrderDto>.Map(Sample());
+        OrderDto dto = Mapper<OrderDto>.Map<Order>(Sample());
 
         Assert.Equal(3, dto.CustomerId);
         Assert.Equal("Ada", dto.CustomerName);
@@ -136,7 +136,7 @@ public class ObjectMappingTests
     [Fact]
     public void MapsCollectionsAndNestedObjects()
     {
-        OrderDto dto = Mapper<Order, OrderDto>.Map(Sample());
+        OrderDto dto = Mapper<OrderDto>.Map<Order>(Sample());
 
         Assert.Equal(2, dto.Lines!.Length);
         Assert.Equal(("Anvil", 2L, 149.90m), (dto.Lines[0].Product, dto.Lines[0].Quantity, dto.Lines[0].Price));
@@ -150,7 +150,7 @@ public class ObjectMappingTests
     [Fact]
     public void NullsOnTheSourceGiveDefaults()
     {
-        OrderDto dto = Mapper<Order, OrderDto>.Map(new Order { Id = 1 });
+        OrderDto dto = Mapper<OrderDto>.Map(new Order { Id = 1 });
 
         Assert.Equal(1L, dto.Id);
         Assert.Equal(0, dto.CustomerId);
@@ -162,13 +162,13 @@ public class ObjectMappingTests
         Assert.Equal(0m, dto.Total);
         Assert.Null(dto.ShipTo);
         Assert.Null(dto.Previous);
-        Assert.Null(Mapper<Order, OrderDto>.Map(null!));
+        Assert.Null(Mapper<OrderDto>.Map<Order>(null!));
     }
 
     [Fact]
     public void HonoursConfiguration()
     {
-        OrderDto dto = Mapper<Order, OrderDto>.Map(Sample());
+        OrderDto dto = Mapper<OrderDto>.Map<Order>(Sample());
 
         Assert.Equal("target secret", dto.Secret);
         Assert.Equal("2 lines", dto.Summary);
@@ -179,7 +179,7 @@ public class ObjectMappingTests
     {
         OrderDto existing = new() { NoSource = "kept", Discount = 99 };
 
-        OrderDto returned = Mapper<Order, OrderDto>.Map(Sample(), existing);
+        OrderDto returned = Mapper<OrderDto>.Map<Order>(Sample(), existing);
 
         Assert.Same(existing, returned);
         Assert.Equal(7L, existing.Id);
@@ -204,7 +204,7 @@ public class ObjectMappingTests
     [Fact]
     public void MapsLists()
     {
-        List<OrderLineDto> lines = Mapper<OrderLine, OrderLineDto>.MapAll(Sample().Lines!);
+        List<OrderLineDto> lines = Mapper<OrderLineDto>.MapAll(Sample().Lines!);
 
         Assert.Equal(["Anvil", "Hammer"], lines.Select(line => line.Product));
     }
@@ -212,14 +212,14 @@ public class ObjectMappingTests
     [Fact]
     public void MapsSingleValuesAndCollectionsDirectly()
     {
-        Assert.Equal(5L, Mapper<int, long>.Map(5));
-        Assert.Equal(Level.High, Mapper<string, Level>.Map("high"));
-        Assert.Equal("High", Mapper<Level, string>.Map(Level.High));
-        Assert.Equal(2, Mapper<Level, int>.Map(Level.High));
-        Assert.Null(Mapper<int?, long?>.Map(null));
-        Assert.Equal(5L, Mapper<int?, long?>.Map(5));
-        Assert.Equal([1L, 2L], Mapper<int[], List<long>>.Map([1, 2]));
-        Assert.Equal(["1", "2"], Mapper<List<int>, string[]>.Map([1, 2]));
+        Assert.Equal(5L, Mapper<long>.Map(5));
+        Assert.Equal(Level.High, Mapper<Level>.Map("high"));
+        Assert.Equal("High", Mapper<string>.Map<Level>(Level.High));
+        Assert.Equal(2, Mapper<int>.Map<Level>(Level.High));
+        Assert.Null(Mapper<long?>.Map<int?>(null));
+        Assert.Equal(5L, Mapper<long?>.Map(5));
+        Assert.Equal([1L, 2L], Mapper<List<long>>.Map<int[]>([1, 2]));
+        Assert.Equal(["1", "2"], Mapper<string[]>.Map<List<int>>([1, 2]));
     }
 
     private class Mismatch
@@ -231,7 +231,7 @@ public class ObjectMappingTests
     public void AMemberWithNoConversionIsAnErrorWhenCompiled()
     {
         InvalidOperationException exception = Assert.Throws<InvalidOperationException>(
-            () => Mapper<Mismatch, OrderLine>.Map(new Mismatch()));
+            () => Mapper<OrderLine>.Map(new Mismatch()));
 
         Assert.Contains("OrderLine.Product", exception.Message);
         Assert.Contains("Address", exception.Message);

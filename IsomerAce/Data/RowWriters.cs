@@ -79,18 +79,21 @@ internal sealed class RowWriters<TWriter, TName>(WriteTable<TWriter, TName> tabl
         Find(row.Table).Write(row, writer);
     }
 
-    /// <summary>Writes every remaining row of <paramref name="reader"/>.</summary>
-    public void WriteAll(DbDataReader reader, TWriter writer)
+    /// <summary>Writes every remaining row of <paramref name="reader"/>; how many there were.</summary>
+    public long WriteAll(DbDataReader reader, TWriter writer)
     {
         Entry<DbDataReader> entry = Find(reader);
         table.BeginItems(writer);
+        long count = 0;
 
         while (reader.Read())
         {
             entry.Write(reader, writer);
+            count++;
         }
 
         table.EndItems(writer);
+        return count;
     }
 
     /// <summary>
@@ -98,27 +101,29 @@ internal sealed class RowWriters<TWriter, TName>(WriteTable<TWriter, TName> tabl
     /// <see cref="DbDataReader"/> gets the method tuned to its class; any
     /// other reader is read through the interface, with the same results.
     /// </summary>
-    public void WriteAll(IDataReader reader, TWriter writer)
+    public long WriteAll(IDataReader reader, TWriter writer)
     {
         if (reader is DbDataReader dbReader)
         {
-            WriteAll(dbReader, writer);
-            return;
+            return WriteAll(dbReader, writer);
         }
 
         Entry<IDataRecord> entry = FindRecord(reader);
         table.BeginItems(writer);
+        long count = 0;
 
         while (reader.Read())
         {
             entry.Write(reader, writer);
+            count++;
         }
 
         table.EndItems(writer);
+        return count;
     }
 
-    /// <summary>Writes every row of <paramref name="source"/>.</summary>
-    public void WriteAll(DataTable source, TWriter writer)
+    /// <summary>Writes every row of <paramref name="source"/>; how many there were.</summary>
+    public long WriteAll(DataTable source, TWriter writer)
     {
         Entry<DataRow> entry = Find(source);
         table.BeginItems(writer);
@@ -129,19 +134,20 @@ internal sealed class RowWriters<TWriter, TName>(WriteTable<TWriter, TName> tabl
         }
 
         table.EndItems(writer);
+        return source.Rows.Count;
     }
 
-    /// <summary>Writes every row of a table's own collection of rows.</summary>
-    public void WriteAll(DataRowCollection rows, TWriter writer)
+    /// <summary>Writes every row of a table's own collection of rows; how many there were.</summary>
+    public long WriteAll(DataRowCollection rows, TWriter writer)
     {
         if (rows.Count == 0)
         {
             table.BeginItems(writer);
             table.EndItems(writer);
-            return;
+            return 0;
         }
 
-        WriteAll(rows[0].Table, writer);
+        return WriteAll(rows[0].Table, writer);
     }
 
     /// <summary>

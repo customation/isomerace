@@ -19,7 +19,7 @@ public sealed class TargetGraphTests
             Items(writer => writer.Append('['), writer => writer.Append(']'));
         }
 
-        public void Written<TSource>(TSource item) => Write(item, new StringBuilder());
+        public void Written<TSource>(TSource item) => Mapper.Write(item, To(new StringBuilder()));
     }
 
     private static void Fails(Action write)

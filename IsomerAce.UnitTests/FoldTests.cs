@@ -222,7 +222,7 @@ public sealed class FoldTests : IDisposable
         Assert.Empty(orders[2].Lines);
 
         // The pair that names both types does the same, and so does a lazy sequence.
-        Assert.Equal([2, 1, 0], Mapper<FlatRow, Order>.MapAll(Flat.ToList()).Select(order => order.Lines.Count));
+        Assert.Equal([2, 1, 0], Mapper<Order>.MapAll(Flat.ToList()).Select(order => order.Lines.Count));
         Assert.Equal([2, 1, 0], Mapper<Order>.MapAll(Flat.Where(row => row.Id > 0)).Select(order => order.Lines.Count));
     }
 

@@ -117,7 +117,7 @@ public sealed class LineSourceTests
     [Fact]
     public void ALineBecomesAnObjectWithEveryMemberConverted()
     {
-        Person person = People.Map<Person>(Ada);
+        Person person = Mapper<Person>.Map(People.Item(Ada));
 
         Assert.Equal(42, person.Id);
         Assert.Equal("Ada", person.Name);
@@ -132,7 +132,7 @@ public sealed class LineSourceTests
     [Fact]
     public void ANestedObjectIsBuiltFromTheFieldsNamedWithItsNameInFront()
     {
-        Person person = People.Map<Person>(Ada);
+        Person person = Mapper<Person>.Map(People.Item(Ada));
 
         Assert.NotNull(person.Home);
         Assert.Equal("Main St", person.Home.Street);
@@ -142,13 +142,13 @@ public sealed class LineSourceTests
     [Fact]
     public void AnEnumIsReadByNameIgnoringCase()
     {
-        Assert.Equal(Status.Closed, People.Map<Person>(Blank).Status);
+        Assert.Equal(Status.Closed, Mapper<Person>.Map(People.Item(Blank)).Status);
     }
 
     [Fact]
     public void ABlankFieldLeavesTheMemberAsTheConstructorMadeIt()
     {
-        Person person = People.Map<Person>(Blank);
+        Person person = Mapper<Person>.Map(People.Item(Blank));
 
         Assert.Equal("unnamed", person.Name);
         Assert.Equal("none", person.Note);
@@ -160,15 +160,15 @@ public sealed class LineSourceTests
     [Fact]
     public void AnObjectWithOnlyBlankNestedFieldsGetsNoNestedObject()
     {
-        Assert.Null(People.Map<Person>(Blank).Home);
-        Assert.NotNull(People.Map<Person>(Ada).Home);
+        Assert.Null(Mapper<Person>.Map(People.Item(Blank)).Home);
+        Assert.NotNull(Mapper<Person>.Map(People.Item(Ada)).Home);
     }
 
     [Fact]
     public void AConstructorIsFilledFromTheFieldsAndAMissingArgumentIsTheTypesDefault()
     {
-        Entry full = People.Map<Entry>(Ada);
-        Entry blank = People.Map<Entry>(Blank);
+        Entry full = Mapper<Entry>.Map(People.Item(Ada));
+        Entry blank = Mapper<Entry>.Map(People.Item(Blank));
 
         Assert.Equal(new Entry(42, "Ada", 123.5m), full);
         Assert.Equal(new Entry(43, null!, 0m), blank);
@@ -179,7 +179,7 @@ public sealed class LineSourceTests
     {
         Person existing = new() { Name = "keep", Note = "kept", Level = 3 };
 
-        Person returned = People.Map(Blank, existing);
+        Person returned = Mapper<Person>.Map(People.Item(Blank), existing);
 
         Assert.Same(existing, returned);
         Assert.Equal(43, existing.Id);
@@ -191,14 +191,14 @@ public sealed class LineSourceTests
     [Fact]
     public void FillingWithoutATargetIsAnError()
     {
-        Assert.Throws<ArgumentNullException>(() => People.Map<Person>(Ada, null!));
+        Assert.Throws<ArgumentNullException>(() => Mapper<Person>.Map(People.Item(Ada), null!));
     }
 
     [Fact]
     public void ANullLineGivesTheDefault()
     {
-        Assert.Null(People.Map<Person>(null!));
-        Assert.Equal(0, People.Map<int>(null!));
+        Assert.Null(Mapper<Person>.Map(People.Item(null!)));
+        Assert.Equal(0, Mapper<int>.Map(People.Item(null!)));
     }
 
     [Fact]
@@ -206,7 +206,7 @@ public sealed class LineSourceTests
     {
         Person existing = new() { Name = "keep" };
 
-        Assert.Same(existing, People.Map(null!, existing));
+        Assert.Same(existing, Mapper<Person>.Map(People.Item(null!), existing));
         Assert.Equal("keep", existing.Name);
     }
 
@@ -223,7 +223,7 @@ public sealed class LineSourceTests
     [Fact]
     public void EveryLineIsMappedInOrder()
     {
-        List<Person> people = People.MapAll<Person>([Ada, Blank, Ada]);
+        List<Person> people = Mapper<Person>.MapAll(People.Items([Ada, Blank, Ada]));
 
         Assert.Equal([42, 43, 42], people.Select(person => person.Id));
     }
@@ -231,8 +231,8 @@ public sealed class LineSourceTests
     [Fact]
     public void MappingEveryLineOfNothingGivesNothing()
     {
-        Assert.Empty(People.MapAll<Person>([]));
-        Assert.Throws<ArgumentNullException>(() => People.MapAll<Person>(null!));
+        Assert.Empty(Mapper<Person>.MapAll(People.Items([])));
+        Assert.Throws<ArgumentNullException>(() => Mapper<Person>.MapAll(People.Items(null!)));
     }
 
     [Fact]
@@ -240,8 +240,8 @@ public sealed class LineSourceTests
     {
         NamedLineSource named = new(Layout);
 
-        Assert.Equal((42, "Ada"), named.Map<(int, string)>(Ada));
-        Assert.Equal((42, "Ada", new DateTime(1815, 12, 10)), named.Map<(int, string, DateTime)>(Ada));
+        Assert.Equal((42, "Ada"), Mapper<(int, string)>.Map(named.Item(Ada)));
+        Assert.Equal((42, "Ada", new DateTime(1815, 12, 10)), Mapper<(int, string, DateTime)>.Map(named.Item(Ada)));
     }
 
     [Fact]
@@ -249,9 +249,9 @@ public sealed class LineSourceTests
     {
         NamedLineSource named = new(Layout);
 
-        Assert.Equal(42, named.Map<int>(Ada));
-        Assert.Equal(42L, named.Map<long>(Ada));
-        Assert.Equal("42", named.Map<string>(Ada));
+        Assert.Equal(42, Mapper<int>.Map(named.Item(Ada)));
+        Assert.Equal(42L, Mapper<long>.Map(named.Item(Ada)));
+        Assert.Equal("42", Mapper<string>.Map(named.Item(Ada)));
     }
 
     [Fact]
@@ -267,14 +267,14 @@ public sealed class LineSourceTests
     [Fact]
     public void ObjectsAreStillFilledFromASourceWithNames()
     {
-        Assert.Equal(42, new NamedLineSource(Layout).Map<Person>(Ada).Id);
+        Assert.Equal(42, Mapper<Person>.Map(new NamedLineSource(Layout).Item(Ada)).Id);
     }
 
     [Fact]
     public void AnObjectTargetWithoutNamesTakesNoSingleValue()
     {
         // Without names there is no first field: the item itself is the single value, and it is text.
-        Assert.Equal("Ada pioneer", People.Map<string>("Ada pioneer"));
+        Assert.Equal("Ada pioneer", Mapper<string>.Map(People.Item("Ada pioneer")));
     }
 
     // ---- reading in order -------------------------------------------------------------------
@@ -305,7 +305,7 @@ public sealed class LineSourceTests
     {
         OrderedSource source = new();
 
-        Reversed result = source.Map<Reversed>("xyz");
+        Reversed result = Mapper<Reversed>.Map(source.Item("xyz"));
 
         Assert.Equal(["A", "B", "C"], source.Log);
         Assert.Equal("x", result.A);
@@ -356,25 +356,25 @@ public sealed class LineSourceTests
     [Fact]
     public void AnAlternativeOfExactlyTheMembersTypeIsPicked()
     {
-        Assert.Equal(1007, new RuleSource().Map<Rules>("7").AsInt);
+        Assert.Equal(1007, Mapper<Rules>.Map(new RuleSource().Item("7")).AsInt);
     }
 
     [Fact]
     public void ANullableMemberIsReadAsItsValueType()
     {
-        Assert.Equal(1007, new RuleSource().Map<Rules>("7").AsNullableInt);
+        Assert.Equal(1007, Mapper<Rules>.Map(new RuleSource().Item("7")).AsNullableInt);
     }
 
     [Fact]
     public void ARegisteredConversionToExactlyTheMembersTypeIsUsed()
     {
-        Assert.Equal(2007L, new RuleSource().Map<Rules>("7").AsLong);
+        Assert.Equal(2007L, Mapper<Rules>.Map(new RuleSource().Item("7")).AsLong);
     }
 
     [Fact]
     public void ARegisteredConversionTheEngineCanContinueFromIsUsedForOtherTypes()
     {
-        Rules rules = new RuleSource().Map<Rules>("7");
+        Rules rules = Mapper<Rules>.Map(new RuleSource().Item("7"));
 
         // Both conversions lead on to these types; the one registered first is used.
         Assert.Equal(3007f, rules.AsFloat);
@@ -385,7 +385,7 @@ public sealed class LineSourceTests
     [Fact]
     public void AValueNothingConvertsIsGivenAsItIsAndTheEngineConvertsIt()
     {
-        Rules rules = new RuleSource().Map<Rules>("7");
+        Rules rules = Mapper<Rules>.Map(new RuleSource().Item("7"));
 
         Assert.Equal(TimeSpan.FromDays(7), rules.AsSpan);
         Assert.Equal("7", rules.AsText);
@@ -396,9 +396,9 @@ public sealed class LineSourceTests
     {
         RuleSource source = new();
 
-        Assert.Equal(2007L, source.Map<long>("7"));
-        Assert.Equal(3007.0, source.Map<double>("7"));
-        Assert.Equal("7", source.Map<string>("7"));
-        Assert.Equal(3007m, source.Map<decimal>("7"));
+        Assert.Equal(2007L, Mapper<long>.Map(source.Item("7")));
+        Assert.Equal(3007.0, Mapper<double>.Map(source.Item("7")));
+        Assert.Equal("7", Mapper<string>.Map(source.Item("7")));
+        Assert.Equal(3007m, Mapper<decimal>.Map(source.Item("7")));
     }
 }

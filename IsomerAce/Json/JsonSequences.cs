@@ -54,7 +54,7 @@ internal readonly struct JsonObjectEntries
     public PropertyEntries GetEnumerator() => new(_object.EnumerateObject());
 
     /// <summary>The enumerator over the properties of an object, as entries.</summary>
-    public struct PropertyEntries : IEnumerator<KeyValuePair<string, JsonElement>>
+    internal struct PropertyEntries : IEnumerator<KeyValuePair<string, JsonElement>>
     {
         private JsonElement.ObjectEnumerator _properties;
 

@@ -39,7 +39,7 @@ read as a `DateTimeOffset` is taken as UTC. A `DateTimeOffset` becomes a
 your own at start-up:
 
 ```csharp
-MapperConversions.Add<string, Money>(text => Money.Parse(text));
+Mapper.AddConversion<string, Money>(text => Money.Parse(text));
 ```
 
 A failure says which column and member:

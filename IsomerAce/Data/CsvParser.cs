@@ -126,7 +126,7 @@ internal sealed class CsvParser
     }
 
     /// <summary>What <see cref="TakeRow"/> did.</summary>
-    public enum Step
+    internal enum Step
     {
         /// <summary>A row was taken: its fields are in place until the next call.</summary>
         Row,

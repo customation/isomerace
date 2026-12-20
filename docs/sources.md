@@ -68,7 +68,7 @@ public class LineSource(params Field[] layout) : Source<string>
 
 LineSource people = new(new("Id", 0, 4), new("Name", 4, 12), new("Born", 16, 10), new("Score", 26, 8));
 
-Person ada = people.Map<Person>("42  Ada         1815-12-10123.5   ");   // Id 42, Name "Ada", Born 1815-12-10, Score 123.5
+Person ada = Mapper<Person>.Map(people.Item("42  Ada         1815-12-10123.5   "));   // Id 42, Name "Ada", Born 1815-12-10, Score 123.5
 ```
 
 **Values probed for in each item.** A JSON object has whatever properties it
@@ -131,7 +131,7 @@ public sealed class PropertyNames(IReadOnlyList<string> names) : IEquatable<Prop
 
 JsonSource json = new();
 
-Person person = json.Map<Person>(JsonDocument.Parse("""{"name":"Ada","age":36,"home":{"city":"London"}}""").RootElement);
+Person person = Mapper<Person>.Map(json.Item(JsonDocument.Parse("""{"name":"Ada","age":36,"home":{"city":"London"}}""").RootElement));
 ```
 
 The library has a `JsonSource` of its own, written this way and on this public
@@ -154,7 +154,7 @@ fields". The default is "the values of" and the item's type.
 
 **`Names`** lists every value name in the source's order, for sources that know
 them before an item is read. A tuple is then filled by position, and a single
-value (`Map<int>(line)`) is the first value. Without it, a single value is the
+value (`Mapper<int>.Map(source.Item(line))`) is the first value. Without it, a single value is the
 item itself, and only an object is filled value by value.
 
 ```csharp
@@ -165,8 +165,8 @@ public sealed class NamedLineSource(params Field[] layout) : LineSource(layout)
 
 NamedLineSource named = new(new("Id", 0, 4), new("Name", 4, 12));
 
-(int, string) pair = named.Map<(int, string)>("42  Ada         ");   // (42, "Ada")
-int id = named.Map<int>("42  Ada         ");                         // 42
+(int, string) pair = Mapper<(int, string)>.Map(named.Item("42  Ada         "));   // (42, "Ada")
+int id = Mapper<int>.Map(named.Item("42  Ada         "));                         // 42
 ```
 
 **`ReadsInOrder`** is true for a source whose values can be read only once
@@ -196,7 +196,7 @@ public sealed class LetterSource : Source<string>
 }
 
 // Letters has C, B and A, in that order; the values are still read as A, B, C.
-Letters result = new LetterSource().Map<Letters>("xyz");   // A "x", B "y", C "z"
+Letters result = Mapper<Letters>.Map(new LetterSource().Item("xyz"));   // A "x", B "y", C "z"
 ```
 
 **`PrefixedValues`** is true (the default) when `Customer` may be built from
@@ -242,19 +242,23 @@ message: "Field 'Born' at 16".
 An argument is what the read is given besides the item, fixed when the value
 is described: a field, a key, an offset. It saves a lambda that captures.
 
-**`Map`, `MapAll`, `Stream` and `For`** run the source:
+**`Item`, `Items` and `For`** hand the source to the mapper. A source describes
+and does not run: `Item` and `Items` wrap what you hold as an
+[input](#an-input-of-your-own) that says "this item, read by this source", and
+`Mapper<T>` reads it:
 
 ```csharp
-Person one = people.Map<Person>(line);                  // null gives null
-Person existing = people.Map(line, new Person());       // sets the members, returns the object
-List<Person> all = people.MapAll<Person>(lines);        // folds where the source folds
-IEnumerable<Person> lazy = people.Stream<Person>(lines);
-Func<string, Person> map = people.For<Person>();        // for a loop of one's own
+Person one = Mapper<Person>.Map(people.Item(line));                  // null gives null
+Person existing = Mapper<Person>.Map(people.Item(line), new Person());   // sets the members, returns the object
+List<Person> all = Mapper<Person>.MapAll(people.Items(lines));       // folds where the source folds
+IEnumerable<Person> lazy = Mapper<Person>.Stream(people.Items(lines));
+Func<string, Person> map = people.For<Person>();                     // for a loop of one's own
 ```
 
 A method is compiled for each target type on first use and kept in the source
-instance. `For` gives that method. `Map` looks it up on each call, so a loop
-that maps many items takes `For` once.
+instance. `For` gives that method. `Mapper<T>.Map` looks it up on each call, so a
+loop that maps many items takes `For` once. An item of a source that is
+[registered](#registration) needs no wrapper: `Mapper<T>.Map(item)`.
 
 ## What a value is
 
@@ -455,7 +459,7 @@ public sealed class SettingsSource : Source<string>
         => (T)Enum.Parse(typeof(T), text, ignoreCase: true);
 }
 
-Settings settings = new SettingsSource().Map<Settings>("status=paid;rights=read, write;retries=3");
+Settings settings = Mapper<Settings>.Map(new SettingsSource().Item("status=paid;rights=read, write;retries=3"));
 // Status Paid, Rights Read | Write, Retries 3
 ```
 
@@ -466,12 +470,12 @@ enums and for the number types the engine has no conversion for; its arrays and
 objects are struct sequences (rules 5 and 6), and its `Uri`, `Version` and
 `JsonElement` are exact conversions.
 
-A source without `Names` makes a single value (`json.Map<int>(element)`) from
+A source without `Names` makes a single value (`Mapper<int>.Map(json.Item(element))`) from
 the item itself, by rule 2 or 7. With `Names` it is the first value.
 
 A type the source converts an item to (rule 2, or an open conversion that
 answers for it) is a single value too, however many members it has: as the root
-(`Map<Uri>(item)`, `MapAll`, `Stream`, `For`), as an element of a list, an array
+(`Mapper<Uri>.Map(source.Item(item))`, `MapAll`, `Stream`, `For`), as an element of a list, an array
 or a set, as a member and as the value of a dictionary, it is made by the
 conversion and not built from members, and an item that is no object is not
 refused for it (`NotAnObject` is asked only where an object is built from
@@ -578,20 +582,20 @@ public sealed class TicketSource : Source<Ticket>
     };
 }
 
-MapperSources.Add(new TicketSource());
+Mapper.AddSource(new TicketSource());
 Ticket ticket = new("hello");
 
 Summary summary = Mapper<Summary>.Map(ticket);                                    // Text "hello", Length 5
 List<Summary> all = Mapper<Summary>.MapAll(new List<Ticket> { ticket, new("hi") });
 Summary filled = Mapper<Summary>.Map(ticket, new Summary { Text = "old" });
-Summary byPair = Mapper<Ticket, Summary>.Map(ticket);
+Summary byType = Mapper<Summary>.Map<Ticket>(ticket);   // the same, with the item's type written out
 ```
 
 Register a source for a type of your own. A type from the framework or
 another library is registered for the whole process, so for every use of it.
 
 This holds for `Mapper<TTarget>.Map` and `MapAll`, for the pair
-`Mapper<TItem, TTarget>` (`Compiled`, `UnmappedMembers`, `AssertMapped`, and
+`Mapper<TItem, TTarget>` (`UnmappedMembers`, `AssertMapped`, and
 `Configure` with `Ignore` and `Set`), for a member of type `TItem` of an
 object being mapped, which becomes an object member, and for a member
 `IEnumerable<TItem>`, `List<TItem>` or `TItem[]`, which becomes a collection of
@@ -677,8 +681,8 @@ member reads: where the member's type has a null (a reference type, or a
 is not called for it. The member is left as the constructor made it, and a
 constructor parameter gets the default it declares, else the type's default. A
 null reference is null whatever `IsNull` says, and is never passed to it.
-`IsNull` is asked for the items that are written through a target (`Write`,
-`WriteAll`, `For(target)`) too, after the test for a null reference: a null item is
+`IsNull` is asked for the items that are written through a target (`Mapper.Write`,
+`Mapper.WriteAll`, `For(target)`) too, after the test for a null reference: a null item is
 written as a null reference is, as the target's null put for an element (`PutNullElement`)
 and for a root. A source that does not override `IsNull` has nothing added to the
 method that writes.
@@ -686,7 +690,7 @@ method that writes.
 **`NotAnObject`** gives the reason an item cannot be read value by value, in
 words, or null when it can. It is asked after `IsNull`, at the start of every
 method that builds an object from the values of an item (the root of
-`Map<T>`, a member that is an object, an element of a collection of objects, a
+`Mapper<T>.Map`, a member that is an object, an element of a collection of objects, a
 fill, a fold), and a text means the item is refused: nothing is read from it.
 A struct without settable members is refused the same way. The methods that read
 the item as a single value or as a collection do not ask.
@@ -759,7 +763,7 @@ public sealed class CellSource : Source<Cell>
     private static Exception Wrong(string wanted, Cell cell) => new FormatException($"{wanted} is wanted, and this is a {cell.Kind}.");
 }
 
-Node node = new CellSource().Map<Node>(cell);   // a null cell gives null; a cell that is no record fails
+Node node = Mapper<Node>.Map(new CellSource().Item(cell));   // a null cell gives null; a cell that is no record fails
 ```
 
 A `next` that is a null cell leaves `Next` null, a `kids` element that is a null
@@ -831,7 +835,7 @@ public sealed class Person
 }
 
 TaggedSource tagged = new("full_name", "Password");
-Person person = tagged.Map<Person>(new() { ["full_name"] = "Ada", ["Password"] = "x" });   // Name "Ada", Password null
+Person person = Mapper<Person>.Map(tagged.Item(new() { ["full_name"] = "Ada", ["Password"] = "x" }));   // Name "Ada", Password null
 ```
 
 ## Folding and streaming
@@ -848,7 +852,7 @@ public sealed class ExportSource : Source<string>
     // Find as for the fixed-width line above, with the fields Id, Customer, LinesId, LinesProduct, LinesQuantity.
 }
 
-List<Order> orders = new ExportSource().MapAll<Order>(lines);
+List<Order> orders = Mapper<Order>.MapAll(new ExportSource().Items(lines));
 ```
 
 Orders come back in the order their keys first came, and the lines of an order
@@ -861,7 +865,7 @@ end. Nothing but the order being made is held, and one key for each order
 that was handed out.
 
 ```csharp
-foreach (Order order in new ExportSource().Stream<Order>(lines))
+foreach (Order order in Mapper<Order>.Stream(new ExportSource().Items(lines)))
 {
     // order.Lines is complete here
 }
@@ -876,6 +880,93 @@ the lines are read when the result is enumerated.
 A target that collects nothing from the source is mapped item by item, in
 `MapAll` and in `Stream`.
 
+## An input of your own
+
+`Mapper<T>` reads from what it is handed. An **input** is a value that says "this
+data, read this way": `Json.From(text)`, `Csv.File(path)` and
+`source.Items(lines)` are inputs. A source describes the values of one item;
+an input is a whole read, and it is the form in which a format of your own
+meets `Mapper<T>`.
+
+An input is a type that implements `IInput`, five members, one for each way
+`Mapper<T>` asks for objects:
+
+```csharp
+public interface IInput
+{
+    T Map<T>();
+    List<T> MapAll<T>();
+    IEnumerable<T> Stream<T>();
+    Task<List<T>> MapAllAsync<T>(CancellationToken cancellationToken);
+    IAsyncEnumerable<T> StreamAsync<T>(CancellationToken cancellationToken);
+}
+```
+
+`Mapper<T>.Map(input)` calls `input.Map<T>()`, and `MapAll`, `Stream`,
+`MapAllAsync` and `StreamAsync` call the member of the same name. An input
+usually opens its data, reads it into something `Mapper<T>` already reads (a
+sequence of dictionaries, a reader, your own source's items) and hands that to
+`Mapper<T>`. This one reads a text file of records, one on each line, written
+as `Id=7;Name=Ada`:
+
+```csharp
+public readonly struct RecordsFile(string path) : IInput
+{
+    T IInput.Map<T>() => Mapper<T>.Map(Records().FirstOrDefault());
+
+    List<T> IInput.MapAll<T>() => Mapper<T>.MapAll(Records());
+
+    IEnumerable<T> IInput.Stream<T>() => Mapper<T>.Stream(Records());
+
+    Task<List<T>> IInput.MapAllAsync<T>(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(Mapper<T>.MapAll(Records()));
+    }
+
+    IAsyncEnumerable<T> IInput.StreamAsync<T>(CancellationToken cancellationToken) => Mapper<T>.StreamAsync(Records(), cancellationToken);
+
+    // An iterator: the file is opened when the first record is asked for, and closed when the enumeration ends or is left.
+    private IEnumerable<Dictionary<string, object?>> Records()
+    {
+        foreach (string line in File.ReadLines(path))
+        {
+            yield return line.Split(';')
+                .Select(field => field.Split(['='], 2))
+                .ToDictionary(pair => pair[0], pair => (object?)pair[1]);
+        }
+    }
+}
+
+public static class Records
+{
+    public static RecordsFile File(string path) => new(path);
+}
+
+List<Person> people = Mapper<Person>.MapAll(Records.File("people.txt"));
+foreach (Person person in Mapper<Person>.Stream(Records.File("people.txt"))) { }
+```
+
+Four rules make an input behave like the ones of the library:
+
+- **An input opens what it reads and closes what it opened**, also when the
+  read fails or the enumeration is left. A reader, a stream or a sequence that
+  the caller handed in stays the caller's.
+- **`Stream` and `StreamAsync` open at the first `MoveNext`**, not when they
+  are called, so an input that is made and never enumerated has opened nothing.
+  An iterator method does that by itself; a call such as `File.ReadLines(path)`
+  does not (it opens the file at once), so it is called inside one, as above.
+- **The asynchronous members do not block on what can be awaited.** An input
+  over a stream awaits its reads, header included. The input above has no
+  asynchronous read to call, so its asynchronous members run the synchronous
+  ones.
+- **A struct input is not boxed.** `Mapper<T>` calls its members through a
+  method compiled for its own type, so a `readonly struct` costs no allocation
+  of its own. `IInput` is best implemented explicitly, as above, so that the
+  type has no second way to map beside `Mapper<T>`.
+
+`Mapper<T>.Map(input, target)` is refused: an input is read into new objects.
+
 ## Writing items to a target
 
 A source that lists its `Names` can also be written from: each item goes to a
@@ -886,13 +977,14 @@ names.
 NamedLineSource people = new(new Field("Id", 0, 4), new Field("Name", 4, 12), new Field("Born", 16, 10), new Field("Score", 26, 8));
 JsonTarget json = new();
 
-people.Write("42  Ada         1815-12-10123.5   ", writer, json);    // {"Id":"42","Name":"Ada","Born":"1815-12-10","Score":"123.5"}
-people.WriteAll(lines, writer, json);                                 // an array of such objects
-Action<string, Utf8JsonWriter> write = people.For(json);              // for a loop of one's own
+Mapper.Write(people.Item("42  Ada         1815-12-10123.5   "), json.To(writer));   // {"Id":"42","Name":"Ada","Born":"1815-12-10","Score":"123.5"}
+Mapper.WriteAll(people.Items(lines), json.To(writer));                                 // an array of such objects
+Action<string, Utf8JsonWriter> write = people.For(json);                               // for a loop of one's own
 ```
 
-`Write` and `WriteAll` take the item (or items) first, then the writer, then the
-target. `For` takes the target and gives the method for an item and a writer. The method is made for each target on first use and kept in the source
+`Mapper.Write` and `Mapper.WriteAll` take the item (or items) first, wrapped
+by the source, then the output the target makes for a writer. `For` takes the
+target and gives the method for an item and a writer. The method is made for each target on first use and kept in the source
 instance. A source without `Names` cannot be written, since its values are not
 known before an item is read: `For` says so and names the source by its
 `Description`. A failing read is reported through `Failed`, with "could not be
@@ -902,8 +994,8 @@ A source that overrides [`IsNull`](#items-that-are-not-objects) is asked of each
 that is written, as of each that is read: a null item is written as the target's null
 put for an element, as a null reference is.
 
-An item of a source that is registered is written by the target itself:
-`json.Write(item, writer)`. [Writing to targets of your own](targets.md) has
+An item of a source that is registered is written as any other:
+`Mapper.Write(item, json.To(writer))`. [Writing to targets of your own](targets.md) has
 the rules.
 
 ## Sources read through a reader
@@ -1200,7 +1292,7 @@ that cannot be read, and `TryFor` does not answer false for it.
   be inlined.
 - **Nothing is looked up for each value.** Delegates, arguments and the
   nested methods are constants of the compiled method.
-- **`Map` looks the compiled method up** in a dictionary on each call.
+- **`Mapper<T>.Map` of an item looks the compiled method up** in a dictionary on each call.
   `For<T>()` once, and then the delegate, is what a loop wants. The cache
   does not lock.
 - **Compiling takes a lock** in the instance, once for each target type, and

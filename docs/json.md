@@ -8,14 +8,18 @@ are matched by member name, values are converted to the types the members
 have, a nested object is a nested method, and a failure says which property
 and which member.
 
-There are three types in the namespace `IsomerAce.Json`:
+JSON is data you hand to [`Mapper<T>`](mapper.md), and a place you hand to
+`Mapper`. There are three types in the namespace `IsomerAce.Json`:
 
 - **`JsonSource`** reads JSON text, bytes and streams, and a `JsonElement`, into
   objects.
 - **`JsonTarget`** writes objects, dictionaries, rows, tables and readers to a
   `Utf8JsonWriter`.
-- **`Json`** is the short form of both, over `JsonSource.Default` and
-  `JsonTarget.Default`.
+- **`Json`** says where JSON comes from and where it goes, over
+  `JsonSource.Default` and `JsonTarget.Default` or the ones you give it:
+  `Json.From(...)` is an input for `Mapper<T>`, and `Json.ToText()`,
+  `Json.ToUtf8()` and `Json.To(...)` are outputs for `Mapper.Write` and
+  `Mapper.WriteAll`. It maps and writes nothing itself.
 
 The examples here use these classes:
 
@@ -46,20 +50,28 @@ public sealed class Order
 ```csharp
 using IsomerAce.Json;
 
-Order? order = Json.Read<Order>(text);   // from JSON text
-string json = Json.Text(order);          // to JSON text
+Order? order = Mapper<Order>.Map(Json.From(text));       // from JSON text
+string json = Mapper.Write(order, Json.ToText());        // to JSON text
 ```
 
 ## Reading
 
-The short forms are on `Json`, and the same methods are on a `JsonSource`:
+`Json.From(text)`, `Json.From(utf8)` (a `byte[]` or a `ReadOnlyMemory<byte>`)
+and `Json.From(stream)` are inputs: the JSON, read by `JsonSource.Default`.
+`Json.From(x, source)` reads it with a `JsonSource` of your own. `Mapper<T>`
+reads them:
 
 | | |
 |---|---|
-| `Read<T>(string)`, `Read<T>(ReadOnlySpan<byte>)`, `Read<T>(Stream)` | One JSON document, as a `T`. |
-| `ReadAll<T>(string)`, `ReadAll<T>(ReadOnlySpan<byte>)` | The elements of a JSON array, as a `List<T>`. |
-| `ReadAll<T>(Stream)` | The elements of a JSON array, one at a time as the stream is read. |
-| `ReadAllAsync<T>(Stream, CancellationToken)` | The same without blocking, as an `IAsyncEnumerable<T>`. |
+| `Mapper<T>.Map(Json.From(x))` | One JSON document, as a `T`. |
+| `Mapper<T>.MapAll(Json.From(x))` | The elements of a JSON array, as a `List<T>`. |
+| `Mapper<T>.Stream(Json.From(stream))` | The elements of a JSON array, one at a time as the stream is read. |
+| `Mapper<T>.StreamAsync(Json.From(stream), cancellationToken)` | The same without blocking, as an `IAsyncEnumerable<T>`. |
+| `Mapper<T>.MapAllAsync(Json.From(stream), cancellationToken)` | The elements as a `List<T>`, without blocking. |
+
+A span cannot be handed to a generic method, so it has the one door of its own,
+on the source: `JsonSource.Default.Read<T>(utf8Span)` and
+`ReadAll<T>(utf8Span)`. Everything else goes through `Mapper<T>`.
 
 `T` is a class, a record, a struct, a single value, or a list or array of
 those. Bytes may start with a byte order mark.
@@ -67,19 +79,19 @@ those. Bytes may start with a byte order mark.
 ```csharp
 string text = """{"id":7,"customer":"Ada","address":{"city":"London","street":"Main St"},"total":25.5,"placed":"2026-03-01T10:00:00Z","lines":[{"product":"Anvil","quantity":2},{"product":"Rope","quantity":1}]}""";
 
-Order? order = Json.Read<Order>(text);   // Id 7, Customer "Ada", Address.City "London", Total 25.5, two Lines
-Order? fromBytes = Json.Read<Order>(utf8);
-Order? fromStream = Json.Read<Order>(stream);
+Order? order = Mapper<Order>.Map(Json.From(text));   // Id 7, Customer "Ada", Address.City "London", Total 25.5, two Lines
+Order? fromBytes = Mapper<Order>.Map(Json.From(utf8));
+Order? fromStream = Mapper<Order>.Map(Json.From(stream));
 
-int five = Json.Read<int>("5");
-List<Order>? orders = Json.Read<List<Order>>("[ ... ]");
-List<int> numbers = Json.ReadAll<int>("[1,2,3]"u8);   // 1, 2, 3
-Order? nothing = Json.Read<Order>("null");            // null
+int five = Mapper<int>.Map(Json.From("5"));
+List<Order>? orders = Mapper<List<Order>>.Map(Json.From("[ ... ]"));
+List<int> numbers = JsonSource.Default.ReadAll<int>("[1,2,3]"u8);   // 1, 2, 3
+Order? nothing = Mapper<Order>.Map(Json.From("null"));            // null
 ```
 
 A document that is JSON null gives `default`. A text or a stream that is null
 is an `ArgumentNullException`; text that is not JSON is the `JsonException`
-that System.Text.Json gives. No method closes a stream.
+that System.Text.Json gives. No read closes a stream.
 
 ### How reading works
 
@@ -95,7 +107,7 @@ in one pass over the text.
 - **Bytes are read where they are.** A string is turned into UTF-8 in a buffer
   of the array pool, and a stream that is read as one value is read to its end
   into one. Neither is kept.
-- **A stream read one element at a time** (`ReadAll`, `ReadAllAsync`) keeps a
+- **A stream read one element at a time** (`Stream`, `StreamAsync`) keeps a
   buffer of the pool, makes sure that a whole element is in it, reads exactly
   that element and drops its bytes. No document is made for an element.
 - **A name is found by guessing the one that followed the last name.** What
@@ -120,7 +132,7 @@ in one pass over the text.
 
 A member is read from the property with its name, exactly as written, and
 otherwise from the property with the name the naming policy gives it. For
-`JsonSource.Default` and the short forms that is camel case: `FirstName` is
+`JsonSource.Default` that is camel case: `FirstName` is
 read from `FirstName`, else from `firstName`. Where a member has
 `[SourceName("nick")]`, those names come first. The first property that is
 found and is not JSON null is the value.
@@ -134,12 +146,12 @@ public sealed class Customer
     public string? Alias { get; set; }
 }
 
-Json.Read<Customer>("""{"FirstName":"Exact","firstName":"Camel"}""");    // FirstName "Exact"
-Json.Read<Customer>("""{"firstName":"Camel"}""");                        // FirstName "Camel"
-Json.Read<Customer>("""{"nick":"Countess"}""");                          // Alias "Countess"
+Mapper<Customer>.Map(Json.From("""{"FirstName":"Exact","firstName":"Camel"}"""));    // FirstName "Exact"
+Mapper<Customer>.Map(Json.From("""{"firstName":"Camel"}"""));                        // FirstName "Camel"
+Mapper<Customer>.Map(Json.From("""{"nick":"Countess"}"""));                          // Alias "Countess"
 
-new JsonSource(JsonNamingPolicy.SnakeCaseLower).Read<Customer>("""{"first_name":"Snake"}""");   // FirstName "Snake"
-new JsonSource(null).Read<Customer>("""{"firstName":"Camel","FirstName":"Own"}""");             // FirstName "Own"
+Mapper<Customer>.Map(Json.From("""{"first_name":"Snake"}""", new JsonSource(JsonNamingPolicy.SnakeCaseLower)));   // FirstName "Snake"
+Mapper<Customer>.Map(Json.From("""{"firstName":"Camel","FirstName":"Own"}""", new JsonSource(null)));             // FirstName "Own"
 ```
 
 `new JsonSource(naming)` takes any `JsonNamingPolicy`; `null` reads the
@@ -175,8 +187,8 @@ public sealed class Person
     public string? Secret { get; set; }
 }
 
-Json.Read<Person>("""{"first_name":"Ada","Secret":"x"}""");   // First "Ada", Secret null
-Json.Text(new Person { First = "Ada", Secret = "x" });        // {"first_name":"Ada"}
+Mapper<Person>.Map(Json.From("""{"first_name":"Ada","Secret":"x"}"""));   // First "Ada", Secret null
+Mapper.Write(new Person { First = "Ada", Secret = "x" }, Json.ToText());   // {"first_name":"Ada"}
 ```
 
 No other attribute is honoured: not `[JsonPropertyOrder]`, `[JsonInclude]`,
@@ -244,10 +256,10 @@ public sealed class Ticket
     public Rights Rights { get; set; }
 }
 
-Json.Read<Ticket>("""{"id":1,"status":"paid","rights":"read, WRITE"}""");   // Paid, Read | Write
-Json.Read<Ticket>("""{"id":2,"status":3,"rights":3}""");                     // Shipped, Read | Write
-Json.Read<Ticket>("""{"status":"3"}""");                                     // DataException
-Json.Read<Ticket>("""{"status":"Lost"}""");                                  // DataException
+Mapper<Ticket>.Map(Json.From("""{"id":1,"status":"paid","rights":"read, WRITE"}"""));   // Paid, Read | Write
+Mapper<Ticket>.Map(Json.From("""{"id":2,"status":3,"rights":3}"""));                     // Shipped, Read | Write
+Mapper<Ticket>.Map(Json.From("""{"status":"3"}"""));                                     // DataException
+Mapper<Ticket>.Map(Json.From("""{"status":"Lost"}"""));                                  // DataException
 ```
 
 A number that fits the enum's type but is not one of its members is
@@ -279,18 +291,18 @@ public sealed class Basket
     public Dictionary<string, Line> Lines { get; set; } = [];
 }
 
-Basket? basket = Json.Read<Basket>("""{"counts":{"Apples":3,"Pears":4},"lines":{"a":{"product":"Anvil","quantity":2}}}""");
+Basket? basket = Mapper<Basket>.Map(Json.From("""{"counts":{"Apples":3,"Pears":4},"lines":{"a":{"product":"Anvil","quantity":2}}}"""));
 
 // basket.Counts["Apples"] is 3, basket.Lines["a"].Product is "Anvil"
 ```
 
-A dictionary is also read as the root: `Json.Read<Dictionary<string, int>>("""{"Apples":3}""")`.
+A dictionary is also read as the root: `Mapper<Dictionary<string, int>>.Map(Json.From("""{"Apples":3}"""))`.
 
 ### `JsonElement` and `object` members
 
 A member of type `JsonElement` gets the property's element, and a member of
 type `object` the same element as an object. Both are copies, so they stay
-usable after `Read` is done with the JSON they came from. The same holds
+usable after the read is done with the JSON they came from. The same holds
 for the elements of a `List<JsonElement>`, a `JsonElement[]` or a
 `List<object>`, and for the values of a dictionary.
 
@@ -302,19 +314,19 @@ public sealed class Envelope
     public object? Extra { get; set; }
 }
 
-Envelope? envelope = Json.Read<Envelope>("""{"number":1,"payload":{"city":"Rome","tags":["a","b"]},"extra":[1,2]}""");
+Envelope? envelope = Mapper<Envelope>.Map(Json.From("""{"number":1,"payload":{"city":"Rome","tags":["a","b"]},"extra":[1,2]}"""));
 
 string? city = envelope.Payload.GetProperty("city").GetString();   // "Rome"
 int tags = envelope.Payload.GetProperty("tags").GetArrayLength();   // 2
 JsonElement extra = (JsonElement)envelope.Extra!;                  // an array of two numbers
 ```
 
-`Json.Read<JsonElement>(text)` and `Json.ReadAll<JsonElement>(text)` clone the same way,
+`Mapper<JsonElement>.Map(Json.From(text))` and `MapAll` clone the same way,
 and so does everything that holds elements: `IEnumerable<JsonElement>` (which
 is a `List<JsonElement>`), `HashSet<JsonElement>`, `JsonElement?` and a list of it. A JSON null is `null` for an
 `object`, and a `JsonElement` of kind `Null` for a `JsonElement` that is a member, an
 element of a list or an entry of a dictionary. A root that is JSON null is the default
-of the type, as for every type: `Json.Read<JsonElement>("null")` is `default`, an
+of the type, as for every type: `Mapper<JsonElement>.Map(Json.From("null"))` is `default`, an
 element of kind `Undefined`. A nested object or
 array that is mapped to a class or a list is not cloned: it is read into the objects,
 and the document goes.
@@ -327,7 +339,7 @@ its type, and the reason; the exception that was thrown is the inner
 exception:
 
 ```csharp
-Json.Read<Order>("""{"id":"seven"}""");
+Mapper<Order>.Map(Json.From("""{"id":"seven"}"""));
 // DataException: Property 'id' could not be read into Order.Id (Int32): The requested operation requires an element of type 'Number', but the target element has type 'String'.
 ```
 
@@ -345,7 +357,7 @@ Property 'counts' could not be read into Basket.Counts (Dictionary`2): The entry
 An element that is an object names its own property and member, as a nested
 object does. A value that is not an object where one is wanted is refused
 with `A JSON object is wanted, and this is a JSON number.`, in a nested
-object, as the root, as an element of a list or of `ReadAll`, and where an
+object, as the root, as an element of a list or of `MapAll`, and where an
 element is passed to `Map`. A member names itself (`Property 'address' could
 not be read into Order.Address (Address): A JSON object is wanted, and this is
 a JSON number.`), an element of a list its index, and a root the type
@@ -354,7 +366,7 @@ A JSON array where an object is wanted is refused that way, and so is a value
 that is no array where a list is wanted: `A JSON array is wanted, and this is a
 JSON object.`
 
-A root or an element of `ReadAll` that is a single value, a list or a
+A root or an element of `MapAll` that is a single value, a list or a
 dictionary says which one it was:
 
 ```
@@ -378,7 +390,7 @@ succeeds enters each once.
 
 #### A stream sees one element at a time
 
-`ReadAll` and `ReadAllAsync` over a stream read the elements as they come, so they can
+`Stream` and `StreamAsync` over a stream read the elements as they come, so they can
 say only what the element in hand says. When an element holds a value that cannot be
 read and the text after it is not JSON (`[{"id":"x"},` or `[{"id":"x"}}]`), a stream
 reports the element's `DataException`, where text and bytes, which are one document,
@@ -396,24 +408,24 @@ decides and a null there means the member is missing.
 
 ### Streaming a large array
 
-`ReadAll<T>(Stream)` and `ReadAllAsync<T>(Stream)` read the stream in blocks.
+`Stream` and `StreamAsync` read the stream in blocks.
 An element is read and handed out as soon as it is whole in the buffer, and
 its bytes are dropped, so a file of any length is read in the memory of its
 largest element.
 
 ```csharp
-foreach (Order order in Json.ReadAll<Order>(stream))
+foreach (Order order in Mapper<Order>.Stream(Json.From(stream)))
 {
     // one element at a time
 }
 
-await foreach (Order order in Json.ReadAllAsync<Order>(stream, cancellationToken))
+await foreach (Order order in Mapper<Order>.StreamAsync(Json.From(stream), cancellationToken))
 {
     // the same, without blocking a thread
 }
 ```
 
-- The method that maps is compiled when `ReadAll` is called, and the stream is
+- The method that maps is compiled when `Stream` is called, and the stream is
   not touched until the result is enumerated.
 - A block may end anywhere: in a multi-byte character, an escape, a number,
   between a comma and the next value. A byte order mark at the start is skipped.
@@ -424,8 +436,9 @@ await foreach (Order order in Json.ReadAllAsync<Order>(stream, cancellationToken
   before it have been handed out. A stream that ends before the array is
   closed is a `JsonException`, and so is anything but white space after the
   closing bracket.
-- A document that is not an array is an `InvalidOperationException` that says so
-  and names `Read`.
+- A document that is not an array is an `InvalidOperationException`: "MapAll
+  and Stream read the elements of a JSON array, and the document starts with a
+  JSON number. Use Map for a single value."
 - The stream is not closed.
 
 ### JSON straight into a bulk insert
@@ -435,7 +448,7 @@ An element at a time is what a bulk insert wants:
 ```csharp
 using FileStream file = File.OpenRead("products.json");   // [{"id":1,"name":"Anvil"},{"id":2,"name":"Rope"}]
 
-long written = connection.BulkInsert("Product", Json.ReadAll<Product>(file));
+long written = connection.BulkInsert("Product", Mapper<Product>.Stream(Json.From(file)));
 ```
 
 The file is read as the insert asks for rows. See [CSV files and bulk
@@ -443,24 +456,33 @@ insert](csv.md) for the insert itself.
 
 ## Writing
 
-The short forms are on `Json`, and the same methods are on a `JsonTarget`:
+`Json.ToText()`, `Json.ToUtf8()` and `Json.To(...)` are outputs: where the JSON
+goes, and what the call gives back. `Mapper.Write` writes one item to one,
+`Mapper.WriteAll` a list, a table or a reader as an array, and
+`Mapper.WriteAllAsync` does it without blocking:
+
+| Output | The call gives back |
+|---|---|
+| `Json.ToText()` | The JSON as a `string`. |
+| `Json.ToUtf8()` | The JSON as a new `byte[]`. |
+| `Json.To(Stream)` | The number of items written; the stream is not closed. |
+| `Json.To(IBufferWriter<byte>)` | The number of items written. |
+| `jsonTarget.To(Utf8JsonWriter)` | The number of items written, to a writer of your own. |
+
+Each takes a `JsonTarget` as its last argument (`Json.ToText(target)`,
+`Json.To(stream, target)`), and `JsonTarget.Default` where none is given.
 
 | | |
 |---|---|
-| `Text(item)`, `TextAll(items)` | JSON text, for one item or for many as an array. |
-| `Utf8(item)`, `Utf8All(items)` | The same in UTF-8, as a `byte[]`. |
-| `Write(item, Stream)`, `WriteAll(items, Stream)` | To a stream, which is not closed. |
-| `WriteAllAsync(DbDataReader, Stream, CancellationToken)` | Every remaining row of a reader as an array, without blocking. |
-| `WriteAllAsync(IAsyncEnumerable<T>, Stream, CancellationToken)` | The items of an async sequence as an array. |
-
-`JsonTarget` has `Write(item, IBufferWriter<byte>)` and `WriteAll` for a
-buffer writer as well, and the `Write(item, Utf8JsonWriter)` and
-`WriteAll(items, Utf8JsonWriter)` of every [target](targets.md).
+| `Mapper.Write(item, output)` | One item. |
+| `Mapper.WriteAll(items, output)` | A list, a table, a reader or a sequence, as an array. |
+| `Mapper.WriteAllAsync(reader, output, cancellationToken)` | Every remaining row of a reader as an array, without blocking. |
+| `Mapper.WriteAllAsync(asyncItems, output, cancellationToken)` | The items of an async sequence as an array. |
 
 ```csharp
 Order order = ...;   // Id 7, Customer "Ada", an address, a total of 25.5, two lines
 
-string text = Json.Text(order);
+string text = Mapper.Write(order, Json.ToText());
 ```
 
 ```
@@ -468,9 +490,9 @@ string text = Json.Text(order);
 ```
 
 ```csharp
-Json.TextAll(orders);                        // an array of such objects
-Json.Text(5);                                // 5
-Json.Text(new List<string?> { "a", null });  // ["a",null]
+Mapper.WriteAll(orders, Json.ToText());                        // an array of such objects
+Mapper.Write(5, Json.ToText());                                // 5
+Mapper.Write(new List<string?> { "a", null }, Json.ToText());  // ["a",null]
 ```
 
 What is written is whatever the engine can read values from: an object, a
@@ -481,11 +503,11 @@ record, a dictionary with string keys, a list, a single value, a `DataRow`, a
 ### `Default` and `Web`
 
 `JsonTarget.Default` writes the names as they are. `JsonTarget.Web` writes them
-in camel case, as `JsonSerializerDefaults.Web` does. The short forms use
-`Default`.
+in camel case, as `JsonSerializerDefaults.Web` does. An output made with no
+target uses `Default`.
 
 ```csharp
-JsonTarget.Web.Text(order);
+Mapper.Write(order, Json.ToText(JsonTarget.Web));
 ```
 
 ```
@@ -510,22 +532,25 @@ JsonTarget.Web.Text(order);
 ```csharp
 Ticket ticket = new() { Id = 1, Status = Status.Paid, Rights = Rights.Read | Rights.Write };
 
-Json.Text(ticket);                                                // {"Id":1,"Status":2,"Rights":3}
-new JsonTarget(null, enumNames: true).Text(ticket);               // {"Id":1,"Status":"Paid","Rights":"Read, Write"}
-new JsonTarget(JsonNamingPolicy.CamelCase, omitNulls: true).Text(order);   // no "placed"
-new JsonTarget(null, encoder: JavaScriptEncoder.UnsafeRelaxedJsonEscaping).Text("a<b>ø");   // "a<b>ø"
-Json.Text("a<b>ø");                                               // "a\u003Cb\u003E\u00F8"
+Mapper.Write(ticket, Json.ToText());                                        // {"Id":1,"Status":2,"Rights":3}
+Mapper.Write(ticket, Json.ToText(new JsonTarget(null, enumNames: true)));  // {"Id":1,"Status":"Paid","Rights":"Read, Write"}
+Mapper.Write(order, Json.ToText(new JsonTarget(JsonNamingPolicy.CamelCase, omitNulls: true)));   // no "placed"
+Mapper.Write("a<b>ø", Json.ToText(new JsonTarget(null, encoder: JavaScriptEncoder.UnsafeRelaxedJsonEscaping)));   // "a<b>ø"
+Mapper.Write("a<b>ø", Json.ToText());                                      // "a\u003Cb\u003E\u00F8"
 ```
 
 Make one target and keep it. It holds the methods it compiled, one for each
-source type.
+source type. `Json.ToText` and `Json.ToUtf8` give the output the target keeps,
+so nothing is allocated for them. An output for a stream, a buffer or a writer is
+one small object, made for each call; where a call is made over and over, make
+the output once too: `Output<long> output = Json.To(stream, target);`.
 
 ### The same text as `JsonSerializer`
 
 For the types below, and for objects, nested objects, lists, arrays,
 dictionaries with string keys, nullables and enums made of them,
-`JsonTarget.Default.Text(x)` is the text `JsonSerializer.Serialize(x)` gives
-with default options, and `JsonTarget.Web.Text(x)` the text it gives with
+`Mapper.Write(x, Json.ToText())` is the text `JsonSerializer.Serialize(x)` gives
+with default options, and `Mapper.Write(x, Json.ToText(JsonTarget.Web))` the text it gives with
 `JsonSerializerDefaults.Web`. The tests hold the two together over many models, on each framework's
 own System.Text.Json.
 
@@ -543,8 +568,8 @@ entry of a dictionary is written as `null` whatever `omitNulls` says, as
 ([above](#attributes-of-systemtextjson)).
 
 ```csharp
-JsonTarget.Default.Text(order) == JsonSerializer.Serialize(order);                                               // true
-JsonTarget.Web.Text(order) == JsonSerializer.Serialize(order, new JsonSerializerOptions(JsonSerializerDefaults.Web));   // true
+Mapper.Write(order, Json.ToText()) == JsonSerializer.Serialize(order);                                               // true
+Mapper.Write(order, Json.ToText(JsonTarget.Web)) == JsonSerializer.Serialize(order, new JsonSerializerOptions(JsonSerializerDefaults.Web));   // true
 ```
 
 Where it ends:
@@ -581,12 +606,12 @@ Where it ends:
   keys as text. For any of these, derive a target and register a put
   ([below](#deriving-a-target)).
 - **The options of a writer you make** are its own: with
-  `Write(item, utf8JsonWriter)` the names are encoded by the target's
+  `Mapper.Write(item, target.To(utf8JsonWriter))` the names are encoded by the target's
   encoder and the values escaped by the writer's. The forms that make their own
   writer use the target's encoder for both.
 - **No indentation, and no `JsonSerializerOptions`.** For indented output make
   a `Utf8JsonWriter` with `new JsonWriterOptions { Indented = true }` and call
-  `Write(item, writer)`.
+  `Mapper.Write(item, JsonTarget.Default.To(writer))`.
 - **Depth.** The writer allows 1,000 levels of nesting, `JsonSerializer` 64
   unless told otherwise.
 - **A write that fails** (NaN, a value no put takes, a sequence that throws)
@@ -600,22 +625,22 @@ Where it ends:
 The forms write the same bytes:
 
 ```csharp
-string text = Json.Text(order);
-byte[] utf8 = Json.Utf8(order);
+string text = Mapper.Write(order, Json.ToText());
+byte[] utf8 = Mapper.Write(order, Json.ToUtf8());
 
-Json.Write(order, stream);                      // the stream is left open, and what was in it stays
+Mapper.Write(order, Json.To(stream));           // the stream is left open, and what was in it stays
 
 ArrayBufferWriter<byte> buffer = new();
-JsonTarget.Default.Write(order, buffer);        // any IBufferWriter<byte>
+Mapper.Write(order, Json.To(buffer));           // any IBufferWriter<byte>
 
 using Utf8JsonWriter writer = new(stream, new JsonWriterOptions { Indented = true });
-JsonTarget.Default.Write(order, writer);        // your own writer; flush or dispose it
+Mapper.Write(order, JsonTarget.Default.To(writer));   // your own writer; flush or dispose it
 ```
 
-`Text` and `Utf8` keep a buffer for each thread, so a call does not allocate
+`Json.ToText()` and `Json.ToUtf8()` keep a buffer for each thread, so a call does not allocate
 a new one. A buffer that has grown past 1 MB is not kept.
 
-`Write` and `WriteAll` to a stream use a pooled buffer of about 16 KB and
+A write to a stream or a buffer writer uses a pooled buffer of about 16 KB and
 send completed buffers while the source is being read. They do not retain
 the whole result. A single large token, such as a string, can require a
 larger buffer; the memory needed depends on that token, not the total output.
@@ -626,7 +651,7 @@ the caller's own buffering and flushing behavior.
 
 ### A query's reader straight to a response stream
 
-`WriteAllAsync` writes every remaining row of a reader as an array of
+`Mapper.WriteAllAsync` writes every remaining row of a reader as an array of
 objects. Rows are read with `ReadAsync`, and what is written is sent to the
 stream whenever it has grown to about 16 KB and at the end, so a large result
 is written in bounded memory. The method that writes a row is looked up
@@ -635,25 +660,25 @@ once. An empty result is `[]`. Neither the reader nor the stream is closed.
 ```csharp
 using DbDataReader reader = await command.ExecuteReaderAsync(cancellationToken);   // select Id, Name, Price from Item order by Id
 
-await JsonTarget.Web.WriteAllAsync(reader, response.Body, cancellationToken);
+await Mapper.WriteAllAsync(reader, Json.To(response.Body, JsonTarget.Web), cancellationToken);
 ```
 
 ```
 [{"id":1,"name":"Anvil","price":2.5},{"id":2,"name":null,"price":4},{"id":3,"name":"Rope","price":0.5}]
 ```
 
-`Json.WriteAll(reader, stream)` writes the same array with `Read()`, where
+`Mapper.WriteAll(reader, Json.To(stream))` writes the same array with `Read()`, where
 blocking is fine. Cancellation is honoured between rows: the token that is given
 stops the writing with an `OperationCanceledException`, and what has been sent
 stays in the stream.
 
 ### Objects from an unbuffered query
 
-`WriteAllAsync` takes any `IAsyncEnumerable<T>`, so the objects of
+`Mapper.WriteAllAsync` takes any `IAsyncEnumerable<T>`, so the objects of
 `QueryUnbufferedAsync` go to the stream as they come:
 
 ```csharp
-await Json.WriteAllAsync(connection.QueryUnbufferedAsync<Product>("select Id, Name from Item order by Id"), response.Body, cancellationToken);
+await Mapper.WriteAllAsync(connection.QueryUnbufferedAsync<Product>("select Id, Name from Item order by Id"), Json.To(response.Body), cancellationToken);
 ```
 
 ```
@@ -696,8 +721,8 @@ public sealed class MoneyTarget : JsonTarget
     private static string Text(Money money) => money.Amount.ToString("0.00", CultureInfo.InvariantCulture) + " " + money.Currency;
 }
 
-new MoneyTarget().Text(new Price { Name = "Anvil", Cost = new Money(12.5m, "NOK") });   // {"Name":"Anvil","Cost":"12.50 NOK"}
-new MoneyTarget().Text(new Money(3m, "USD"));                                          // "3.00 USD"
+Mapper.Write(new Price { Name = "Anvil", Cost = new Money(12.5m, "NOK") }, Json.ToText(new MoneyTarget()));   // {"Name":"Anvil","Cost":"12.50 NOK"}
+Mapper.Write(new Money(3m, "USD"), Json.ToText(new MoneyTarget()));                                          // "3.00 USD"
 ```
 
 ## Reading by default through `Mapper`
@@ -719,7 +744,7 @@ to a class with `Address? Payload` gives the address that the element holds.
 
 It is `JsonSource.Default` that does it, registered the first time a method is
 compiled for a `JsonElement` and no source is registered for it. A source that
-you register for `JsonElement` with `MapperSources.Add`, before or after, wins:
+you register for `JsonElement` with `Mapper.AddSource`, before or after, wins:
 see [registration](sources.md#registration). An application that never maps a
 `JsonElement` never loads System.Text.Json because of this library.
 [How it is built](internals.md#the-json-source-and-the-proof-project) says
@@ -748,7 +773,7 @@ where the one hook is.
   one element at a time are kept, so memory does not grow with the length of the
   array. A property is looked up by its UTF-8 name, which is made when the
   method is compiled, so a read does not allocate for a name.
-- **The buffers are reused.** `Text` and `Utf8` keep one for each thread, the
+- **The buffers are reused.** `Json.ToText()` and `Json.ToUtf8()` keep one for each thread, the
   streaming reader rents its buffer from the array pool and doubles it only
   when one element does not fit.
 
@@ -765,14 +790,14 @@ where the one hook is.
   holds. There is no `$type`.
 - No `JsonSerializerOptions`: no comments or trailing commas in the input, no
   numbers in strings, no case-insensitive match beyond the naming policy, no
-  indentation from the short forms. Only `[JsonPropertyName]` and
+  indentation from `Json.ToText`. Only `[JsonPropertyName]` and
   `[JsonIgnore]` of the attributes of System.Text.Json are honoured
   ([above](#attributes-of-systemtextjson)); `[JsonConstructor]`, `[JsonInclude]`,
   `[JsonPropertyOrder]`, `[JsonConverter]` and the rest are not. On reading,
   `[SourceName]` gives a member another name to be found under.
 - `[JsonIgnore]` with `WhenWritingNull` or `WhenWritingDefault` reads the
   member and always writes it.
-- `ReadAll<T>(Stream)` reads the stream with `Read` and `ReadAllAsync` with
+- `Stream` over a stream reads it with `Read` and `StreamAsync` with
   `ReadAsync`.
 - Inside a namespace under `IsomerAce` the name `Json` is the
   namespace `IsomerAce.Json` before it is the class in it, so write

@@ -63,11 +63,11 @@ public sealed class JsonStreamingTests
             }
         }
 
-        Json.WriteAll(Items(), output);
+        Mapper.WriteAll(Items(), Json.To(output));
         Assert.True(disposed);
         Assert.True(output.CanWrite);
         Assert.InRange(output.LargestWrite, 1, 64 * 1024);
-        Assert.Equal(Json.TextAll(Enumerable.Range(0, 256).Select(i => new Item { Id = i, Text = text })), output.Text);
+        Assert.Equal(Mapper.WriteAll(Enumerable.Range(0, 256).Select(i => new Item { Id = i, Text = text }), Json.ToText()), output.Text);
     }
 
     [Fact]
@@ -87,8 +87,8 @@ public sealed class JsonStreamingTests
             }
         }
 
-        Json.WriteAll(Items(), output);
-        Assert.Equal(Json.TextAll(Enumerable.Range(0, 20000)), output.Text);
+        Mapper.WriteAll(Items(), Json.To(output));
+        Assert.Equal(Mapper.WriteAll(Enumerable.Range(0, 20000), Json.ToText()), output.Text);
         Assert.InRange(output.LargestWrite, 1, 64 * 1024);
     }
 
@@ -113,10 +113,10 @@ public sealed class JsonStreamingTests
                 sentEarly = reader.GetInt32(0) < 255;
             }
         };
-        Json.WriteAll(reader, output);
+        Mapper.WriteAll(reader, Json.To(output));
         Assert.True(sentEarly);
         Assert.False(reader.IsClosed);
-        Assert.Equal(Json.TextAll(table), output.Text);
+        Assert.Equal(Mapper.WriteAll(table, Json.ToText()), output.Text);
     }
 
     [Fact]
@@ -126,8 +126,8 @@ public sealed class JsonStreamingTests
         string text = new string('x', 100000) + "é😀\"\\\n";
         StreamingTarget target = new();
         Item[] items = [new() { Id = 7, Text = text }, new() { Id = 8 }];
-        target.WriteAll(new[] { items, items }, output);
-        Assert.Equal(target.TextAll(new[] { items, items }), output.Text);
+        Mapper.WriteAll(new[] { items, items }, Json.To(output, target));
+        Assert.Equal(Mapper.WriteAll(new[] { items, items }, Json.ToText(target)), output.Text);
         Assert.True(output.CanWrite);
     }
 
@@ -154,7 +154,7 @@ public sealed class JsonStreamingTests
             throw failure;
         }
 
-        Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => Json.WriteAll(Items(), output)));
+        Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => Mapper.WriteAll(Items(), Json.To(output))));
         Assert.Equal(writesAtFailure, output.Writes);
         Assert.True(output.CanWrite);
     }
@@ -181,7 +181,7 @@ public sealed class JsonStreamingTests
             }
         }
 
-        Assert.Same(failure, Assert.Throws<IOException>(() => Json.WriteAll(Items(), output)));
+        Assert.Same(failure, Assert.Throws<IOException>(() => Mapper.WriteAll(Items(), Json.To(output))));
         Assert.True(disposed);
         Assert.InRange(read, 1, 999);
         Assert.Equal(1, output.Writes);
@@ -195,7 +195,7 @@ public sealed class JsonStreamingTests
         for (int i = 0; i < 100; i++) table.Rows.Add(new string('x', 1024));
         IOException failure = new("stream broke");
         using Output output = new() { Failure = failure };
-        Assert.Same(failure, Assert.Throws<IOException>(() => Json.WriteAll(table, output)));
+        Assert.Same(failure, Assert.Throws<IOException>(() => Mapper.WriteAll(table, Json.To(output))));
         Assert.Equal(1, output.Writes);
     }
 }

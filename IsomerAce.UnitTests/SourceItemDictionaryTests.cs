@@ -104,7 +104,7 @@ public sealed class SourceItemDictionaryTests
 
     private static Cell Numbers(params (string Name, long Value)[] members) => Record([.. members.Select(member => (member.Name, Cell.Number(member.Value)))]);
 
-    private static Bag Read(Cell item, EntrySource? source = null) => (source ?? new EntrySource()).Map<Bag>(item)!;
+    private static Bag Read(Cell item, EntrySource? source = null) => Mapper<Bag>.Map((source ?? new EntrySource()).Item(item))!;
 
     // ---- the dictionary types
 
@@ -135,11 +135,11 @@ public sealed class SourceItemDictionaryTests
         EntrySource source = new();
         Cell item = Numbers(("a", 1), ("b", 2));
 
-        Assert.Equal(new Dictionary<string, int> { ["a"] = 1, ["b"] = 2 }, source.Map<Dictionary<string, int>>(item));
-        Assert.Equal(2, source.Map<IDictionary<string, int>>(item)!["b"]);
-        Assert.Equal(2, source.Map<IReadOnlyDictionary<string, int>>(item)!["b"]);
-        Assert.Null(source.Map<Dictionary<string, int>>(Cell.Null));
-        Assert.Equal([2], source.MapAll<Dictionary<string, int>>([item, Numbers(("a", 1), ("b", 2))]).Select(dictionary => dictionary.Count).Distinct());
+        Assert.Equal(new Dictionary<string, int> { ["a"] = 1, ["b"] = 2 }, Mapper<Dictionary<string, int>>.Map(source.Item(item)));
+        Assert.Equal(2, Mapper<IDictionary<string, int>>.Map(source.Item(item))!["b"]);
+        Assert.Equal(2, Mapper<IReadOnlyDictionary<string, int>>.Map(source.Item(item))!["b"]);
+        Assert.Null(Mapper<Dictionary<string, int>>.Map(source.Item(Cell.Null)));
+        Assert.Equal([2], Mapper<Dictionary<string, int>>.MapAll(source.Items([item, Numbers(("a", 1), ("b", 2))])).Select(dictionary => dictionary.Count).Distinct());
     }
 
     [Fact]
@@ -226,11 +226,11 @@ public sealed class SourceItemDictionaryTests
     [Fact]
     public void ADictionaryOfADeeperTypeThatContainsItselfIsMade()
     {
-        Tree tree = new EntrySource().Map<Tree>(Record(
+        Tree tree = Mapper<Tree>.Map(new EntrySource().Item(Record(
             ("name", Cell.Text("root")),
             ("children", Record(
                 ("a", Record(("name", Cell.Text("a")), ("children", Record(("c", Record(("name", Cell.Text("c")))))))),
-                ("b", Record(("name", Cell.Text("b"))))))))!;
+                ("b", Record(("name", Cell.Text("b")))))))))!;
 
         Assert.Equal("root", tree.Name);
         Assert.Equal("a", tree.Children!["a"].Name);
@@ -329,7 +329,7 @@ public sealed class SourceItemDictionaryTests
     [Fact]
     public void ADictionaryTypeThatIsNotBuiltIsLeftToTheRulesAfterIt()
     {
-        InvalidOperationException failure = Assert.Throws<InvalidOperationException>(() => new EntrySource().Map<NotBuilt>(Record()));
+        InvalidOperationException failure = Assert.Throws<InvalidOperationException>(() => Mapper<NotBuilt>.Map(new EntrySource().Item(Record())));
 
         Assert.Contains("SortedDictionary", failure.Message);
     }
@@ -337,7 +337,7 @@ public sealed class SourceItemDictionaryTests
     [Fact]
     public void AKeyTypeThatDiffersFromTheSequencesIsNotBuilt()
     {
-        InvalidOperationException failure = Assert.Throws<InvalidOperationException>(() => new EntrySource().Map<WrongKey>(Record()));
+        InvalidOperationException failure = Assert.Throws<InvalidOperationException>(() => Mapper<WrongKey>.Map(new EntrySource().Item(Record())));
 
         Assert.Contains("Dictionary", failure.Message);
     }
@@ -375,7 +375,7 @@ public sealed class SourceItemDictionaryTests
     {
         DirectSource source = new();
 
-        Bag bag = source.Map<Bag>(Cell.Null)!;
+        Bag bag = Mapper<Bag>.Map(source.Item(Cell.Null))!;
 
         Assert.Same(DirectSource.Given, bag.Counts);
     }
@@ -396,7 +396,7 @@ public sealed class SourceItemDictionaryTests
     {
         EntriesSource source = new();
 
-        Bag bag = source.Map<Bag>(Cell.Null)!;
+        Bag bag = Mapper<Bag>.Map(source.Item(Cell.Null))!;
 
         Assert.Equal(new Dictionary<string, int> { ["a"] = 4, ["b"] = 5 }, bag.Counts);
     }

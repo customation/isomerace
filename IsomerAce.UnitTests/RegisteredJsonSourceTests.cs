@@ -139,7 +139,7 @@ public sealed class RegisteredJsonSourceTests
 
     static RegisteredJsonSourceTests()
     {
-        MapperSources.Add(new DocSource());
+        Mapper.AddSource(new DocSource());
     }
 
     private static Doc Parse(string json) => new(JsonDocument.Parse(json).RootElement);
@@ -226,10 +226,10 @@ public sealed class RegisteredJsonSourceTests
     [Fact]
     public void ThePairMapsThroughTheSourceToo()
     {
-        Assert.Equal("Ada", Mapper<Doc, Pair>.Map(Parse(Ada)).Name);
-        Assert.Equal(36, Mapper<Doc, Pair>.Compiled(Parse(Ada)).Age);
-        Assert.Equal([36, 4], Mapper<Doc, Pair>.MapAll([Parse(Ada), Parse("""{"age":4}""")]).Select(pair => pair.Age));
-        Assert.Equal("Ada", Mapper<Doc, Pair>.Map(Parse(Ada), new Pair()).Name);
+        Assert.Equal("Ada", Mapper<Pair>.Map<Doc>(Parse(Ada)).Name);
+        Assert.Equal(36, Mapper<Pair>.For<Doc>()(Parse(Ada)).Age);
+        Assert.Equal([36, 4], Mapper<Pair>.MapAll(new[] { Parse(Ada), Parse("""{"age":4}""") }).Select(pair => pair.Age));
+        Assert.Equal("Ada", Mapper<Pair>.Map<Doc>(Parse(Ada), new Pair()).Name);
     }
 
     [Fact]
@@ -253,7 +253,7 @@ public sealed class RegisteredJsonSourceTests
 
         try
         {
-            Contact contact = Mapper<Doc, Contact>.Map(Parse("""{"name":"Ada","age":36}"""));
+            Contact contact = Mapper<Contact>.Map<Doc>(Parse("""{"name":"Ada","age":36}"""));
 
             Assert.Equal("Ada", contact.Name);
             Assert.Equal(0, contact.Age);
@@ -272,7 +272,7 @@ public sealed class RegisteredJsonSourceTests
 
         try
         {
-            PairWithDefaults pair = Mapper<Doc, PairWithDefaults>.Map(Parse(Ada));
+            PairWithDefaults pair = Mapper<PairWithDefaults>.Map<Doc>(Parse(Ada));
 
             Assert.Equal("Ada!", pair.Label);
             Assert.Equal(36, pair.Age);
@@ -288,7 +288,7 @@ public sealed class RegisteredJsonSourceTests
     {
         Envelope envelope = new() { Title = "mail", Payload = Parse(Ada) };
 
-        EnvelopeDto dto = Mapper<Envelope, EnvelopeDto>.Map(envelope);
+        EnvelopeDto dto = Mapper<EnvelopeDto>.Map(envelope);
 
         Assert.Equal("mail", dto.Title);
         Assert.Equal("Ada", dto.Payload!.Name);
@@ -302,7 +302,7 @@ public sealed class RegisteredJsonSourceTests
         Doc[] docs = [Parse("""{"name":"Ada"}"""), Parse("""{"name":"Bob","scores":[1]}""")];
         Envelope envelope = new() { Items = [.. docs], Array = docs, Sequence = docs.Select(doc => doc) };
 
-        EnvelopeDto dto = Mapper<Envelope, EnvelopeDto>.Map(envelope);
+        EnvelopeDto dto = Mapper<EnvelopeDto>.Map(envelope);
 
         Assert.Equal(["Ada", "Bob"], dto.Items.Select(person => person.Name));
         Assert.Equal(["Ada", "Bob"], dto.Array.Select(person => person.Name));
