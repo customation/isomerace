@@ -6,6 +6,8 @@ namespace IsomerAce.UnitTests;
 /// <c>Mapper&lt;T&gt;.DeepCopy</c> of graphs: one copy for each original, cycles kept, graphs of any depth copied
 /// without recursion, and generated graphs of random shape checked field by field.
 /// </summary>
+/// <remarks>Run while no other test class runs: two of the tests measure time.</remarks>
+[Collection(DeepCopyGraphs.Name)]
 public sealed class DeepCopyGraphTests
 {
     public sealed class Node
@@ -227,7 +229,7 @@ public sealed class DeepCopyGraphTests
             return watch.Elapsed;
         }
 
-        Link small = Chain(25_000);
+        Link small = Chain(6_250);
         Link large = Chain(800_000);
         TimeSpan smallBest = TimeSpan.MaxValue;
         TimeSpan largeBest = TimeSpan.MaxValue;
@@ -241,9 +243,10 @@ public sealed class DeepCopyGraphTests
             largeBest = largeTime < largeBest ? largeTime : largeBest;
         }
 
-        // 32 times the objects: a quadratic copy would take 1,024 times as long. A linear one takes more than
-        // 32 times, as a large graph and its table do not fit in the processor's caches.
-        Assert.True(largeBest.Ticks < smallBest.Ticks * 400, $"{smallBest} for 25,000, {largeBest} for 800,000");
+        // 128 times the objects: a quadratic copy would take 16,384 times as long. A linear one takes more than
+        // 128 times: a large graph and its table do not fit in the processor's caches, and the collector runs
+        // during the large copy and not during the small one. Up to 32 times as long for each object is taken as linear.
+        Assert.True(largeBest.Ticks < smallBest.Ticks * 128 * 32, $"{smallBest} for 6,250, {largeBest} for 800,000");
     }
 
     [Theory]
@@ -397,4 +400,11 @@ public sealed class DeepCopyGraphTests
 
         return nodes[0];
     }
+}
+
+/// <summary>The collection of <see cref="DeepCopyGraphTests"/>: it does not run beside the others.</summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class DeepCopyGraphs
+{
+    internal const string Name = "DeepCopyGraphs";
 }
