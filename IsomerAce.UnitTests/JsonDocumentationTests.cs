@@ -273,6 +273,25 @@ public sealed class JsonDocumentationTests : IDisposable
     }
 
     [Fact]
+    public void ReadingFromAFile()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "isomerace-json-" + Guid.NewGuid().ToString("N") + ".json");
+        File.WriteAllText(path, OrderText);
+
+        try
+        {
+            Order? fromFile = Mapper<Order>.Map(Json.File(path));
+
+            Assert.Equal(7, fromFile!.Id);
+            Assert.Equal(["Anvil", "Rope"], fromFile.Lines.Select(line => line.Product));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void ReadingSingleValuesAndLists()
     {
         int five = Mapper<int>.Map(Json.From("5"));

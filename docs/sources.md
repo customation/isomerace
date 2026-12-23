@@ -883,7 +883,7 @@ A target that collects nothing from the source is mapped item by item, in
 ## An input of your own
 
 `Mapper<T>` reads from what it is handed. An **input** is a value that says "this
-data, read this way": `Json.From(text)`, `Csv.File(path)` and
+data, read this way": `Json.From(text)`, `Json.File(path)`, `Csv.File(path)` and
 `source.Items(lines)` are inputs. A source describes the values of one item;
 an input is a whole read, and it is the form in which a format of your own
 meets `Mapper<T>`.

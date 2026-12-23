@@ -4,7 +4,12 @@
 using IsomerAce;
 
 Order copy = Mapper<Order>.DeepCopy(order);
+Order same = Mapper.DeepCopy(order);           // the type is taken from the argument
 ```
+
+The two calls are one: `Mapper.DeepCopy(value)` is `Mapper<T>.DeepCopy(value)` with
+`T` taken from what the argument is declared as, and everything on this page
+holds for both.
 
 `Mapper<T>.DeepCopy` returns a graph that is equal to the original in every field and
 shares no object with it that can change. Every object that can be reached from

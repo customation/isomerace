@@ -17,7 +17,7 @@ JSON is data you hand to [`Mapper<T>`](mapper.md), and a place you hand to
   `Utf8JsonWriter`.
 - **`Json`** says where JSON comes from and where it goes, over
   `JsonSource.Default` and `JsonTarget.Default` or the ones you give it:
-  `Json.From(...)` is an input for `Mapper<T>`, and `Json.ToText()`,
+  `Json.From(...)` and `Json.File(path)` are inputs for `Mapper<T>`, and `Json.ToText()`,
   `Json.ToUtf8()` and `Json.To(...)` are outputs for `Mapper.Write` and
   `Mapper.WriteAll`. It maps and writes nothing itself.
 
@@ -56,16 +56,16 @@ string json = Mapper.Write(order, Json.ToText());        // to JSON text
 
 ## Reading
 
-`Json.From(text)`, `Json.From(utf8)` (a `byte[]` or a `ReadOnlyMemory<byte>`)
-and `Json.From(stream)` are inputs: the JSON, read by `JsonSource.Default`.
-`Json.From(x, source)` reads it with a `JsonSource` of your own. `Mapper<T>`
-reads them:
+`Json.From(text)`, `Json.From(utf8)` (a `byte[]` or a `ReadOnlyMemory<byte>`),
+`Json.From(stream)` and `Json.File(path)` are inputs: the JSON, read by
+`JsonSource.Default`. `Json.From(x, source)` and `Json.File(path, source)` read
+it with a `JsonSource` of your own. `Mapper<T>` reads them:
 
 | | |
 |---|---|
 | `Mapper<T>.Map(Json.From(x))` | One JSON document, as a `T`. |
 | `Mapper<T>.MapAll(Json.From(x))` | The elements of a JSON array, as a `List<T>`. |
-| `Mapper<T>.Stream(Json.From(stream))` | The elements of a JSON array, one at a time as the stream is read. |
+| `Mapper<T>.Stream(Json.From(stream))`, `Mapper<T>.Stream(Json.File(path))` | The elements of a JSON array, one at a time as the stream or the file is read. |
 | `Mapper<T>.StreamAsync(Json.From(stream), cancellationToken)` | The same without blocking, as an `IAsyncEnumerable<T>`. |
 | `Mapper<T>.MapAllAsync(Json.From(stream), cancellationToken)` | The elements as a `List<T>`, without blocking. |
 
@@ -82,6 +82,7 @@ string text = """{"id":7,"customer":"Ada","address":{"city":"London","street":"M
 Order? order = Mapper<Order>.Map(Json.From(text));   // Id 7, Customer "Ada", Address.City "London", Total 25.5, two Lines
 Order? fromBytes = Mapper<Order>.Map(Json.From(utf8));
 Order? fromStream = Mapper<Order>.Map(Json.From(stream));
+Order? fromFile = Mapper<Order>.Map(Json.File("order.json"));
 
 int five = Mapper<int>.Map(Json.From("5"));
 List<Order>? orders = Mapper<List<Order>>.Map(Json.From("[ ... ]"));
@@ -91,7 +92,11 @@ Order? nothing = Mapper<Order>.Map(Json.From("null"));            // null
 
 A document that is JSON null gives `default`. A text or a stream that is null
 is an `ArgumentNullException`; text that is not JSON is the `JsonException`
-that System.Text.Json gives. No read closes a stream.
+that System.Text.Json gives. No read closes a stream. A file named with
+`Json.File` is opened by each read and closed when the read is done, also when
+it fails; `Stream` and `StreamAsync` open it when the first element is asked for
+and close it when the loop ends or is left. A file that is not there is a
+`FileNotFoundException` when the input is read.
 
 ### How reading works
 

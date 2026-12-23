@@ -119,6 +119,41 @@ public sealed class DeepCopyDocumentationTests
     }
 
     [Fact]
+    public void TheCopyWithTheTypeTakenFromTheArgumentIsTheSameCopy()
+    {
+        Order order = new(7, new Address { City = "Oslo" }, [new Line { Product = "Anvil", Quantity = 2 }]);
+        int constructed = Order.Constructed;
+
+        Order same = Mapper.DeepCopy(order);
+
+        Assert.Equal(constructed, Order.Constructed);
+        Assert.NotSame(order, same);
+        Assert.NotSame(order.Address, same.Address);
+        DeepCopyChecker.Check(order, same);
+
+        // Declared as a base class, as object or as an interface: the copy is of the class the value has.
+        Shape shape = new Circle { Name = "c", Radius = 2 };
+        object anything = new Line { Product = "Nail", Quantity = 3 };
+        IReadOnlyList<Line> lines = new List<Line> { new() { Product = "Bolt", Quantity = 1 } };
+
+        Shape shapeCopy = Mapper.DeepCopy(shape);
+        object anythingCopy = Mapper.DeepCopy(anything);
+        IReadOnlyList<Line> linesCopy = Mapper.DeepCopy(lines);
+
+        Assert.Equal(2, Assert.IsType<Circle>(shapeCopy).Radius);
+        Assert.NotSame(shape, shapeCopy);
+        Assert.Equal(3, Assert.IsType<Line>(anythingCopy).Quantity);
+        Assert.NotSame(anything, anythingCopy);
+        Assert.Equal("Bolt", Assert.IsType<List<Line>>(linesCopy)[0].Product);
+        Assert.NotSame(lines[0], linesCopy[0]);
+
+        Order? none = null;
+        Assert.Null(Mapper.DeepCopy(none));
+        Assert.Equal(5, Mapper.DeepCopy(5));
+        Assert.Same("text", Mapper.DeepCopy("text"));
+    }
+
+    [Fact]
     public void ANullGivesNullAndAnObjectOfTheClassObjectGivesANewObject()
     {
         object plain = new();

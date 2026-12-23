@@ -17,7 +17,8 @@ code: database rows to objects, objects to objects, dictionaries to objects.
 - **A CSV file streams into a table**, or into objects, through the same
   compiled mappers.
 - **Deep copies** of any object graph, with its sharing and cycles, and no
-  constructor or setter needed: `Mapper<Order>.DeepCopy(order)`.
+  constructor or setter needed: `Mapper<Order>.DeepCopy(order)`, or
+  `Mapper.DeepCopy(order)`.
 - **JSON, read and written** on System.Text.Json: objects, lists and
   dictionaries from text or a stream, a large array one element at a time, and
   a query's reader straight to a response stream.
@@ -66,7 +67,7 @@ foreach (Order o in Mapper<Order>.Stream(Json.From(stream))) { }         // or o
 foreach (Order o in Mapper<Order>.Stream(Csv.File("orders.csv"))) { }    // a CSV file, one at a time; closed at the end
 await foreach (Order o in Mapper<Order>.StreamAsync(Csv.From(body), cancellationToken)) { }
 OrderDto dto = Mapper<OrderDto>.Map(order);                              // object to object, by member name
-Order copy = Mapper<Order>.DeepCopy(order);                              // a deep copy
+Order copy = Mapper<Order>.DeepCopy(order);                              // a deep copy; Mapper.DeepCopy(order) is the same
 
 // Writing is on Mapper: an object, and where it goes.
 string json = Mapper.Write(order, Json.ToText());
@@ -78,7 +79,7 @@ List<Order> rows = connection.Query<Order>("select * from Orders where Id = @id"
 connection.BulkInsert("Product", Csv.File("products.csv"));              // a file into a table
 ```
 
-`Json.From` and `Csv.File` say where data comes from, and `Json.ToText` and
+`Json.From`, `Json.File` and `Csv.File` say where data comes from, and `Json.ToText` and
 `Json.To` where it goes. They do no mapping: that is done by `Mapper<T>` and
 `Mapper`, the same way for every kind of data. [`Mapper<T>`](docs/mapper.md)
 has the rule in full.
@@ -137,7 +138,7 @@ The database layer is in the namespace `IsomerAce.Data`, JSON in
 | [Objects to objects](docs/objects.md) | Flattening and its reverse, collections, derived classes, graphs with cycles, checks for unmapped members, projections inside a LINQ query |
 | [Deep copies](docs/copying.md) | `Mapper<T>.DeepCopy` of any object graph, field by field, with its sharing and cycles; what is copied and what is passed on, collections, `ShareOnCopy` and `CopyWith`, limits |
 | [Measurements](docs/measurements.md) | Against hand-written code and the libraries that do the same jobs, case by case |
-| [JSON](docs/json.md) | `Json.From` into `Mapper<T>`, a large array streamed one element at a time; `Json.ToText`, `ToUtf8` and `To` out of `Mapper.Write`, `WriteAll` and `WriteAllAsync` for a reader or an async sequence; names, enums, dictionaries, `JsonElement` members, options, and what differs from `JsonSerializer` |
+| [JSON](docs/json.md) | `Json.From` and `Json.File` into `Mapper<T>`, a large array streamed one element at a time; `Json.ToText`, `ToUtf8` and `To` out of `Mapper.Write`, `WriteAll` and `WriteAllAsync` for a reader or an async sequence; names, enums, dictionaries, `JsonElement` members, options, and what differs from `JsonSerializer` |
 | [Your own sources](docs/sources.md) | A `Source<TItem>` of your own for lines of text, JSON or any other item: values by name or probed per item, conversions, failures, folding and streaming, registration with `Mapper.AddSource`; an input of your own |
 | [Writing to targets](docs/targets.md) | A `Target<TWriter, TName>` of your own for JSON, CSV lines, dictionaries or any writer: objects, rows, tables, readers, CSV files and your own sources written to it, flattening, what is left out; an output of your own |
 | [How it is built](docs/internals.md) | One engine: a plan, sources, and back ends; running the tests |

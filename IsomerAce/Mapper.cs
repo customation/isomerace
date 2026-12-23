@@ -267,8 +267,9 @@ public static class Mapper<TTarget>
 }
 
 /// <summary>
-/// What has no target type: writing what is mapped to an output, and the rules
-/// that hold for every mapping, registered once at start-up.
+/// What has no target type: writing what is mapped to an output, a deep copy of
+/// what it is handed, and the rules that hold for every mapping, registered once
+/// at start-up.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -426,6 +427,20 @@ public static class Mapper
         ArgumentNullException.ThrowIfNull(convert);
         Conversions.Add(convert);
     }
+
+    /// <summary>
+    /// A deep copy of <paramref name="value"/>: <see cref="Mapper{TTarget}.DeepCopy"/>, with the type
+    /// taken from the argument.
+    /// </summary>
+    /// <typeparam name="T">What the value is declared as. The copy is of the class the value has at run time.</typeparam>
+    /// <param name="value">What is copied.</param>
+    /// <returns>A graph equal to the original that shares no object with it that can change; null for a null.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// A function registered with <see cref="CopyWith{T}"/> gave null, or an object of a class that the field,
+    /// element or value it is put in cannot hold.
+    /// </exception>
+    /// <exception cref="NotSupportedException">An object of a class whose fields lie on one another, which cannot be copied field by field.</exception>
+    public static T DeepCopy<T>(T value) => Mapper<T>.DeepCopy(value);
 
     /// <summary>
     /// Objects of <typeparamref name="T"/>, of a class derived from it or implementing it, are passed

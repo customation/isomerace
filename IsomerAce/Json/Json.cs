@@ -3,7 +3,7 @@ using System.Buffers;
 namespace IsomerAce.Json;
 
 /// <summary>
-/// JSON as an input and as an output. <c>Json.From(...)</c> is JSON to read objects from with
+/// JSON as an input and as an output. <c>Json.From(...)</c> and <c>Json.File(path)</c> are JSON to read objects from with
 /// <see cref="Mapper{TTarget}"/>; <c>Json.ToText()</c>, <c>Json.ToUtf8()</c> and <c>Json.To(...)</c> are where
 /// <see cref="Mapper.Write{TSource, TResult}"/> and <see cref="Mapper.WriteAll{TSource, TResult}"/> write it.
 /// Without a source or a target, <see cref="JsonSource.Default"/> reads and <see cref="JsonTarget.Default"/> writes.
@@ -44,6 +44,21 @@ public static class Json
     {
         ArgumentNullException.ThrowIfNull(utf8);
         return new JsonInput(utf8, default, source);
+    }
+
+    /// <summary>
+    /// A file of JSON in UTF-8, with or without a byte order mark, as an input. The file is opened when the
+    /// input is read and closed when that is done, also when the read fails: by <c>Mapper&lt;T&gt;.Map</c> and
+    /// <c>Mapper&lt;T&gt;.MapAll</c> before they return, by <c>Mapper&lt;T&gt;.Stream</c> when the enumeration
+    /// ends or is left. A read that is awaited opens the file for reads without blocking.
+    /// </summary>
+    /// <param name="path">The file.</param>
+    /// <param name="source">What reads it; null for <see cref="JsonSource.Default"/>.</param>
+    /// <exception cref="ArgumentException"><paramref name="path"/> is null or empty.</exception>
+    public static JsonInput File(string path, JsonSource? source = null)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        return JsonInput.OfFile(path, source);
     }
 
     /// <summary>
