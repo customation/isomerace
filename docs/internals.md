@@ -359,15 +359,25 @@ reference, only for a source that overrides it.
 so a graph of any depth is copied in time linear in its number of objects.
 `DeepCopier` is a struct on the stack of the call, passed on by reference, that
 maps each original object to its copy by reference; its entries lie in the order
-they were added, and a cursor walks them. On .NET 8 and later the first 16 entries
-are inline arrays in the copier itself, looked up by comparing references one by
-one; past them, or where a dictionary or set waits to be filled, the entries move
+they were added, and a cursor walks those that have something to follow. On .NET 8
+and later the first 16 entries are inline arrays in the copier itself, looked up
+by comparing references one by one; past them, or where a dictionary or set waits to be filled, the entries move
 to a `DeepTable`, written by hand, that hashes (`RuntimeHelpers.GetHashCode` and
-`ReferenceEquals`). A small graph is so copied without hashing and without
-writes to an array on the heap that the collector would track. To copy a
-reference, a copy of it is looked up; an object not met before gets its shell
-and an entry, and nothing is followed then. The shell is the copy before its
-references are followed: the fields that are followed are null in it, or still
+`ReferenceEquals`). Most objects of a graph are met once, so the time of a large
+copy goes to finding that an object is not in the table. Each bucket of the table
+has a byte of eight marks, one of which the hash of an entry sets: an object whose
+mark is not set is new, and neither the bucket nor an entry is read to find that
+out; only one whose mark is set is looked for in the bucket's chain. The table
+takes 37 bytes for each entry it has room for: 32 for the entry (the original, its
+copy, the plan that completes it, its hash and the link of its chain), 4 for the
+bucket and 1 for its marks. When it is full, arrays of twice the room are made and
+filled before the table takes any of them, so that a table that memory runs out for
+stays whole, and the thread can keep it for the next copy. A graph that stays on the stack is copied without hashing
+and without writes to an array on the heap that the collector would track. To copy a
+reference, a copy of it is looked up; an object not met before gets an entry in
+the same step and its shell, and nothing is followed then. A dictionary or set
+gets its shell first, since its comparer may be copied for it. The shell is the
+copy before its references are followed: the fields that are followed are null in it, or still
 point at the originals where `MemberwiseClone` made it. The loop takes the entries in order and completes each by the compiled
 method of its class, which reads each field that can hold something copied from
 the original, copies it by the same rule and writes it to the copy; a struct with
@@ -375,7 +385,9 @@ references in it is completed where it lies, by address. Where a field's declare
 class is one whose shell is emitted code and the object is of exactly that class,
 the method looks it up and makes its shell in place, with no call through its plan;
 such an object reached from the one being completed is completed in place too, and
-what it refers to gets shells and entries only, so that this goes one level deep. A `Dictionary<,>` or `HashSet<>` is a new empty one,
+what it refers to gets shells and entries only, so that this goes one level deep.
+For the elements of an array that have nothing to follow, the search of the table
+is compiled into the loop as well. A `Dictionary<,>` or `HashSet<>` is a new empty one,
 sized for the entries of the original, with the original's comparer or, where
 that is not passed on, its copy. It is filled at once where its keys and its
 comparer are passed on, and otherwise when the loop has no entry left, so that a

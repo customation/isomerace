@@ -254,11 +254,30 @@ public sealed class DeepCopyGraphTests
     [InlineData(0)]
     [InlineData(1)]
     [InlineData(2)]
-    public void GraphsAtTheSizeWhereTheTableIsTakenKeepTheirSharingAndCycles(int past)
+    public void GraphsAtTheSizeWhereTheTableIsTakenKeepTheirSharingAndCycles(int past) => CheckRing(Math.Max(1, OnTheStack + past));
+
+    [Theory]
+    [InlineData(15)]
+    [InlineData(16)]
+    [InlineData(17)]
+    [InlineData(63)]
+    [InlineData(64)]
+    [InlineData(65)]
+    [InlineData(127)]
+    [InlineData(128)]
+    [InlineData(129)]
+    [InlineData(1025)]
+    public void GraphsThatGrowTheTableKeepTheirSharingAndCycles(int count)
+        // On a thread of its own, which keeps no table yet: a new one has room for 64 entries, and doubles.
+        => OnNewThread(() => CheckRing(count));
+
+    /// <summary>
+    /// Copies a ring of exactly this many objects and checks it: the last node points back at the first, and each node
+    /// points at the first and at one across the ring, so that references cross from the entries on the stack to those
+    /// in the table both ways, and from the entries before the table grew to those after it.
+    /// </summary>
+    private static void CheckRing(int count)
     {
-        // Exactly this many objects: a ring whose last node points back at the first, each node pointing at the first
-        // and at one across the ring, so that references cross from the entries on the stack to those in the table both ways.
-        int count = Math.Max(1, OnTheStack + past);
         Ring[] nodes = [.. Enumerable.Range(0, count).Select(i => i % 3 == 1 ? new LabelledRing { Number = i, Label = $"{i}" } : new Ring { Number = i })];
 
         for (int i = 0; i < count; i++)
@@ -290,6 +309,92 @@ public sealed class DeepCopyGraphTests
             Assert.Same(copy, copies[i].First);
             Assert.Same(copies[count - 1 - i], copies[i].Across);
         }
+    }
+
+    /// <summary>An object with nothing to follow, which an array holds many of.</summary>
+    public class Leaf
+    {
+        public int Number;
+        public string Name = "";
+    }
+
+    public sealed class HoldingLeaf : Leaf
+    {
+        public Leaf? Held;
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(13)]
+    [InlineData(14)]
+    [InlineData(15)]
+    [InlineData(16)]
+    [InlineData(62)]
+    [InlineData(63)]
+    [InlineData(64)]
+    [InlineData(127)]
+    [InlineData(1000)]
+    public void LeavesOfAnArrayThatAreSharedAreSharedInTheCopy(int count) => OnNewThread(() =>
+    {
+        // Each leaf lies in the array twice, the second time after all the others were entered; between them lie nulls
+        // and an object of a derived class that holds one of them.
+        Leaf[] leaves = [.. Enumerable.Range(0, count).Select(i => new Leaf { Number = i, Name = $"{i}" })];
+        HoldingLeaf holding = new() { Number = -1, Held = leaves[count / 2] };
+        Leaf?[] array = [.. leaves, null, holding, .. Enumerable.Reverse(leaves), null, holding];
+        object[] graph = [array, new List<Leaf?>(array), leaves[0]];
+
+        object[] copy = Mapper<object[]>.DeepCopy(graph);
+
+        DeepCopyChecker.Check(graph, copy);
+        Leaf?[] copied = (Leaf?[])copy[0];
+        Assert.Equal(count + 1, copied.OfType<Leaf>().Distinct().Count());
+        Assert.Same(copied[0], copy[2]);
+        Assert.Same(copied[count / 2], ((HoldingLeaf)copied[count + 1]!).Held);
+
+        for (int i = 0; i < count; i++)
+        {
+            Assert.Equal(i, copied[i]!.Number);
+            Assert.Same(copied[i], copied[(2 * count) + 1 - i]);
+        }
+    });
+
+    [Fact]
+    public void ObjectsWaitingWhenADictionaryTakesTheTableAreCompleted() => OnNewThread(() =>
+    {
+        // A dictionary whose keys are copied is filled at the end, which takes the table before 16 objects are met:
+        // the nodes entered before and after it are completed from there.
+        Node before = new() { Name = "before" };
+        Node after = new() { Name = "after", Parent = before };
+        before.Children.Add(after);
+        after.Self = after;
+        object[] graph = [before, new Dictionary<Node, Node> { [before] = after }, after, new Node { Name = "last", Parent = after }];
+
+        object[] copy = Mapper<object[]>.DeepCopy(graph);
+
+        DeepCopyChecker.Check(graph, copy);
+        Dictionary<Node, Node> dictionary = (Dictionary<Node, Node>)copy[1];
+        Assert.Same(copy[2], dictionary[(Node)copy[0]]);
+        Assert.Same(copy[2], ((Node)copy[3]).Parent);
+    });
+
+    /// <summary>Runs a check on a thread of its own, where no table is kept from another copy.</summary>
+    private static void OnNewThread(Action check)
+    {
+        Exception? failure = null;
+        Thread thread = new(() =>
+        {
+            try
+            {
+                check();
+            }
+            catch (Exception error)
+            {
+                failure = error;
+            }
+        });
+        thread.Start();
+        thread.Join();
+        Assert.True(failure is null, $"{failure}");
     }
 
     [Theory]

@@ -49,5 +49,14 @@ namespace System.Diagnostics.CodeAnalysis
     {
         public bool ReturnValue { get; } = returnValue;
     }
+
+    /// <summary>
+    /// Lets a method of a struct give a reference to a field of the struct,
+    /// which the compiler otherwise takes to end with the call.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Method | AttributeTargets.Property | AttributeTargets.Parameter, Inherited = false)]
+    internal sealed class UnscopedRefAttribute : Attribute
+    {
+    }
 }
 #endif

@@ -97,7 +97,7 @@ internal sealed class DeepDictionaryPlan<TKey, TValue> : DeepPlan
     private readonly bool _whole;
 
     public DeepDictionaryPlan(DeepRegistry registry)
-        : base(typeof(Dictionary<TKey, TValue>), passes: false)
+        : base(typeof(Dictionary<TKey, TValue>), passes: false, shellFirst: true)
     {
         _key = DeepValue<TKey>.For(registry);
         _value = DeepValue<TValue>.For(registry);
@@ -173,7 +173,7 @@ internal sealed class DeepSetPlan<T> : DeepPlan
     private readonly DeepValue<T> _item;
 
     public DeepSetPlan(DeepRegistry registry)
-        : base(typeof(HashSet<T>), passes: false)
+        : base(typeof(HashSet<T>), passes: false, shellFirst: true)
     {
         _item = DeepValue<T>.For(registry);
         Completion = Complete;

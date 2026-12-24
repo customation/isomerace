@@ -28,8 +28,8 @@ internal sealed class DeepEmitter
     private static readonly MethodInfo CopyOfMethod = typeof(DeepCopier).GetMethod(nameof(DeepCopier.CopyOf))!;
     private static readonly MethodInfo CopyAnyMethod = typeof(DeepCopier).GetMethod(nameof(DeepCopier.CopyAny))!;
     private static readonly MethodInfo UnfitMethod = typeof(DeepUse).GetMethod(nameof(DeepUse.Unfit))!;
-    private static readonly MethodInfo FoundMethod = typeof(DeepCopier).GetMethod(nameof(DeepCopier.Found))!;
     private static readonly MethodInfo EnterMethod = typeof(DeepCopier).GetMethod(nameof(DeepCopier.Enter))!;
+    private static readonly MethodInfo EnterLeafMethod = typeof(DeepCopier).GetMethod(nameof(DeepCopier.EnterLeaf))!;
     private static readonly MethodInfo TypeOfMethod = typeof(Type).GetMethod(nameof(Type.GetTypeFromHandle))!;
     private static readonly MethodInfo GetTypeMethod = typeof(object).GetMethod(nameof(GetType))!;
     private static readonly MethodInfo TypeEqualsMethod = typeof(Type).GetMethod("op_Equality", [typeof(Type), typeof(Type)])!;
@@ -42,7 +42,7 @@ internal sealed class DeepEmitter
     private readonly short _copier;
     private readonly LocalBuilder[] _references;
     private readonly LocalBuilder[] _copies;
-    private readonly LocalBuilder _hash;
+    private readonly LocalBuilder _place;
 
     /// <summary>0 in the completion of the method's own object; 1 in the completion of an object it reached, made in place.</summary>
     private int _depth;
@@ -55,7 +55,7 @@ internal sealed class DeepEmitter
         _copier = copier;
         _references = [il.DeclareLocal(typeof(object)), il.DeclareLocal(typeof(object))];
         _copies = [il.DeclareLocal(typeof(object)), il.DeclareLocal(typeof(object))];
-        _hash = il.DeclareLocal(typeof(int));
+        _place = il.DeclareLocal(typeof(object).MakeByRefType());
     }
 
     /// <summary>The completion of an object, an array or a box of a struct: <c>void Complete(object[] constants, object original, object copy, ref DeepCopier copier)</c>.</summary>
@@ -276,11 +276,13 @@ internal sealed class DeepEmitter
     /// Copies a reference in a slot: <c>if (value != null) slot = copier.CopyOf(value, plan)</c>, or
     /// <c>CopyAny(value, site)</c> where the slot can hold more than one class. Where the declared class is one
     /// whose shell is made by emitted code, an object of exactly that class is looked up and, if it is new, its
-    /// shell is made right here: <c>copier.Found(value, out hash) ?? Enter(value, shell, plan, hash)</c>. In the
+    /// shell is made right here: <c>ref place = ref copier.Enter(value, plan); place ??= shell</c>. In the
     /// completion of the method's own object, such a shell is completed right here too, and entered with no plan:
     /// what it refers to gets shells, which are completed later, so that this goes one level deep and no further.
+    /// An element of an array (<paramref name="item"/>) whose shell is complete as it is made is entered by
+    /// <c>EnterLeaf</c>, which the JIT compiles into the loop.
     /// </summary>
-    private void EmitReference(Type declared, Action load, Action beginStore, Action endStore)
+    private void EmitReference(Type declared, Action load, Action beginStore, Action endStore, bool item = false)
     {
         LocalBuilder reference = _references[_depth];
         LocalBuilder copy = _copies[_depth];
@@ -309,30 +311,38 @@ internal sealed class DeepEmitter
                 _il.Emit(OpCodes.Brfalse, other);
             }
 
-            _il.Emit(OpCodes.Ldarg, _copier);
-            _il.Emit(OpCodes.Ldloc, reference);
-            _il.Emit(OpCodes.Ldloca, _hash);
-            _il.Emit(OpCodes.Call, FoundMethod);
-            _il.Emit(OpCodes.Dup);
-            _il.Emit(OpCodes.Stloc, copy);
-            _il.Emit(OpCodes.Brtrue, store);
-            EmitShell(_il, _registry, declared, () => _il.Emit(OpCodes.Ldloc, reference), copy);
             bool inPlace = _depth == 0 && inline.Completion != null;
             _il.Emit(OpCodes.Ldarg, _copier);
             _il.Emit(OpCodes.Ldloc, reference);
-            _il.Emit(OpCodes.Ldloc, copy);
 
-            if (inPlace || inline.Completion == null)
+            if (item && inline.Completion == null)
             {
-                _il.Emit(OpCodes.Ldnull);
+                _il.Emit(OpCodes.Call, EnterLeafMethod);
             }
             else
             {
-                EmitConstant(inline);
+                if (inPlace || inline.Completion == null)
+                {
+                    _il.Emit(OpCodes.Ldnull);
+                }
+                else
+                {
+                    EmitConstant(inline);
+                }
+
+                _il.Emit(OpCodes.Call, EnterMethod);
             }
 
-            _il.Emit(OpCodes.Ldloc, _hash);
-            _il.Emit(OpCodes.Call, EnterMethod);
+            _il.Emit(OpCodes.Stloc, _place);
+            _il.Emit(OpCodes.Ldloc, _place);
+            _il.Emit(OpCodes.Ldind_Ref);
+            _il.Emit(OpCodes.Stloc, copy);
+            _il.Emit(OpCodes.Ldloc, copy);
+            _il.Emit(OpCodes.Brtrue, store);
+            EmitShell(_il, _registry, declared, () => _il.Emit(OpCodes.Ldloc, reference), copy);
+            _il.Emit(OpCodes.Ldloc, _place);
+            _il.Emit(OpCodes.Ldloc, copy);
+            _il.Emit(OpCodes.Stind_Ref);
 
             if (inPlace)
             {
@@ -632,7 +642,8 @@ internal sealed class DeepEmitter
                     _il.Emit(OpCodes.Readonly);
                     _il.Emit(OpCodes.Ldelema, element);
                 },
-                endStore: () => _il.Emit(OpCodes.Stind_Ref));
+                endStore: () => _il.Emit(OpCodes.Stind_Ref),
+                item: true);
         }
 
         _il.Emit(OpCodes.Ldloc, index);

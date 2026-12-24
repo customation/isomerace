@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
 namespace IsomerAce;
@@ -11,8 +12,8 @@ namespace IsomerAce;
 /// <para>
 /// Copying a reference looks the original up by identity; an object not met before gets its shell
 /// (a clone whose fields still point at originals, an empty dictionary) and an entry, and nothing is
-/// followed then. The loop takes the entries in the order they were added and completes each by its
-/// plan, which copies the references the shell holds in the same way. Dictionaries and sets whose keys
+/// followed then. The loop takes the entries that have something to follow in the order they were added
+/// and completes each by its plan, which copies the references the shell holds in the same way. Dictionaries and sets whose keys
 /// or comparer are copies are filled when the loop is done, so that the keys are complete when they are
 /// hashed; the last noted is filled first, so that a collection reached through the keys of another is
 /// filled before that other one.
@@ -36,6 +37,7 @@ internal struct DeepCopier
     private DeepSmall _small;
     private DeepTable? _table;
     private int _count;
+    private int _next;
     private DeepRegistry _registry;
 
     /// <summary>The copy of a value that is not null, made by the registrations in force when the call starts.</summary>
@@ -74,7 +76,28 @@ internal struct DeepCopier
     }
 
     /// <summary>The copy of an object whose plan is known and does not pass it on: found, or a shell made at that point.</summary>
-    public object CopyOf(object original, DeepPlan plan) => Found(original, out int hash) ?? Add(original, hash, plan);
+    public object CopyOf(object original, DeepPlan plan)
+    {
+        if (_table is not { } table)
+        {
+            return CopyFromStack(original, plan);
+        }
+
+        return table.Find(original, out uint hash) ?? AddToTable(original, plan, hash);
+    }
+
+    /// <summary>Enters an object that is not in the table, whose hash is known, and makes its shell.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private object AddToTable(object original, DeepPlan plan, uint hash)
+    {
+        if (plan.ShellFirst)
+        {
+            return EnterShell(original, plan);
+        }
+
+        ref object? copy = ref _table!.Add(original, plan.Completion == null ? null : plan, hash);
+        return copy = plan.Shell(original, ref this);
+    }
 
     /// <summary>The copy of an object of any class, whose plan is found through the slot's cache.</summary>
     public object CopyAny(object original, DeepSite site)
@@ -90,84 +113,82 @@ internal struct DeepCopier
         return plan.Passes ? original : CopyOf(original, plan);
     }
 
-    /// <summary>
-    /// The copy of an original met before, or null. <paramref name="hash"/> is what <see cref="Enter"/> takes
-    /// for it if nothing is entered in between: its hash code where the table is in use.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public object? Found(object original, out int hash)
-    {
-        if (_table == null)
-        {
-            hash = 0;
-            int found = _small.Find(original, _count);
-            return found >= 0 ? _small.Copies[found] : null;
-        }
-
-        return _table.Find(original, out hash);
-    }
-
-    /// <summary>
-    /// Enters the copy of an original not met before, with the plan that completes it (null for none);
-    /// <paramref name="hash"/> is the one <see cref="Found"/> gave, with nothing entered since.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Enter(object original, object copy, DeepPlan? plan, int hash)
-    {
-        int count = _count;
-
-        if (_table == null && count < DeepSmall.Capacity)
-        {
-            // The entries on the stack start empty, and a plan of null is not written.
-            _small.Originals[count] = original;
-            _small.Copies[count] = copy;
-
-            if (plan != null)
-            {
-                _small.Plans[count] = plan;
-            }
-
-            _count = count + 1;
-        }
-        else
-        {
-            EnterInTable(original, copy, plan, hash);
-        }
-    }
-
-    /// <summary>Enters a copy in the table, which is taken if it is not in use yet.</summary>
+    /// <summary><see cref="CopyOf"/> while the entries lie on the stack.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void EnterInTable(object original, object copy, DeepPlan? plan, int hash)
+    private object CopyFromStack(object original, DeepPlan plan)
     {
-        if (_table is { } table)
+        if (plan.ShellFirst)
         {
-            table.Add(original, copy, plan, hash);
-        }
-        else
-        {
-            Table().Add(original, copy, plan, RuntimeHelpers.GetHashCode(original));
+            int found = _small.Find(original, _count);
+            return found >= 0 ? _small.Copies[found]! : EnterShell(original, plan);
         }
 
-        _count++;
+        ref object? copy = ref Enter(original, plan.Completion == null ? null : plan);
+        return copy ??= plan.Shell(original, ref this);
+    }
+
+    /// <summary>
+    /// The place of an original's copy. An original not met before is entered, with the plan that completes its
+    /// copy (null for none), and the place is null: the caller puts the shell there before it enters anything else.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [UnscopedRef]
+    public ref object? Enter(object original, DeepPlan? plan)
+    {
+        if (_table != null)
+        {
+            return ref _table.Enter(original, plan);
+        }
+
+        int count = _count;
+        int found = _small.Find(original, count);
+
+        if (found >= 0)
+        {
+            return ref _small.Copies[found];
+        }
+
+        if (count >= DeepSmall.Capacity)
+        {
+            return ref Table().Enter(original, plan);
+        }
+
+        // The entries on the stack start empty, and a plan of null is not written.
+        _small.Originals[count] = original;
+
+        if (plan != null)
+        {
+            _small.Plans[count] = plan;
+        }
+
+        _count = count + 1;
+        return ref _small.Copies[count];
+    }
+
+    /// <summary>
+    /// <see cref="Enter"/> for an object whose copy is complete as its shell is made, reached from a loop over an
+    /// array: the search of the table is compiled into the loop.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [UnscopedRef]
+    public ref object? EnterLeaf(object original)
+    {
+        if (_table != null)
+        {
+            return ref _table.EnterLeaf(original);
+        }
+
+        return ref Enter(original, null);
     }
 
     /// <summary>Notes a dictionary or set to fill when every copy is complete.</summary>
     public void Defer(DeepFill fill) => Table().Fills.Add(fill);
 
-    /// <summary>Makes the shell of an object not met before and enters it; <paramref name="hash"/> is the one <see cref="Found"/> gave.</summary>
-    private object Add(object original, int hash, DeepPlan plan)
+    /// <summary>Makes the shell of an object not met before, then enters it: the shell may enter other objects first.</summary>
+    private object EnterShell(object original, DeepPlan plan)
     {
-        DeepTable? before = _table;
-
-        // The shell may copy other objects first (a dictionary's comparer), and so move the entries to the table.
         object copy = plan.Shell(original, ref this);
-
-        if (before == null && _table != null)
-        {
-            hash = RuntimeHelpers.GetHashCode(original);
-        }
-
-        Enter(original, copy, ReferenceEquals(copy, original) || plan.Completion == null ? null : plan, hash);
+        Enter(original, ReferenceEquals(copy, original) || plan.Completion == null ? null : plan) = copy;
         return copy;
     }
 
@@ -185,8 +206,8 @@ internal struct DeepCopier
 
         for (int i = 0; i < _count; i++)
         {
-            object original = _small.Originals[i]!;
-            table.Add(original, _small.Copies[i]!, _small.Plans[i], RuntimeHelpers.GetHashCode(original));
+            // An entry the loop has taken is complete, or being completed.
+            table.Enter(_small.Originals[i]!, i < _next ? null : _small.Plans[i]) = _small.Copies[i];
         }
 
         return table;
@@ -197,34 +218,18 @@ internal struct DeepCopier
     /// </summary>
     private void Complete()
     {
-        int i = 0;
-
-        // The entries may move to the table while a copy completes: then the loop goes on there.
-        for (; i < _count && _table == null; i++)
+        // The entries may move to the table while a copy completes: then the table goes on with those not taken.
+        while (_next < _count && _table == null)
         {
+            int i = _next++;
+
             if (_small.Plans[i] is { } plan)
             {
                 plan.Completion!(_small.Originals[i]!, _small.Copies[i]!, ref this);
             }
         }
 
-        if (_table is { } table)
-        {
-            for (; i < _count; i++)
-            {
-                // The table may grow while a copy completes, so nothing is held by reference across the call.
-                ref DeepTable.Entry entry = ref table.Entries[i];
-
-                if (entry.Plan is { } plan)
-                {
-                    object original = entry.Original;
-                    object copy = entry.Copy;
-                    plan.Completion!(original, copy, ref this);
-                }
-            }
-
-            table.Fill();
-        }
+        _table?.Complete(ref this);
     }
 }
 
@@ -251,6 +256,7 @@ internal struct DeepSmall
     public DeepPlans Plans;
 
     /// <summary>The index of an original among the first <paramref name="count"/>, or -1.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public readonly int Find(object original, int count)
     {
         for (int i = 0; i < count; i++)
@@ -311,80 +317,130 @@ internal struct DeepPlans
 
 /// <summary>
 /// The entries of a copy past those on the stack, hashed by identity (<see cref="RuntimeHelpers.GetHashCode(object)"/>),
-/// in the order they were added, and the dictionaries and sets to fill at the end. Kept per thread for reuse;
-/// one that grew past <see cref="Keep"/> entries is dropped.
+/// in the order they were added; those whose copies are to be completed; and the dictionaries and sets to fill at
+/// the end. Kept per thread for reuse; one that grew past <see cref="Keep"/> entries is dropped.
 /// </summary>
+/// <remarks>
+/// Most objects are met once, so the table is built to answer "not met before" from little memory. Each bucket
+/// has a byte of eight marks, and an entry sets the one that three more bits of its hash choose: an object whose
+/// mark is not set is new, and neither its bucket nor an entry is read to find that out. Only an object whose
+/// mark is set is looked for in the chain of its bucket.
+/// </remarks>
 internal sealed class DeepTable
 {
     /// <summary>Keep a table for reuse, but not the storage of an unusually large graph.</summary>
     private const int Keep = 32 * 1024;
 
+    /// <summary>The number of entries a table starts with room for, and of its buckets; a power of two.</summary>
+    private const int Start = 64;
+
     /// <summary>The entries in the order they were added; the array is replaced as the table grows.</summary>
-    public Entry[] Entries = new Entry[64];
-    private int[] _buckets = new int[128];
-    private int _mask = 127;
+    private Entry[] _entries = new Entry[Start];
     private int _count;
+
+    /// <summary>The first entry of each bucket, counted from 1 (0 for none), and the marks of its entries.</summary>
+    private int[] _buckets = new int[Start];
+    private byte[] _marks = new byte[Start];
+
+    /// <summary>How far a hash is shifted to give its bucket: its highest bits choose it.</summary>
+    private int _shift = 32 - 6;
+
     private List<DeepFill>? _fills;
 
-    /// <summary>An original, its copy, the plan that completes the copy (null for none), and the chain of its bucket.</summary>
-    internal struct Entry
+    /// <summary>An original, its copy, the plan that completes the copy (null for none), its hash, and the entry after it in its bucket (-1 for none).</summary>
+    private struct Entry
     {
         public object Original;
-        public object Copy;
+        public object? Copy;
         public DeepPlan? Plan;
-        public int Hash;
+        public uint Hash;
         public int Next;
     }
 
     /// <summary>The dictionaries and sets to fill when every copy is complete.</summary>
     public List<DeepFill> Fills => _fills ??= [];
 
-    /// <summary>The copy of an original entered before, or null; <paramref name="hash"/> is its hash code either way.</summary>
+    /// <summary>The copy of an original entered before, or null; <paramref name="hash"/> is what <see cref="Add"/> takes for it.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public object? Find(object original, out int hash)
+    public object? Find(object original, out uint hash)
     {
-        hash = RuntimeHelpers.GetHashCode(original);
-        Entry[] entries = Entries;
-
-        for (int index = _buckets[hash & _mask] - 1; index >= 0; index = entries[index].Next)
-        {
-            if (ReferenceEquals(entries[index].Original, original))
-            {
-                return entries[index].Copy;
-            }
-        }
-
-        return null;
+        hash = Hash(original);
+        return IsMarked(hash) && IndexOf(original, hash) is >= 0 and int index ? _entries[index].Copy : null;
     }
 
-    /// <summary>Enters an original that is not in the table.</summary>
+    /// <summary>Enters an original that is not in the table and gives the place of its copy; <paramref name="hash"/> is the one <see cref="Find"/> gave.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Add(object original, object copy, DeepPlan? plan, int hash)
+    public ref object? Add(object original, DeepPlan? plan, uint hash)
     {
-        if (_count == Entries.Length)
+        if (_count == _entries.Length)
         {
             Grow();
         }
 
-        int bucket = hash & _mask;
-        ref Entry entry = ref Entries[_count];
-        entry.Original = original;
-        entry.Copy = copy;
-
         // A cleared or new entry has no plan: null is not written.
         if (plan != null)
         {
-            entry.Plan = plan;
+            _entries[_count].Plan = plan;
         }
 
-        entry.Hash = hash;
-        entry.Next = _buckets[bucket] - 1;
-        _buckets[bucket] = ++_count;
+        return ref Put(original, hash);
     }
 
-    /// <summary>Fills what waited for complete keys: the last noted first, since a collection reached through the keys of another is completed, and noted, after it.</summary>
-    public void Fill()
+    /// <summary>The place of an original's copy, entered if it is not in the table; see <see cref="DeepCopier.Enter"/>.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public ref object? Enter(object original, DeepPlan? plan)
     {
+        uint hash = Hash(original);
+
+        if (IsMarked(hash) && IndexOf(original, hash) is >= 0 and int index)
+        {
+            return ref _entries[index].Copy;
+        }
+
+        return ref Add(original, plan, hash);
+    }
+
+    /// <summary>
+    /// <see cref="Enter"/> for an object with nothing to complete, compiled into the caller for an object whose mark
+    /// shows that it is new and for one that is the first of its bucket.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ref object? EnterLeaf(object original)
+    {
+        uint hash = Hash(original);
+
+        if (IsMarked(hash))
+        {
+            // A bucket with a mark has an entry.
+            ref Entry first = ref _entries[_buckets[hash >> _shift] - 1];
+
+            if (ReferenceEquals(first.Original, original))
+            {
+                return ref first.Copy;
+            }
+        }
+        else if (_count < _entries.Length)
+        {
+            return ref Put(original, hash);
+        }
+
+        return ref Enter(original, null);
+    }
+
+    /// <summary>
+    /// Completes the entries in the order they were added, those added meanwhile too, then fills what waited for
+    /// complete keys: the last noted first, since a collection reached through the keys of another is completed,
+    /// and noted, after it.
+    /// </summary>
+    public void Complete(ref DeepCopier copier)
+    {
+        for (int i = 0; i < _count; i++)
+        {
+            // The table may grow while a copy completes, so nothing is held by reference across the call.
+            ref Entry entry = ref _entries[i];
+            entry.Plan?.Completion!(entry.Original, entry.Copy!, ref copier);
+        }
+
         if (_fills != null)
         {
             for (int i = _fills.Count - 1; i >= 0; i--)
@@ -414,41 +470,99 @@ internal sealed class DeepTable
             return false;
         }
 
-        if (_count > _buckets.Length / 8)
+        if (_count > _buckets.Length / 16)
         {
             // Many entries: one pass over the buckets costs less than finding each entry's.
             _buckets.AsSpan().Clear();
+            _marks.AsSpan().Clear();
         }
         else
         {
             for (int i = 0; i < _count; i++)
             {
-                _buckets[Entries[i].Hash & _mask] = 0;
+                uint bucket = _entries[i].Hash >> _shift;
+                _buckets[bucket] = 0;
+                _marks[bucket] = 0;
             }
         }
 
-        Entries.AsSpan(0, _count).Clear();
+        _entries.AsSpan(0, _count).Clear();
         _count = 0;
         return true;
     }
 
+    /// <summary>The identity hash code spread over 32 bits: the runtime's has fewer, and the highest choose the bucket.</summary>
+    private static uint Hash(object original) => (uint)RuntimeHelpers.GetHashCode(original) * 0x9E3779B1;
+
+    /// <summary>The mark of a hash in the byte of its bucket: the three bits below those of the bucket choose it.</summary>
+    private static int Mark(uint hash, int shift) => 1 << (int)((hash >> (shift - 3)) & 7);
+
+    /// <summary>Whether the mark of a hash is set; an original whose mark is not set is not in the table.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool IsMarked(uint hash) => (_marks[hash >> _shift] & Mark(hash, _shift)) != 0;
+
+    /// <summary>The index of an original's entry, or -1.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private int IndexOf(object original, uint hash)
+    {
+        Entry[] entries = _entries;
+
+        for (int index = _buckets[hash >> _shift] - 1; index >= 0; index = entries[index].Next)
+        {
+            if (ReferenceEquals(entries[index].Original, original))
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>Adds an original that is not in the table, which has room for it, and gives the place of its copy.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private ref object? Put(object original, uint hash)
+    {
+        int index = _count;
+        ref Entry entry = ref _entries[index];
+        entry.Original = original;
+        entry.Hash = hash;
+        entry.Next = LinkIn(_buckets, _marks, _shift, index, hash);
+        _count = index + 1;
+        return ref entry.Copy;
+    }
+
+    /// <summary>Puts an entry first in the chain of its bucket, sets its mark, and gives the entry that was first before it.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int LinkIn(int[] buckets, byte[] marks, int shift, int index, uint hash)
+    {
+        uint bucket = hash >> shift;
+        int next = buckets[bucket] - 1;
+        marks[bucket] |= (byte)Mark(hash, shift);
+        buckets[bucket] = index + 1;
+        return next;
+    }
+
+    /// <summary>
+    /// Doubles the room for entries and the buckets. The larger arrays are made and filled before the table takes
+    /// any of them, so that a table that memory runs out for stays as it is, and can be cleared and kept.
+    /// </summary>
     private void Grow()
     {
-        Entry[] entries = new Entry[Entries.Length * 2];
-        Array.Copy(Entries, entries, _count);
-        int[] buckets = new int[entries.Length * 2];
-        int mask = buckets.Length - 1;
+        Entry[] entries = new Entry[_entries.Length * 2];
+        int[] buckets = new int[entries.Length];
+        byte[] marks = new byte[entries.Length];
+        int shift = _shift - 1;
+        Array.Copy(_entries, entries, _count);
 
         for (int i = 0; i < _count; i++)
         {
-            int bucket = entries[i].Hash & mask;
-            entries[i].Next = buckets[bucket] - 1;
-            buckets[bucket] = i + 1;
+            entries[i].Next = LinkIn(buckets, marks, shift, i, entries[i].Hash);
         }
 
-        Entries = entries;
+        _entries = entries;
         _buckets = buckets;
-        _mask = mask;
+        _marks = marks;
+        _shift = shift;
     }
 }
 

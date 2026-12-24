@@ -158,7 +158,7 @@ them](docs/measurements.md).
 | Read a CSV file of 100,000 rows into objects | 51 ms, 96 MB | 17 ms, 12 MB | Sylvan: 16 ms. CsvHelper: 21 ms. Sep: 26 ms. All 12 MB |
 | Write 10,000 objects to a SQL Server table | 17 ms, 7.6 MB | 11 ms, 1.4 MB | Dapper: 729 ms, 18 MB |
 | Map a graph with cycles | 38 ns, 288 B | 165 ns, 288 B | AutoMapper: 660 ns, 960 B |
-| Deep copy of 1,000 orders with an address and 5 lines each | 83 µs, 453 KB | 213 µs, 422 KB | DeepCloner: 1.68 ms, 1,163 KB. Mapster: 85 µs, 453 KB |
+| Deep copy of 1,000 orders with an address and 5 lines each | 76 µs, 453 KB | 179 µs, 422 KB | DeepCloner: 1.63 ms, 1,163 KB. Mapster: 77 µs, 453 KB |
 
 Against a database server the round trip is nearly all of the time, so
 libraries differ there in memory, not speed.

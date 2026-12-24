@@ -22,13 +22,20 @@ internal delegate void DeepStructCompletion<T>(ref T value, ref DeepCopier copie
 /// </summary>
 /// <param name="type">The class at run time.</param>
 /// <param name="passes">Whether objects of the class are passed on as they are.</param>
-internal abstract class DeepPlan(Type type, bool passes)
+/// <param name="shellFirst">Whether the shell is made before its object is entered.</param>
+internal abstract class DeepPlan(Type type, bool passes, bool shellFirst = false)
 {
     /// <summary>The class at run time.</summary>
     public Type Type => type;
 
     /// <summary>Whether objects of the class are passed on as they are; the shell and completion are then never used.</summary>
     public bool Passes => passes;
+
+    /// <summary>
+    /// Whether the shell is made before its object is entered: where making it can enter other objects (a
+    /// dictionary's comparer) or can give the original itself (a transparent proxy).
+    /// </summary>
+    public bool ShellFirst => shellFirst;
 
     /// <summary>What completes a shell, or null when a shell is complete as it is made.</summary>
     public DeepCompletion? Completion;
@@ -62,15 +69,13 @@ internal sealed class DeepClonePlan : DeepPlan
     private static readonly Func<object, bool>? IsProxy = FindIsProxy();
 
     private readonly DeepRegistry _registry;
-    private readonly bool _proxies;
     private DeepCompletion? _compiled;
     private Func<object, object>? _shell;
 
     public DeepClonePlan(DeepRegistry registry, Type type, bool work)
-        : base(type, passes: false)
+        : base(type, passes: false, shellFirst: CanBeProxy(type))
     {
         _registry = registry;
-        _proxies = IsProxy != null && typeof(MarshalByRefObject).IsAssignableFrom(type);
 
         if (work)
         {
@@ -79,10 +84,10 @@ internal sealed class DeepClonePlan : DeepPlan
     }
 
     /// <summary>Whether an object of the class can be a transparent proxy, which is passed on as it is.</summary>
-    public bool Proxies => _proxies;
+    public bool Proxies => ShellFirst;
 
     public override object Shell(object original, ref DeepCopier copier)
-        => _proxies && IsProxy!(original) ? original : (_shell ?? CompileShell())(original);
+        => Proxies && IsProxy!(original) ? original : (_shell ?? CompileShell())(original);
 
     /// <summary>The shell's method, compiled on first use.</summary>
     private Func<object, object> CompileShell()
@@ -106,6 +111,8 @@ internal sealed class DeepClonePlan : DeepPlan
 
         compiled(original, copy, ref copier);
     }
+
+    private static bool CanBeProxy(Type type) => IsProxy != null && typeof(MarshalByRefObject).IsAssignableFrom(type);
 
     private static Func<object, object> MakeClone()
     {

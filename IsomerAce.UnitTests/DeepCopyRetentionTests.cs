@@ -14,7 +14,9 @@ public sealed class DeepCopyRetentionTests
     private static readonly Type Table = typeof(Mapper).Assembly.GetType("IsomerAce.DeepTable")!;
     private static readonly FieldInfo Spare = Copier.GetField("_spare", BindingFlags.NonPublic | BindingFlags.Static)!;
     private static readonly FieldInfo Count = Table.GetField("_count", BindingFlags.NonPublic | BindingFlags.Instance)!;
-    private static readonly FieldInfo Entries = Table.GetField("Entries", BindingFlags.Public | BindingFlags.Instance)!;
+    private static readonly FieldInfo Entries = Table.GetField("_entries", BindingFlags.NonPublic | BindingFlags.Instance)!;
+    private static readonly FieldInfo Buckets = Table.GetField("_buckets", BindingFlags.NonPublic | BindingFlags.Instance)!;
+    private static readonly FieldInfo Marks = Table.GetField("_marks", BindingFlags.NonPublic | BindingFlags.Instance)!;
 
     public sealed class Item
     {
@@ -23,7 +25,7 @@ public sealed class DeepCopyRetentionTests
         public byte[] Payload = new byte[1000];
     }
 
-    /// <summary>Asserts that the table kept on this thread holds nothing.</summary>
+    /// <summary>Asserts that the table kept on this thread holds nothing: no object, and no bucket or mark that leads to an entry.</summary>
     internal static void AssertTheTableIsEmpty()
     {
         object? spare = Spare.GetValue(null);
@@ -34,6 +36,9 @@ public sealed class DeepCopyRetentionTests
         }
 
         Assert.Equal(0, (int)Count.GetValue(spare)!);
+
+        Assert.All((int[])Buckets.GetValue(spare)!, bucket => Assert.Equal(0, bucket));
+        Assert.All((byte[])Marks.GetValue(spare)!, marks => Assert.Equal(0, marks));
 
         foreach (object? entry in (IEnumerable)Entries.GetValue(spare)!)
         {
@@ -111,6 +116,89 @@ public sealed class DeepCopyRetentionTests
         Assert.Equal(40, Mapper<List<Item>>.DeepCopy(next).Count);
         Assert.NotNull(Spare.GetValue(null));
         AssertTheTableIsEmpty();
+    }
+
+    [Fact]
+    public void ATableThatHasGrownIsEmptyForTheNextCopyWhateverItsSize()
+    {
+        // The first copy grows the table; the next ones leave most of it, about a sixteenth of it, or little of it unused.
+        foreach (int count in new[] { 3000, 20, 40, 3000, 500, 17, 3000 })
+        {
+            List<Item> items = [.. Enumerable.Range(0, count).Select(i => new Item { Name = $"{i}", Payload = [] })];
+            items.AddRange(items.ToArray());
+
+            List<Item> copy = Mapper<List<Item>>.DeepCopy(items);
+
+            DeepCopyChecker.Check(items, copy);
+            Assert.NotNull(Spare.GetValue(null));
+            AssertTheTableIsEmpty();
+        }
+    }
+
+    [Fact]
+    public void ATableThatCannotGrowStaysAsItIs()
+    {
+        // A shift that no hash fits makes the growth fail part of the way, as memory that runs out does.
+        FieldInfo[] fields = Table.GetFields(BindingFlags.NonPublic | BindingFlags.Instance);
+        object table = Activator.CreateInstance(Table)!;
+        Table.GetField("_shift", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(table, 1);
+        Count.SetValue(table, 1);
+        object entry = ((Array)Entries.GetValue(table)!).GetValue(0)!;
+        entry.GetType().GetField("Hash")!.SetValue(entry, uint.MaxValue);
+        ((Array)Entries.GetValue(table)!).SetValue(entry, 0);
+        object?[] before = [.. fields.Select(field => field.GetValue(table))];
+
+        MethodInfo grow = Table.GetMethod("Grow", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        TargetInvocationException error = Assert.Throws<TargetInvocationException>(() => grow.Invoke(table, null));
+
+        Assert.IsType<IndexOutOfRangeException>(error.InnerException);
+
+        for (int i = 0; i < fields.Length; i++)
+        {
+            object? after = fields[i].GetValue(table);
+            Assert.True(fields[i].FieldType.IsValueType ? Equals(before[i], after) : ReferenceEquals(before[i], after), $"{fields[i].Name} is changed");
+        }
+    }
+
+    /// <summary>An object with a field to follow, so that its copy waits to be completed.</summary>
+    public sealed class Holder
+    {
+        public object? Held;
+    }
+
+    [Theory]
+    [InlineData(17, 64)]
+    [InlineData(100, 64 + 128)]
+    [InlineData(1000, 64 + 128 + 256 + 512 + 1024)]
+    [InlineData(33_000, (128 * 1024) - 64)]
+    public void ATableTakesThirtySevenBytesForEachEntryItHasRoomFor(int count, int room)
+    {
+        object[] graph = [.. Enumerable.Range(0, count).Select(_ => new Holder())];
+
+        // The first copy compiles; each of the others is made on a thread that keeps no table yet. A table that grows
+        // is made anew with twice the room, so the room is that of all sizes it has had.
+        Mapper<object[]>.DeepCopy(graph);
+        long allocated = long.MaxValue;
+
+        // A garbage collection during a copy makes the thread leave the rest of the block it allocates from, and
+        // the count takes that in: the least of several copies is the one that none of that happened to.
+        for (int i = 0; i < 8; i++)
+        {
+            Thread thread = new(() =>
+            {
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                Mapper<object[]>.DeepCopy(graph);
+                allocated = Math.Min(allocated, GC.GetAllocatedBytesForCurrentThread() - before);
+            });
+            thread.Start();
+            thread.Join();
+        }
+
+        // The copy itself is an array of references and an object of 24 bytes for each. The rest is the table; the
+        // two kilobytes leave room for the headers of its arrays and what the runtime allocates for a new thread,
+        // and half a byte for each entry for a large copy that no measurement is free of a collection in.
+        long copy = 24 + (8L * count) + (24L * count);
+        Assert.InRange(allocated - copy, 37L * 64, (37L * room) + (room / 2) + 2048);
     }
 
     /// <summary>A key whose hash code makes a copy of its own while the outer copy fills a set.</summary>
