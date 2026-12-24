@@ -44,31 +44,6 @@ internal static class BulkSqlServer
         return false;
     }
 
-    /// <summary>Runs one statement in the transaction, on the connection it belongs to.</summary>
-    public static void Run(DbTransaction transaction, string sql)
-    {
-        using DbCommand command = Command(transaction, sql);
-        command.ExecuteNonQuery();
-    }
-
-    /// <summary>As <see cref="Run"/>, without blocking.</summary>
-    public static async Task RunAsync(DbTransaction transaction, string sql, CancellationToken cancellationToken)
-    {
-#if !NETSTANDARD2_0
-        await
-#endif
-        using DbCommand command = Command(transaction, sql);
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    private static DbCommand Command(DbTransaction transaction, string sql)
-    {
-        DbCommand command = transaction.Connection!.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = sql;
-        return command;
-    }
-
     /// <summary>Throws when <paramref name="transaction"/> is not of the provider's transaction class.</summary>
     /// <exception cref="ArgumentException">The transaction is of another class.</exception>
     public static void Check(DbConnection connection, DbTransaction transaction)

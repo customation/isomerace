@@ -37,7 +37,7 @@ public static partial class DbConnectionExtensions
         try
         {
             using DbCommand command = CreateCommand(connection, sql, param, transaction, commandTimeout, commandType);
-            using DbDataReader reader = command.ExecuteReader(CommandBehavior.SingleResult);
+            using DbDataReader reader = Read(command, CommandBehavior.SingleResult);
             return RowMappers<T>.MapAll(reader);
         }
         finally
@@ -61,8 +61,8 @@ public static partial class DbConnectionExtensions
 #if !NETSTANDARD2_0
             await
 #endif
-            using DbDataReader reader = await command
-                .ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken).ConfigureAwait(false);
+            using DbDataReader reader = await ReadAsync(command, CommandBehavior.SingleResult, cancellationToken)
+                .ConfigureAwait(false);
             return await RowMappers<T>.MapAllAsync(reader, cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -96,7 +96,7 @@ public static partial class DbConnectionExtensions
         try
         {
             using DbCommand command = CreateCommand(connection, sql, param, transaction, commandTimeout, commandType);
-            using DbDataReader reader = command.ExecuteReader(CommandBehavior.SingleResult);
+            using DbDataReader reader = Read(command, CommandBehavior.SingleResult);
 
             foreach (T item in Mapper<T>.Stream(reader))
             {
@@ -141,8 +141,8 @@ public static partial class DbConnectionExtensions
 #if !NETSTANDARD2_0
             await
 #endif
-            using DbDataReader reader = await command
-                .ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken).ConfigureAwait(false);
+            using DbDataReader reader = await ReadAsync(command, CommandBehavior.SingleResult, cancellationToken)
+                .ConfigureAwait(false);
 
             await foreach (T item in Mapper<T>.StreamAsync(reader, cancellationToken).ConfigureAwait(false))
             {
@@ -291,7 +291,7 @@ public static partial class DbConnectionExtensions
         try
         {
             using DbCommand command = CreateCommand(connection, sql, param, transaction, commandTimeout, commandType);
-            return Scalar<T>(command.ExecuteScalar());
+            return Scalar<T>(command.ExecuteScalar(), command);
         }
         finally
         {
@@ -314,7 +314,7 @@ public static partial class DbConnectionExtensions
             await
 #endif
             using DbCommand command = CreateCommand(connection, sql, param, transaction, commandTimeout, commandType);
-            return Scalar<T>(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
+            return Scalar<T>(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), command);
         }
         finally
         {
@@ -334,7 +334,7 @@ public static partial class DbConnectionExtensions
         try
         {
             command = CreateCommand(connection, sql, param, transaction, commandTimeout, commandType);
-            return new MultipleResults(connection, command, command.ExecuteReader(), close);
+            return new MultipleResults(connection, command, Read(command, CommandBehavior.Default), close);
         }
         catch
         {
@@ -357,7 +357,7 @@ public static partial class DbConnectionExtensions
         try
         {
             command = CreateCommand(connection, sql, param, transaction, commandTimeout, commandType);
-            DbDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            DbDataReader reader = await ReadAsync(command, CommandBehavior.Default, cancellationToken).ConfigureAwait(false);
             return new MultipleResults(connection, command, reader, close);
         }
         catch
@@ -381,7 +381,7 @@ public static partial class DbConnectionExtensions
         try
         {
             using DbCommand command = CreateCommand(connection, sql, param, transaction, commandTimeout, commandType);
-            using DbDataReader reader = command.ExecuteReader(CommandBehavior.SingleResult);
+            using DbDataReader reader = Read(command, CommandBehavior.SingleResult);
             Func<DbDataReader, TResult> read = rowReader(reader);
             List<TResult> list = [];
 
@@ -412,8 +412,8 @@ public static partial class DbConnectionExtensions
 #if !NETSTANDARD2_0
             await
 #endif
-            using DbDataReader reader = await command
-                .ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken).ConfigureAwait(false);
+            using DbDataReader reader = await ReadAsync(command, CommandBehavior.SingleResult, cancellationToken)
+                .ConfigureAwait(false);
             Func<DbDataReader, TResult> read = rowReader(reader);
             List<TResult> list = [];
 
@@ -452,7 +452,7 @@ public static partial class DbConnectionExtensions
         try
         {
             using DbCommand command = CreateCommand(connection, sql, param, transaction, commandTimeout, commandType);
-            using DbDataReader reader = command.ExecuteReader(Behavior<T>(rows));
+            using DbDataReader reader = Read(command, Behavior<T>(rows));
 
             if (RowMappers<T>.Folds(reader))
             {
@@ -490,8 +490,8 @@ public static partial class DbConnectionExtensions
 #if !NETSTANDARD2_0
             await
 #endif
-            using DbDataReader reader = await command
-                .ExecuteReaderAsync(Behavior<T>(rows), cancellationToken).ConfigureAwait(false);
+            using DbDataReader reader = await ReadAsync(command, Behavior<T>(rows), cancellationToken)
+                .ConfigureAwait(false);
 
             if (RowMappers<T>.Folds(reader))
             {
@@ -539,7 +539,16 @@ public static partial class DbConnectionExtensions
 
     private static InvalidOperationException MoreThanOne() => new("The query returned more than one row.");
 
-    private static T? Scalar<T>(object? value) => value is null or DBNull ? default : Conversions.Unbox<T>(value);
+    private static T? Scalar<T>(object? value, DbCommand command)
+        => value is null or DBNull ? default : Conversions.Unbox<T>(MySqlRules.Value<T>(value, command));
+
+    /// <summary>Runs a command whose rows are to be mapped.</summary>
+    private static DbDataReader Read(DbCommand command, CommandBehavior behavior)
+        => MySqlRules.Reader(command.ExecuteReader(behavior), command);
+
+    /// <summary>As <see cref="Read"/>, without blocking.</summary>
+    private static async Task<DbDataReader> ReadAsync(DbCommand command, CommandBehavior behavior, CancellationToken cancellationToken)
+        => MySqlRules.Reader(await command.ExecuteReaderAsync(behavior, cancellationToken).ConfigureAwait(false), command);
 
     /// <summary>
     /// Where each of <paramref name="count"/> objects starts in a row: the

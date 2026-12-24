@@ -132,7 +132,7 @@ The database layer is in the namespace `IsomerAce.Data`, JSON in
 |---|---|
 | [Queries](docs/queries.md) | `Query`, `QueryFirst`, `QuerySingle`, `Execute`, `ExecuteScalar`, `QueryMultiple`, unbuffered and async forms, parameters, stored procedures, table-valued parameters |
 | [What a row can become](docs/rows.md) | Classes, records, structs, tuples, single values, dictionaries, `dynamic`; nested objects from prefixed columns; conversions |
-| [CSV files and bulk insert](docs/csv.md) | A CSV file as objects through `Mapper<T>`, or as a reader; rows, objects or a file written to a table with `SqlBulkCopy`, PostgreSQL `COPY` or a prepared insert |
+| [CSV files and bulk insert](docs/csv.md) | A CSV file as objects through `Mapper<T>`, or as a reader; rows, objects or a file written to a table with `SqlBulkCopy`, PostgreSQL `COPY`, inserts of many rows on MySQL or a prepared insert |
 | [Folding](docs/folding.md) | A join into parents with their children, from rows, flat objects or dictionaries: keys, collections inside and beside each other, any order; folding a streamed query or file as it comes |
 | [`Mapper<T>`](docs/mapper.md) | The front: objects, dictionaries, rows, tables, readers, JSON and CSV in, objects out; filling an existing object; one at a time; writing with `Mapper`; the rule |
 | [Objects to objects](docs/objects.md) | Flattening and its reverse, collections, derived classes, graphs with cycles, checks for unmapped members, projections inside a LINQ query |
@@ -174,8 +174,9 @@ libraries differ there in memory, not speed.
 - **Object mapping:** conditions on a member, hooks before and after a
   map, a substitute value for null, profiles, open generic pairs, and derived
   types inside a query projection.
-- **Providers:** tested on SQLite, SQL Server, PostgreSQL and `DataTable`.
-  MySQL is untried, and a bulk insert there is one prepared insert per row.
+- **Providers:** tested on SQLite, SQL Server, PostgreSQL, MySQL (with
+  MySqlConnector) and `DataTable`. Others are untried, and a bulk insert there
+  is one prepared insert per row.
 - **CSV:** reading only; the library has no CSV writer of its own. A
   [target](docs/targets.md) of your own can write one.
 - **JSON:** there is no `JsonNode`, no

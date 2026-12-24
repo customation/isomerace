@@ -14,7 +14,8 @@ namespace IsomerAce.Data;
 /// <param name="DataTypeName">The database's name for its type.</param>
 /// <param name="Generated">Whether the database fills it itself: an identity or auto-increment column.</param>
 /// <param name="ReadOnly">Whether it cannot be written: computed, a row version.</param>
-internal sealed record TableColumn(string Name, Type Type, string DataTypeName, bool Generated, bool ReadOnly);
+/// <param name="IsMySql">Whether the database is MySQL.</param>
+internal sealed record TableColumn(string Name, Type Type, string DataTypeName, bool Generated, bool ReadOnly, bool IsMySql);
 
 /// <summary>
 /// Creates a writer for a column of any value type, without knowing that
@@ -244,20 +245,115 @@ internal static class BulkPlan
 
     /// <summary>
     /// Writes the rows with the writer for the connection's provider. Returns
-    /// the number of rows written. Inside a transaction of the caller's that
-    /// has savepoints (SQL Server's has, though it does not say so), the rows
-    /// are written inside a savepoint: when the write fails the transaction
-    /// goes back to what it was, and stays usable.
+    /// the number of rows written: all of them, or none when it fails. Inside a
+    /// transaction of the caller's that has savepoints (SQL Server's and
+    /// MySQL's have, though they may not say so), the rows are written inside a
+    /// savepoint: when the write fails the transaction goes back to what it
+    /// was, and stays usable. Without one the write has a transaction of its own.
     /// </summary>
     public static long Write(DbConnection connection, string table, BulkColumn[] columns, DbDataReader source,
         DbTransaction? transaction, int? commandTimeout, bool keepIdentity)
     {
-        if (transaction == null || !HasSavepoints(transaction))
+        if (transaction != null)
         {
-            return WriteRows(connection, table, columns, source, transaction, commandTimeout, keepIdentity);
+            return HasSavepoints(transaction)
+                ? WriteUnderSavepoint(connection, table, columns, source, transaction, commandTimeout, keepIdentity)
+                : WriteRows(connection, table, columns, source, transaction, commandTimeout, keepIdentity);
         }
 
-        Mark(transaction);
+        if (WritesInOneStep(connection))
+        {
+            return WriteRows(connection, table, columns, source, null, commandTimeout, keepIdentity);
+        }
+
+        // Disposing a transaction that was not committed rolls it back.
+        using DbTransaction? own = Begin(connection);
+
+        if (own == null)
+        {
+            return WriteUnderSavepoint(connection, table, columns, source, null, commandTimeout, keepIdentity);
+        }
+
+        long rows = WriteRows(connection, table, columns, source, own, commandTimeout, keepIdentity);
+        own.Commit();
+        return rows;
+    }
+
+    /// <summary>As <see cref="Write"/>, without blocking.</summary>
+    public static async Task<long> WriteAsync(DbConnection connection, string table, BulkColumn[] columns, DbDataReader source,
+        DbTransaction? transaction, int? commandTimeout, bool keepIdentity, CancellationToken cancellationToken)
+    {
+        if (transaction != null)
+        {
+            return await (HasSavepoints(transaction)
+                ? WriteUnderSavepointAsync(connection, table, columns, source, transaction, commandTimeout, keepIdentity, cancellationToken)
+                : WriteRowsAsync(connection, table, columns, source, transaction, commandTimeout, keepIdentity, cancellationToken))
+                .ConfigureAwait(false);
+        }
+
+        if (WritesInOneStep(connection))
+        {
+            return await WriteRowsAsync(connection, table, columns, source, null, commandTimeout, keepIdentity, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+#if !NETSTANDARD2_0
+        await
+#endif
+        using DbTransaction? own = await BeginAsync(connection, cancellationToken).ConfigureAwait(false);
+
+        if (own == null)
+        {
+            return await WriteUnderSavepointAsync(connection, table, columns, source, null, commandTimeout, keepIdentity, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        long rows = await WriteRowsAsync(connection, table, columns, source, own, commandTimeout, keepIdentity, cancellationToken)
+            .ConfigureAwait(false);
+        await own.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return rows;
+    }
+
+    /// <summary>Whether the provider's bulk interface writes all the rows or none by itself: SQL Server's and PostgreSQL's.</summary>
+    private static bool WritesInOneStep(DbConnection connection)
+        => Provider(connection) is BulkProvider.SqlServer or BulkProvider.Postgres;
+
+    /// <summary>
+    /// Begins the write's own transaction. Null when the connection is in one
+    /// that is not the caller's to pass, that of a <c>TransactionScope</c>:
+    /// MySQL's provider refuses to begin another there, and the rows then
+    /// belong to that one, under a savepoint.
+    /// </summary>
+    private static DbTransaction? Begin(DbConnection connection)
+    {
+        try
+        {
+            return connection.BeginTransaction();
+        }
+        catch (InvalidOperationException) when (MySqlRules.Owns(connection))
+        {
+            return null;
+        }
+    }
+
+    /// <summary>As <see cref="Begin"/>, without blocking.</summary>
+    private static async Task<DbTransaction?> BeginAsync(DbConnection connection, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException) when (MySqlRules.Owns(connection))
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Writes the rows inside a savepoint of the transaction that the connection is in.</summary>
+    private static long WriteUnderSavepoint(DbConnection connection, string table, BulkColumn[] columns, DbDataReader source,
+        DbTransaction? transaction, int? commandTimeout, bool keepIdentity)
+    {
+        Mark(connection, transaction);
         long rows;
 
         try
@@ -268,7 +364,7 @@ internal static class BulkPlan
         {
             try
             {
-                Undo(transaction);
+                Undo(connection, transaction);
             }
             catch (Exception)
             {
@@ -278,21 +374,15 @@ internal static class BulkPlan
             throw;
         }
 
-        Release(transaction);
+        Release(connection, transaction);
         return rows;
     }
 
-    /// <summary>As <see cref="Write"/>, without blocking.</summary>
-    public static async Task<long> WriteAsync(DbConnection connection, string table, BulkColumn[] columns, DbDataReader source,
+    /// <summary>As <see cref="WriteUnderSavepoint"/>, without blocking.</summary>
+    private static async Task<long> WriteUnderSavepointAsync(DbConnection connection, string table, BulkColumn[] columns, DbDataReader source,
         DbTransaction? transaction, int? commandTimeout, bool keepIdentity, CancellationToken cancellationToken)
     {
-        if (transaction == null || !HasSavepoints(transaction))
-        {
-            return await WriteRowsAsync(connection, table, columns, source, transaction, commandTimeout, keepIdentity,
-                cancellationToken).ConfigureAwait(false);
-        }
-
-        await MarkAsync(transaction, cancellationToken).ConfigureAwait(false);
+        await MarkAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
         long rows;
 
         try
@@ -305,7 +395,7 @@ internal static class BulkPlan
             try
             {
                 // Not with the caller's token: a cancelled call must still undo its rows.
-                await UndoAsync(transaction).ConfigureAwait(false);
+                await UndoAsync(connection, transaction).ConfigureAwait(false);
             }
             catch (Exception)
             {
@@ -315,7 +405,7 @@ internal static class BulkPlan
             throw;
         }
 
-        await ReleaseAsync(transaction).ConfigureAwait(false);
+        await ReleaseAsync(connection, transaction).ConfigureAwait(false);
         return rows;
     }
 
@@ -332,54 +422,69 @@ internal static class BulkPlan
     }
 
     private static bool HasSavepoints(DbTransaction transaction)
-        => transaction.SupportsSavepoints || BulkSqlServer.Owns(transaction);
+        => SavepointSql(transaction) != null || transaction.SupportsSavepoints;
 
-    private static void Mark(DbTransaction transaction)
+    /// <summary>
+    /// The statements that set the savepoint, go back to it and release it, for
+    /// a database whose providers do not all have methods for that; null for
+    /// any other. SQL Server has no release: its savepoint ends with the
+    /// transaction. No transaction is one of MySQL's that <see cref="Begin"/> found.
+    /// </summary>
+    private static (string Mark, string Undo, string? Release)? SavepointSql(DbTransaction? transaction)
+        => transaction != null && BulkSqlServer.Owns(transaction) ? ("save transaction " + Savepoint, "rollback transaction " + Savepoint, null)
+            : transaction == null || MySqlRules.Names(transaction.GetType()) ? ("savepoint " + Savepoint, "rollback to savepoint " + Savepoint, "release savepoint " + Savepoint)
+            : null;
+
+    private static void Mark(DbConnection connection, DbTransaction? transaction)
     {
-        if (BulkSqlServer.Owns(transaction))
+        if (SavepointSql(transaction) is { } sql)
         {
-            BulkSqlServer.Run(transaction, "save transaction " + Savepoint);
+            Run(connection, transaction, sql.Mark);
         }
         else
         {
-            transaction.Save(Savepoint);
+            transaction!.Save(Savepoint);
         }
     }
 
-    private static Task MarkAsync(DbTransaction transaction, CancellationToken cancellationToken)
-        => BulkSqlServer.Owns(transaction)
-            ? BulkSqlServer.RunAsync(transaction, "save transaction " + Savepoint, cancellationToken)
-            : transaction.SaveAsync(Savepoint, cancellationToken);
+    private static Task MarkAsync(DbConnection connection, DbTransaction? transaction, CancellationToken cancellationToken)
+        => SavepointSql(transaction) is { } sql
+            ? RunAsync(connection, transaction, sql.Mark, cancellationToken)
+            : transaction!.SaveAsync(Savepoint, cancellationToken);
 
-    private static void Undo(DbTransaction transaction)
+    private static void Undo(DbConnection connection, DbTransaction? transaction)
     {
-        if (BulkSqlServer.Owns(transaction))
+        if (SavepointSql(transaction) is { } sql)
         {
-            BulkSqlServer.Run(transaction, "rollback transaction " + Savepoint);
+            Run(connection, transaction, sql.Undo);
         }
         else
         {
-            transaction.Rollback(Savepoint);
+            transaction!.Rollback(Savepoint);
         }
     }
 
     /// <summary>Not with the caller's token: a cancelled call must still undo its rows.</summary>
-    private static Task UndoAsync(DbTransaction transaction)
-        => BulkSqlServer.Owns(transaction)
-            ? BulkSqlServer.RunAsync(transaction, "rollback transaction " + Savepoint, CancellationToken.None)
-            : transaction.RollbackAsync(Savepoint, CancellationToken.None);
+    private static Task UndoAsync(DbConnection connection, DbTransaction? transaction)
+        => SavepointSql(transaction) is { } sql
+            ? RunAsync(connection, transaction, sql.Undo, CancellationToken.None)
+            : transaction!.RollbackAsync(Savepoint, CancellationToken.None);
 
-    /// <summary>SQL Server has no release: its savepoint ends with the transaction.</summary>
-    private static void Release(DbTransaction transaction)
+    private static void Release(DbConnection connection, DbTransaction? transaction)
     {
-        if (BulkSqlServer.Owns(transaction))
+        if (SavepointSql(transaction) is { } sql)
         {
+            if (sql.Release != null)
+            {
+                Run(connection, transaction, sql.Release);
+            }
+
             return;
         }
 
         try
         {
-            transaction.Release(Savepoint);
+            transaction!.Release(Savepoint);
         }
         catch (NotSupportedException)
         {
@@ -387,21 +492,51 @@ internal static class BulkPlan
         }
     }
 
-    private static async Task ReleaseAsync(DbTransaction transaction)
+    private static async Task ReleaseAsync(DbConnection connection, DbTransaction? transaction)
     {
-        if (BulkSqlServer.Owns(transaction))
+        if (SavepointSql(transaction) is { } sql)
         {
+            if (sql.Release != null)
+            {
+                await RunAsync(connection, transaction, sql.Release, CancellationToken.None).ConfigureAwait(false);
+            }
+
             return;
         }
 
         try
         {
-            await transaction.ReleaseAsync(Savepoint, CancellationToken.None).ConfigureAwait(false);
+            await transaction!.ReleaseAsync(Savepoint, CancellationToken.None).ConfigureAwait(false);
         }
         catch (NotSupportedException)
         {
             // A provider that has savepoints but no release: the savepoint ends with the transaction.
         }
+    }
+
+    /// <summary>Runs one statement in the transaction, on the connection it belongs to: a class that wraps that one may be the caller's.</summary>
+    private static void Run(DbConnection connection, DbTransaction? transaction, string sql)
+    {
+        using DbCommand command = Command(connection, transaction, sql);
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>As <see cref="Run"/>, without blocking.</summary>
+    private static async Task RunAsync(DbConnection connection, DbTransaction? transaction, string sql, CancellationToken cancellationToken)
+    {
+#if !NETSTANDARD2_0
+        await
+#endif
+        using DbCommand command = Command(connection, transaction, sql);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static DbCommand Command(DbConnection connection, DbTransaction? transaction, string sql)
+    {
+        DbCommand command = (transaction?.Connection ?? connection).CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        return command;
     }
 
     private static long WriteRows(DbConnection connection, string table, BulkColumn[] columns, DbDataReader source,
@@ -410,6 +545,7 @@ internal static class BulkPlan
         {
             BulkProvider.SqlServer => BulkSqlServer.Write(connection, table, columns, source, transaction, commandTimeout, keepIdentity),
             BulkProvider.Postgres => BulkPostgres.Write(connection, table, columns, source, commandTimeout),
+            BulkProvider.MySql => BulkMySql.Write(connection, table, columns, source, transaction, commandTimeout),
             _ => BulkStatements.Write(connection, table, columns, source, transaction, commandTimeout),
         };
 
@@ -420,6 +556,7 @@ internal static class BulkPlan
             BulkProvider.SqlServer => BulkSqlServer.WriteAsync(connection, table, columns, source, transaction,
                 commandTimeout, keepIdentity, cancellationToken),
             BulkProvider.Postgres => BulkPostgres.WriteAsync(connection, table, columns, source, commandTimeout, cancellationToken),
+            BulkProvider.MySql => BulkMySql.WriteAsync(connection, table, columns, source, transaction, commandTimeout, cancellationToken),
             _ => BulkStatements.WriteAsync(connection, table, columns, source, transaction, commandTimeout, cancellationToken),
         };
 
@@ -427,19 +564,22 @@ internal static class BulkPlan
     {
         SqlServer,
         Postgres,
+        MySql,
         Other,
     }
 
     /// <summary>
     /// By the name of the connection's class: the library references no
-    /// provider. The providers seal their connection classes, so there is no
-    /// derived class to look for; a class that wraps another connection is
+    /// provider. SQL Server's and PostgreSQL's are sealed, so there is no
+    /// derived class to look for; MySQL has several providers, all with its
+    /// name in theirs. A class that wraps another connection is
     /// <see cref="BulkProvider.Other"/>.
     /// </summary>
     private static BulkProvider Provider(DbConnection connection) => connection.GetType().FullName switch
     {
         "Microsoft.Data.SqlClient.SqlConnection" or "System.Data.SqlClient.SqlConnection" => BulkProvider.SqlServer,
         "Npgsql.NpgsqlConnection" => BulkProvider.Postgres,
+        string name when name.Contains("MySql", StringComparison.Ordinal) => BulkProvider.MySql,
         _ => BulkProvider.Other,
     };
 
@@ -447,23 +587,29 @@ internal static class BulkPlan
     /// PostgreSQL's schema result says every column is read-only and none
     /// auto-incrementing, so its columns are described again from the
     /// catalog: <c>serial</c> and identity columns are generated, computed
-    /// columns are read-only. Other providers' columns are returned as they are.
+    /// columns are read-only. MySQL's says nothing of computed columns, so
+    /// its columns are described again too, and what it does say stands: the
+    /// description of a view's columns leaves out that they are numbered.
+    /// Other providers' columns are returned as they are.
     /// </summary>
     public static TableColumn[] Refine(DbConnection connection, string table, TableColumn[] columns,
         DbTransaction? transaction, int? commandTimeout)
     {
-        if (Provider(connection) != BulkProvider.Postgres)
+        BulkProvider provider = Provider(connection);
+
+        if (provider is not (BulkProvider.Postgres or BulkProvider.MySql))
         {
             return columns;
         }
 
-        using DbCommand command = CatalogCommand(connection, table, transaction, commandTimeout);
+        using DbCommand command = CatalogCommand(connection, provider, table, transaction, commandTimeout);
         using DbDataReader catalog = command.ExecuteReader();
         Dictionary<string, (bool Generated, bool Computed)> flags = new(StringComparer.Ordinal);
 
         while (catalog.Read())
         {
-            flags[catalog.GetString(0)] = (catalog.GetBoolean(1), catalog.GetBoolean(2));
+            (string name, bool generated, bool computed) = Describe(catalog, provider);
+            flags[name] = (generated, computed);
         }
 
         return Described(columns, flags);
@@ -473,7 +619,9 @@ internal static class BulkPlan
     public static async Task<TableColumn[]> RefineAsync(DbConnection connection, string table, TableColumn[] columns,
         DbTransaction? transaction, int? commandTimeout, CancellationToken cancellationToken)
     {
-        if (Provider(connection) != BulkProvider.Postgres)
+        BulkProvider provider = Provider(connection);
+
+        if (provider is not (BulkProvider.Postgres or BulkProvider.MySql))
         {
             return columns;
         }
@@ -481,7 +629,7 @@ internal static class BulkPlan
 #if !NETSTANDARD2_0
         await
 #endif
-        using DbCommand command = CatalogCommand(connection, table, transaction, commandTimeout);
+        using DbCommand command = CatalogCommand(connection, provider, table, transaction, commandTimeout);
 #if !NETSTANDARD2_0
         await
 #endif
@@ -490,15 +638,36 @@ internal static class BulkPlan
 
         while (await catalog.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            flags[catalog.GetString(0)] = (catalog.GetBoolean(1), catalog.GetBoolean(2));
+            (string name, bool generated, bool computed) = Describe(catalog, provider);
+            flags[name] = (generated, computed);
         }
 
         return Described(columns, flags);
     }
 
-    private static DbCommand CatalogCommand(DbConnection connection, string table, DbTransaction? transaction, int? commandTimeout)
+    /// <summary>The column on the current row of the result of <see cref="CatalogCommand"/>.</summary>
+    private static (string Name, bool Generated, bool Computed) Describe(DbDataReader catalog, BulkProvider provider)
+        => provider == BulkProvider.MySql
+            ? BulkMySql.Describe(catalog)
+            : (catalog.GetString(0), catalog.GetBoolean(1), catalog.GetBoolean(2));
+
+    private static DbCommand CatalogCommand(DbConnection connection, BulkProvider provider, string table,
+        DbTransaction? transaction, int? commandTimeout)
     {
         DbCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
+
+        if (commandTimeout is int seconds)
+        {
+            command.CommandTimeout = seconds;
+        }
+
+        if (provider == BulkProvider.MySql)
+        {
+            command.CommandText = BulkMySql.CatalogQuery(table);
+            return command;
+        }
+
         command.CommandText = """
             select a.attname,
                    a.attidentity <> '' or exists (
@@ -508,12 +677,6 @@ internal static class BulkPlan
             from pg_attribute a
             where a.attrelid = @table::text::regclass and a.attnum > 0 and not a.attisdropped
             """;
-        command.Transaction = transaction;
-
-        if (commandTimeout is int seconds)
-        {
-            command.CommandTimeout = seconds;
-        }
 
         DbParameter parameter = command.CreateParameter();
         parameter.ParameterName = "table";
@@ -529,7 +692,7 @@ internal static class BulkPlan
         for (int i = 0; i < columns.Length; i++)
         {
             described[i] = flags.TryGetValue(columns[i].Name, out (bool Generated, bool Computed) flag)
-                ? columns[i] with { Generated = flag.Generated, ReadOnly = flag.Computed }
+                ? columns[i] with { Generated = flag.Generated || (columns[i].IsMySql && columns[i].Generated), ReadOnly = flag.Computed }
                 : columns[i] with { ReadOnly = false };
         }
 
@@ -539,7 +702,9 @@ internal static class BulkPlan
     /// <summary>
     /// The table's columns from the schema of a result that has them all.
     /// What a provider leaves out of the schema is taken from the reader, or
-    /// taken as false. A table whose columns are all reported read-only is a
+    /// taken as false. The schema has the result's columns in their order: the
+    /// ordinals it gives them are not used, as a provider may count from one.
+    /// A table whose columns are all reported read-only is a
     /// provider that reports every column so (no table has only columns it
     /// cannot write): the flag is then ignored.
     /// </summary>
@@ -550,15 +715,15 @@ internal static class BulkPlan
         ReadOnlyCollection<DbColumn> described = schema.GetColumnSchema();
         TableColumn[] columns = new TableColumn[described.Count];
         bool general = Provider(connection) == BulkProvider.Other;
+        bool isMySql = MySqlRules.Owns(connection);
         bool allReadOnly = true;
 
         for (int i = 0; i < columns.Length; i++)
         {
             DbColumn column = described[i];
-            int ordinal = column.ColumnOrdinal ?? i;
-            string dataTypeName = string.IsNullOrEmpty(column.DataTypeName) ? schema.GetDataTypeName(ordinal) : column.DataTypeName;
+            string dataTypeName = string.IsNullOrEmpty(column.DataTypeName) ? schema.GetDataTypeName(i) : column.DataTypeName;
             Type? reported = column.DataType;
-            Type type = reported ?? schema.GetFieldType(ordinal);
+            Type type = reported ?? schema.GetFieldType(i);
 
             if (general && (reported == null || reported == typeof(string)) && StandardTypes.Find(dataTypeName) is Type standard)
             {
@@ -566,11 +731,12 @@ internal static class BulkPlan
             }
 
             columns[i] = new TableColumn(
-                string.IsNullOrEmpty(column.ColumnName) ? schema.GetName(ordinal) : column.ColumnName,
+                string.IsNullOrEmpty(column.ColumnName) ? schema.GetName(i) : column.ColumnName,
                 Nullable.GetUnderlyingType(type) ?? type,
                 dataTypeName,
                 column.IsAutoIncrement == true || column.IsIdentity == true,
-                column.IsReadOnly == true);
+                column.IsReadOnly == true,
+                isMySql);
             allReadOnly &= column.IsReadOnly == true;
         }
 
@@ -594,6 +760,11 @@ internal static class BulkPlan
     /// </summary>
     private static BulkColumn Create(string table, TableColumn destination, DbDataReader source, int ordinal)
     {
+        if (destination.IsMySql && BulkMySql.Create(table, destination, source, ordinal) is BulkColumn own)
+        {
+            return own;
+        }
+
         Type type = destination.Type;
         bool passed = type == typeof(object) || !TargetBinding.IsScalar(type);
         string name = source.GetName(ordinal);
@@ -648,7 +819,7 @@ internal static class BulkPlan
             || ValueConversion.Find(from, to).Kind is not (ConversionKind.None or ConversionKind.Runtime);
     }
 
-    private static BulkColumn ConvertedValue<T>(string table, TableColumn destination, DbDataReader source, int ordinal) where T : struct
+    internal static BulkColumn ConvertedValue<T>(string table, TableColumn destination, DbDataReader source, int ordinal) where T : struct
         => new ValueBulkColumn<T>(destination.Name, destination.DataTypeName, ordinal, table,
             source.GetName(ordinal), source.GetFieldType(ordinal), RowMappers<T?>.For(source, ordinal, 1));
 
@@ -739,31 +910,19 @@ internal static class StandardTypes
 
 /// <summary>
 /// Writes rows with one prepared insert statement per row, inside one
-/// transaction: for any provider without a bulk interface of its own
-/// (SQLite, MySQL, a connection that wraps another). With the statement
-/// prepared and one transaction around it, this is the fastest way SQLite
-/// has.
+/// transaction: for any provider without a writer of its own (SQLite, a
+/// connection that wraps another). With the statement prepared and one
+/// transaction around it, this is the fastest way SQLite has.
 /// </summary>
 internal static class BulkStatements
 {
     public static long Write(DbConnection connection, string table, BulkColumn[] columns, DbDataReader source,
         DbTransaction? transaction, int? commandTimeout)
     {
-        // Disposing a transaction that was not committed rolls it back: all rows or none.
-        using DbTransaction? own = transaction == null ? connection.BeginTransaction() : null;
-        using DbCommand command = Command(connection, table, columns, transaction ?? own, commandTimeout);
-        DbParameter[] parameters = Parameters(command, columns.Length);
+        using DbCommand command = Command(connection, table, columns, 1, transaction, commandTimeout);
+        DbParameter[] parameters = Parameters(command, columns, 1);
 
-        try
-        {
-            command.Prepare();
-        }
-        catch (Exception exception) when (exception is NotSupportedException or InvalidOperationException)
-        {
-            // A provider that cannot prepare this statement runs it as it is: SQL Server
-            // refuses unsized text parameters, Npgsql untyped ones.
-        }
-
+        Prepare(command);
         long rows = 0;
 
         while (source.Read())
@@ -777,7 +936,6 @@ internal static class BulkStatements
             rows++;
         }
 
-        own?.Commit();
         return rows;
     }
 
@@ -787,25 +945,10 @@ internal static class BulkStatements
 #if !NETSTANDARD2_0
         await
 #endif
-        using DbTransaction? own = transaction == null
-            ? await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false)
-            : null;
-#if !NETSTANDARD2_0
-        await
-#endif
-        using DbCommand command = Command(connection, table, columns, transaction ?? own, commandTimeout);
-        DbParameter[] parameters = Parameters(command, columns.Length);
+        using DbCommand command = Command(connection, table, columns, 1, transaction, commandTimeout);
+        DbParameter[] parameters = Parameters(command, columns, 1);
 
-        try
-        {
-            await command.PrepareAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is NotSupportedException or InvalidOperationException)
-        {
-            // A provider that cannot prepare this statement runs it as it is: SQL Server
-            // refuses unsized text parameters, Npgsql untyped ones.
-        }
-
+        await PrepareAsync(command, cancellationToken).ConfigureAwait(false);
         long rows = 0;
 
         while (await source.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -819,38 +962,72 @@ internal static class BulkStatements
             rows++;
         }
 
-        if (own != null)
-        {
-            await own.CommitAsync(cancellationToken).ConfigureAwait(false);
-        }
-
         return rows;
     }
 
     /// <summary>
-    /// <c>insert into table ("a", "b") values (@p0, @p1)</c>, with one
-    /// parameter per column. MySQL quotes names with backticks; Oracle marks
-    /// parameters with a colon.
+    /// Prepares a statement where the provider can. One that cannot prepare it
+    /// runs it as it is: SQL Server refuses unsized text parameters, Npgsql
+    /// untyped ones.
     /// </summary>
-    private static DbCommand Command(DbConnection connection, string table, BulkColumn[] columns,
+    public static void Prepare(DbCommand command)
+    {
+        try
+        {
+            command.Prepare();
+        }
+        catch (Exception exception) when (exception is NotSupportedException or InvalidOperationException)
+        {
+            // It runs as it is.
+        }
+    }
+
+    /// <summary>As <see cref="Prepare"/>, without blocking.</summary>
+    public static async Task PrepareAsync(DbCommand command, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await command.PrepareAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is NotSupportedException or InvalidOperationException)
+        {
+            // It runs as it is.
+        }
+    }
+
+    /// <summary>
+    /// <c>insert into table ("a", "b") values (@p0, @p1), (@p2, @p3)</c>, with
+    /// <paramref name="rows"/> rows of one parameter per column. MySQL quotes
+    /// names with backticks; Oracle marks parameters with a colon.
+    /// </summary>
+    public static DbCommand Command(DbConnection connection, string table, BulkColumn[] columns, int rows,
         DbTransaction? transaction, int? commandTimeout)
     {
-        string provider = connection.GetType().FullName ?? "";
-        char quote = provider.Contains("MySql", StringComparison.Ordinal) ? '`' : '"';
-        char marker = Marker(connection);
-
-        StringBuilder names = new();
-        StringBuilder markers = new();
+        DbCommand command = connection.CreateCommand();
+        char quote = MySqlRules.Owns(command) ? '`' : '"';
+        char marker = Marker(command);
+        StringBuilder text = new($"insert into {table} (");
 
         for (int j = 0; j < columns.Length; j++)
         {
-            string separator = j > 0 ? ", " : "";
-            names.Append(separator).Append(BulkPlan.Quote(columns[j].Name, quote));
-            markers.Append(separator).Append(marker).Append('p').Append(j);
+            text.Append(j > 0 ? ", " : "").Append(BulkPlan.Quote(columns[j].Name, quote));
         }
 
-        DbCommand command = connection.CreateCommand();
-        command.CommandText = $"insert into {table} ({names}) values ({markers})";
+        text.Append(") values ");
+
+        for (int i = 0; i < rows; i++)
+        {
+            text.Append(i > 0 ? ", (" : "(");
+
+            for (int j = 0; j < columns.Length; j++)
+            {
+                text.Append(j > 0 ? ", " : "").Append(marker).Append('p').Append((i * columns.Length) + j);
+            }
+
+            text.Append(')');
+        }
+
+        command.CommandText = text.ToString();
 
         if (transaction != null)
         {
@@ -865,21 +1042,36 @@ internal static class BulkStatements
         return command;
     }
 
-    private static char Marker(DbConnection connection)
-        => (connection.GetType().FullName ?? "").Contains("Oracle", StringComparison.Ordinal) ? ':' : '@';
+    /// <summary>By the class of the parameters, as <see cref="MySqlRules.Owns(DbCommand)"/> is.</summary>
+    private static char Marker(DbCommand command)
+        => (command.CreateParameter().GetType().FullName ?? "").Contains("Oracle", StringComparison.Ordinal) ? ':' : '@';
 
-    private static DbParameter[] Parameters(DbCommand command, int count)
+    /// <summary>
+    /// Gives a command of <see cref="Command"/> its parameters, one per column
+    /// for each row, each null. For MySQL each has the type of its column from
+    /// the start: a provider of its sends every value as the type that the
+    /// parameter had when the statement was prepared.
+    /// </summary>
+    public static DbParameter[] Parameters(DbCommand command, BulkColumn[] columns, int rows)
     {
-        DbParameter[] parameters = new DbParameter[count];
+        char marker = Marker(command);
+        bool typed = MySqlRules.Owns(command);
+        DbParameter[] parameters = new DbParameter[rows * columns.Length];
 
-        for (int j = 0; j < count; j++)
+        for (int j = 0; j < parameters.Length; j++)
         {
             DbParameter parameter = command.CreateParameter();
 
             // Named as it stands in the statement, marker included: a provider that is given the
             // bare name (SQLite) tries each marker in turn, for every parameter of every row.
-            parameter.ParameterName = Marker(command.Connection!) + "p" + j;
+            parameter.ParameterName = marker + "p" + j;
             parameter.Value = DBNull.Value;
+
+            if (typed && ParameterBinder.TypeOf(columns[j % columns.Length].Type) is DbType type)
+            {
+                parameter.DbType = type;
+            }
+
             command.Parameters.Add(parameter);
             parameters[j] = parameter;
         }
@@ -888,7 +1080,7 @@ internal static class BulkStatements
     }
 
     /// <summary>A value as parameters get it elsewhere: with the database type registered for its type, if any.</summary>
-    private static void SetValue(DbParameter parameter, object value)
+    public static void SetValue(DbParameter parameter, object value)
     {
         if (value is DBNull)
         {

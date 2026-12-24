@@ -10,7 +10,8 @@ public static partial class DbConnectionExtensions
     /// <summary>
     /// Writes all remaining rows of <paramref name="rows"/> to
     /// <paramref name="table"/>, and returns the number of rows written. The
-    /// rows are read and written one at a time; none are held in memory.
+    /// rows are read one at a time and written as they come; none are held in
+    /// memory but those of the statement being filled on MySQL.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -29,20 +30,23 @@ public static partial class DbConnectionExtensions
     /// <para>
     /// All rows are written or none. With <paramref name="transaction"/> the
     /// rows are written inside a savepoint where the provider has savepoints
-    /// (SQL Server, PostgreSQL, SQLite), so a failed call leaves the
+    /// (SQL Server, PostgreSQL, MySQL, SQLite), so a failed call leaves the
     /// transaction as it was, and usable; where it has none, the rows written
     /// before the failure stay in the transaction and the caller rolls it
     /// back. With SQL Server the transaction must be the provider's own
     /// <c>SqlTransaction</c>. Without a transaction, SQL Server's bulk
     /// copy runs in a transaction of its own, PostgreSQL's <c>COPY</c> is a
-    /// single statement, and other databases get one insert per row inside a
-    /// transaction that is committed after the last row.
+    /// single statement, and other databases get their inserts inside a
+    /// transaction that is committed after the last row. MySQL undoes rows only
+    /// in tables of an engine with transactions, such as InnoDB, and a deadlock
+    /// there ends the caller's whole transaction: begin it again. Inside a
+    /// <c>TransactionScope</c> MySQL's rows belong to the scope's transaction.
     /// </para>
     /// <para>
     /// SQL Server is written with <c>SqlBulkCopy</c>, constraints checked and
     /// triggers fired as for an insert; PostgreSQL (version 12 or later) with
-    /// binary <c>COPY</c>; any other database with one prepared insert
-    /// statement. No provider package is needed beyond the one the connection
+    /// binary <c>COPY</c>; MySQL with inserts of many rows; any other database
+    /// with one prepared insert statement, run once per row. No provider package is needed beyond the one the connection
     /// comes from. Columns that SQLite declares with a standard type name
     /// (<c>boolean</c>, <c>datetime</c>, <c>decimal(10,2)</c>, ...) are
     /// written as that type, as a parameter of that type would be.
@@ -217,7 +221,8 @@ public static partial class DbConnectionExtensions
     /// <summary>
     /// Writes all remaining rows of <paramref name="rows"/> to
     /// <paramref name="table"/>, and returns the number of rows written. The
-    /// rows are read and written one at a time; none are held in memory.
+    /// rows are read one at a time and written as they come; none are held in
+    /// memory but those of the statement being filled on MySQL.
     /// </summary>
     /// <remarks>
     /// As <see cref="BulkInsert(DbConnection, string, DbDataReader, DbTransaction?, int?, bool)"/>.

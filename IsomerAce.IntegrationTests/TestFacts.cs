@@ -24,7 +24,7 @@ public sealed class TwoServersFactAttribute : FactAttribute
     {
         if (Environment.GetEnvironmentVariable("ISOMERACE_ONE_SERVER") == "1")
         {
-            Skip = "Needs SQL Server and PostgreSQL together; ISOMERACE_ONE_SERVER is 1.";
+            Skip = "Needs two servers together; ISOMERACE_ONE_SERVER is 1.";
         }
     }
 }

@@ -1,5 +1,5 @@
-# Builds the solution and runs every test, the server tests against PostgreSQL
-# and SQL Server running as containers beside the jobs.
+# Builds the solution and runs every test, the server tests against PostgreSQL,
+# MySQL and SQL Server running as containers beside the jobs.
 #
 # The release workflow calls this one first (workflow_call), so nothing is
 # packed or published unless all of it passes. A push to main starts the
@@ -81,7 +81,7 @@ jobs:
       - name: PostgreSQL tests
         env:
           ISOMERACE_POSTGRES: Host=localhost;Port=5432;Database=isomerace;Username=isomerace;Password=ci-only-password
-          # This job has no SQL Server: the tests that copy between the two servers are skipped.
+          # This job has no SQL Server: the tests that copy between two servers are skipped.
           ISOMERACE_ONE_SERVER: 1
         run: >-
           dotnet test IsomerAce.IntegrationTests -c Release --no-build
@@ -92,6 +92,58 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-results
+          path: "**/TestResults/*.trx"
+
+  mysql:
+    name: MySQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: isomerace
+          MYSQL_USER: isomerace
+          MYSQL_PASSWORD: ci-only-password
+          MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+        ports:
+          - 3306:3306
+        # Over TCP: while the image sets the database up, its server answers on the socket only.
+        options: >-
+          --health-cmd "mysql -h 127.0.0.1 -u isomerace -pci-only-password -e 'select 1' isomerace"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # The library is built for .NET 8 and .NET 10, and each build is tested
+      # on its own runtime. The newest SDK builds both.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: Build
+        run: dotnet build IsomerAce.IntegrationTests -c Release
+
+      - name: MySQL tests
+        env:
+          ISOMERACE_MYSQL: Server=localhost;Port=3306;Database=isomerace;User ID=isomerace;Password=ci-only-password
+          # This job has no other server: the tests that copy between two servers are skipped.
+          ISOMERACE_ONE_SERVER: 1
+        run: >-
+          dotnet test IsomerAce.IntegrationTests -c Release --no-build
+          --filter "FullyQualifiedName~MySqlTests" --logger "trx;LogFilePrefix=mysql"
+
+      - name: Keep the test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-mysql
           path: "**/TestResults/*.trx"
 
   sqlserver:
@@ -134,7 +186,7 @@ jobs:
       - name: SQL Server tests
         env:
           ISOMERACE_SQLSERVER: Server=localhost,1433;Database=tempdb;User Id=sa;Password=Ci-only-Passw0rd!;TrustServerCertificate=true
-          # This job has no PostgreSQL: the tests that copy between the two servers are skipped.
+          # This job has no other server: the tests that copy between two servers are skipped.
           ISOMERACE_ONE_SERVER: 1
         run: >-
           dotnet test IsomerAce.IntegrationTests -c Release --no-build
@@ -168,7 +220,7 @@ jobs:
 
       # Windows runners cannot start service containers, so the database tests
       # are not run on .NET Framework here; they are run locally against
-      # PostgreSQL and SQL Server.
+      # PostgreSQL, MySQL and SQL Server.
       - name: Unit tests
         run: dotnet test IsomerAce.UnitTests -c Release -f net48 --logger "trx;LogFilePrefix=unit-net48"
 

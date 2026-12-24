@@ -74,18 +74,18 @@ internal abstract class ColumnsSource : MapSource
     protected abstract void EmitTyped(ILGenerator il, int index, Type columnType);
 
     /// <summary>
-    /// Whether every column can be read as <paramref name="wanted"/> directly,
-    /// whatever type it reports: true for the fields of a text file, which
-    /// are parsed as what is asked for.
+    /// Whether a column that reports <paramref name="reported"/> can be read as
+    /// <paramref name="wanted"/> directly: true for the fields of a text file,
+    /// which are parsed as what is asked for, whatever they report.
     /// </summary>
-    protected virtual bool ReadsAs(Type wanted) => false;
+    protected virtual bool ReadsAs(Type reported, Type wanted) => false;
 
     private sealed class ColumnValue(ColumnsSource source, Column column, int index) : SourceValue
     {
         public override Type Type => column.Type;
 
         public override SourceValue As(Type wanted)
-            => wanted != column.Type && source.ReadsAs(wanted) ? new ColumnValue(source, column with { Type = wanted }, index) : this;
+            => wanted != column.Type && source.ReadsAs(column.Type, wanted) ? new ColumnValue(source, column with { Type = wanted }, index) : this;
 
         // The same column read as the same type is the same value, whichever instance says so.
         public override bool Equals(object? obj)
@@ -168,9 +168,17 @@ internal sealed class ReaderSource(Type readerType, Column[] columns, int offset
 
     protected override void EmitBoxed(ILGenerator il, int index) => EmitCall(il, index, _getValue);
 
-    /// <summary>The fields of a CSV file are text; its reader parses each as the type asked for.</summary>
-    protected override bool ReadsAs(Type wanted)
-        => readerType == typeof(CsvReader) && CsvReader.Parses(wanted) && !Conversions.HasCustom(typeof(string), wanted);
+    /// <summary>
+    /// The fields of a CSV file are text; its reader parses each as the type
+    /// asked for. MySQL's provider reads a <c>datetime</c> as the moment it wrote
+    /// when it is asked for one: see <see cref="MySqlRules"/>.
+    /// </summary>
+    protected override bool ReadsAs(Type reported, Type wanted)
+        => readerType == typeof(CsvReader)
+            ? CsvReader.Parses(wanted) && !Conversions.HasCustom(typeof(string), wanted)
+            : reported == typeof(DateTime) && wanted == typeof(DateTimeOffset)
+                && MySqlRules.Names(readerType)
+                && !Conversions.HasCustom(reported, wanted);
 
     protected override void EmitTyped(ILGenerator il, int index, Type columnType)
     {

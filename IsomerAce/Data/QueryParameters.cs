@@ -126,7 +126,10 @@ public sealed class QueryParameters
             ?? throw new ArgumentException($"There is no parameter '{name}'.", nameof(name));
 
         object? value = entry.Bound != null ? entry.Bound.Value : entry.Value;
-        return value is null or DBNull ? default : Conversions.Unbox<T>(value);
+
+        return value is null or DBNull ? default
+            : entry.Bound != null && entry.Direction != ParameterDirection.Input ? Conversions.Unbox<T>(MySqlRules.Value<T>(value, entry.Bound))
+            : Conversions.Unbox<T>(value);
     }
 
     internal void Bind(DbCommand command)

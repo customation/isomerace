@@ -112,9 +112,10 @@ call), a reader (another query) or any sequence of objects.
 - **All rows or none.** Without a transaction of yours the insert runs in its
   own. Inside yours it runs in a savepoint, so a failed or cancelled insert
   leaves your transaction as it was and usable: checked on SQL Server,
-  PostgreSQL and SQLite. On .NET Framework a provider has savepoints when its
-  transaction has public `Save` and `Rollback` methods that take a name, as
-  those three have. A provider without savepoints leaves the rows written
+  PostgreSQL, MySQL and SQLite. A deadlock on MySQL is the exception: it
+  [ends the transaction](#provider-notes). On .NET Framework any other provider
+  has savepoints when its transaction has public `Save` and `Rollback` methods
+  that take a name. A provider without savepoints leaves the rows written
   before the failure in your transaction: roll it back.
 - **A column that can never be converted is refused before anything is
   written**, naming both columns and both types. One value that fails (text
@@ -133,13 +134,15 @@ How the rows are written depends on the connection:
 |---|---|
 | SQL Server (`Microsoft.Data.SqlClient`, `System.Data.SqlClient`) | `SqlBulkCopy`, streaming, constraints checked and triggers fired as for an insert |
 | PostgreSQL (`Npgsql`) | Binary `COPY` |
-| Any other (SQLite, MySQL, ...) | One prepared insert, run once per row in one transaction |
+| MySQL (`MySqlConnector`, and any other provider whose connection class has `MySql` in its name) | Inserts of many rows each, up to 1,024, in one transaction |
+| Any other (SQLite, ...) | One prepared insert, run once per row in one transaction |
 
 The library has no dependency on a provider: the provider's bulk interface
 is found on the connection it is given. A class that wraps a connection (a
-profiler's) is written with the prepared insert; behind such a wrapper
+profiler's) is written with one insert per row; behind such a wrapper
 PostgreSQL does not say which columns are serial, so an id column in the rows
-is written as given.
+is written as given, and MySQL does not say which are generated, so it refuses
+rows that have a value for one.
 
 A reader that feeds a bulk insert must come from another connection than the
 one written to; a connection cannot read and write at once.
@@ -154,6 +157,35 @@ one written to; a connection cannot read and write at once.
   one is converted, and one of no kind is taken as UTC; a `DateTimeOffset`
   goes in as the same moment. These rules are for single values, not for the
   elements of an array column.
+- **MySQL**, tested on version 8.4. Tables of an engine without transactions
+  (MyISAM) keep the rows written before a failure. With `keepIdentity: true` an
+  id of 0 still gets the next number, unless the session's `sql_mode` has
+  `NO_AUTO_VALUE_ON_ZERO`. Where strict mode is off, a null for a `not null`
+  column is written as that type's zero or empty text: the server does so in an
+  insert of several rows, and refuses it only in a row that goes alone. A
+  `DateTime` is written as the clock time it holds, whatever its kind, unless
+  MySqlConnector's `DateTimeKind` setting refuses that kind, and a
+  `DateTimeOffset` as its time in UTC. A `Guid`
+  goes into a `binary(16)` as `Guid.ToByteArray` gives it, or in the order that
+  the provider's setting for GUIDs says. `LOAD DATA` is not used, so
+  `local_infile` can stay off. A row must fit the server's `max_allowed_packet`.
+  - **A deadlock ends your transaction.** The server undoes all of it, the work
+    before the insert too, and what you run after that with the same transaction
+    object is in no transaction: it stays after a `Rollback`. After error 1213
+    begin the transaction again.
+  - Inside a `TransactionScope` the rows belong to the scope's transaction, and
+    a failed insert takes back only its own. A transaction begun with a statement
+    (`start transaction`) is not known to the provider: the insert begins its
+    own, and MySQL then commits yours. Use `BeginTransaction`, and pass it.
+  - A number goes into a `tinyint(1)` as the number it is, a `bool` as 1 or 0.
+    A field of a file must be a `bool` there: `true`, not `5`.
+  - Through a view, an `auto_increment` column is left to the database as in the
+    table, but the server does not say which columns are generated: it refuses
+    rows that have a value for one.
+  - The inserts are prepared, 11 at most for a table and its columns, and
+    MySqlConnector keeps them prepared for as long as the connection is open.
+    They count towards the server's `max_prepared_stmt_count`, 16,382 by default
+    for all its connections together.
 - **SQLite** reports only `integer`, `real`, `text` and `blob` columns with a
   type. A column declared with another standard name (`boolean`, `numeric`,
   `datetime`, `date`, `uuid`) is written as that type, as an insert with a

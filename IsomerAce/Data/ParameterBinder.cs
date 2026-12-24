@@ -52,6 +52,10 @@ internal static class ParameterBinder
 #endif
     };
 
+    /// <summary>The database type of a value of <paramref name="type"/> for a parameter that has to say it; null for a type it is not known for.</summary>
+    public static DbType? TypeOf(Type type)
+        => type == typeof(TimeSpan) ? DbType.Time : DbTypes.TryGetValue(type, out DbType dbType) ? dbType : null;
+
     /// <summary>Per value type, a caller's conversion to what the database is given.</summary>
     private static readonly ConcurrentDictionary<Type, Func<object, object?>> Converters = new();
     private static readonly ConcurrentDictionary<Type, PropertyInfo?> TypeNameProperties = new();

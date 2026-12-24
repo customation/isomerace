@@ -459,7 +459,8 @@ What the .NET Standard build does differently:
   async forms of them.
 - A bulk insert inside your transaction uses a savepoint when the provider's
   transaction has public `Save` and `Rollback` methods that take a name (and
-  `Release`, where it has one). SQL Server's, PostgreSQL's and SQLite's do.
+  `Release`, where it has one). PostgreSQL's and SQLite's do; SQL Server's
+  and MySQL's savepoints are set with statements, in every build.
 - A SQLite column declared `date` takes a `DateTime` as a day and any other
   source as it is. On .NET 8 other sources are parsed as a date or refused.
 - Text converts to a type when the type has a public static
@@ -481,15 +482,16 @@ nothing but the SDK. The server tests are in
 `IsomerAce.IntegrationTests`, and fail without their servers.
 They work in temporary tables; the few that need a real table (a trigger
 cannot sit on a temporary one, and a second connection cannot see it) make it
-in the database they are given and drop it again. One test waits out SQL Server's 30-second bulk copy limit and
+in the database they are given and drop it again, as they do a stored procedure. One test waits out SQL Server's 30-second bulk copy limit and
 runs only when `ISOMERACE_SLOW_TESTS` is `1`. A few copy from one server to
 the other; where only one is there, `ISOMERACE_ONE_SERVER=1` skips them.
 
 - SQL Server: `ISOMERACE_SQLSERVER`, default the local default instance with Windows authentication.
 - PostgreSQL: `ISOMERACE_POSTGRES`, default a local database, user and password all named `isomerace`.
+- MySQL: `ISOMERACE_MYSQL`, default the same names. The user needs all rights on that database and no others.
 
 On GitHub, `.github/workflows/ci.yml` runs all of it on every pull request
-and before every release, with PostgreSQL and SQL Server started as containers beside the jobs.
+and before every release, with PostgreSQL, MySQL and SQL Server started as containers beside the jobs.
 The SQL Server job runs only where the repository variable
 `ACCEPT_MSSQL_EULA` is `Y`: starting that container accepts Microsoft's
 licence terms for it, which is for the owner of a repository or fork to do.

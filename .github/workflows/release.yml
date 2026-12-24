@@ -1,7 +1,7 @@
 name: Release
 
 # Packs IsomerAce, signs it as Customation AS and publishes it,
-# after every test has passed against SQL Server and PostgreSQL: to the
+# after every test has passed against SQL Server, PostgreSQL and MySQL: to the
 # owner's package feed on GitHub and as a release of this repository always,
 # and on nuget.org when the account is set up.
 #

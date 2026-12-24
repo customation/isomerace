@@ -71,6 +71,18 @@ rounds it to about 3 ms. That is the provider's default, left alone because
   parameters work as they are. Use `= any(@ids)`; `in @ids` is not expanded there.
 - PostgreSQL stores a `DateTime` in `timestamptz` only when its kind is UTC,
   and reads it back as UTC. That is the provider's rule.
+- MySQL has no array columns or parameters: `in @ids` is expanded. It has no
+  type for a moment with an offset either: a `DateTimeOffset` parameter is
+  written as its time in UTC, and a `datetime` or `timestamp` column, scalar or
+  output parameter read into a `DateTimeOffset` is taken as UTC, so it is the
+  moment that was written. That holds for the queries here, also through a
+  connection class that wraps the provider's (a profiler's). A reader of such a
+  class that you hand to `Mapper<T>` yourself, and a `DataTable`, do not say that
+  they are MySQL's: there the time is taken to be in the machine's zone.
+- MySQL's `tinyint(1)` is a `bool` and `char(36)` a `Guid`, with MySqlConnector's
+  default settings: a 5 in a `tinyint(1)` is read into an `int` as 1. An enum
+  parameter is a number here too, and MySQL counts the names of an `enum` column
+  from 1: pass the name, as text, for one of those.
 - A null `TimeSpan` parameter is sent without a type, because it is a time of
   day to SQL Server and an interval to PostgreSQL.
 

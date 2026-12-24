@@ -24,20 +24,26 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
   </ItemGroup>
 
-  <!-- The providers follow the runtime: their current lines no longer run on .NET 8. -->
+  <!--
+    The providers follow the runtime: the current lines of SqlClient and Npgsql no
+    longer run on .NET 8. MySqlConnector's does; the line before it is tested here.
+  -->
   <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
     <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.*" />
+    <PackageReference Include="MySqlConnector" Version="2.6.*" />
     <PackageReference Include="Npgsql" Version="9.0.*" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
     <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
+    <PackageReference Include="MySqlConnector" Version="3.0.0" />
     <PackageReference Include="Npgsql" Version="11.0.0" />
   </ItemGroup>
 
-  <!-- The newest lines that still have a build for .NET Framework. -->
+  <!-- The newest lines that still have a build for .NET Framework, and the MySqlConnector of .NET 8. -->
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
     <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.*" />
+    <PackageReference Include="MySqlConnector" Version="2.6.*" />
     <PackageReference Include="Npgsql" Version="8.0.*" />
   </ItemGroup>
 

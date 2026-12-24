@@ -35,7 +35,9 @@ to enums, and a few date and `Guid` forms. A date or time written to text is
 ISO 8601, and text read as a date keeps what it says about the zone: one that
 ends in `Z` is UTC, one that says nothing has no kind. Text without an offset
 read as a `DateTimeOffset` is taken as UTC. A `DateTimeOffset` becomes a
-`DateTime` as the same moment in UTC, and a `Guid` becomes its 16 bytes. Add
+`DateTime` as the same moment in UTC, a `DateTime` that is not
+UTC becomes a `DateTimeOffset` in the machine's zone (one from MySQL
+[is taken as UTC](queries.md#provider-notes)), and a `Guid` becomes its 16 bytes. Add
 your own at start-up:
 
 ```csharp
