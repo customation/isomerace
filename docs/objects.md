@@ -22,8 +22,12 @@ object of the same class is shared, and so is a list (see
 [a copy with collections of its own](#a-copy-with-collections-of-its-own)). Null gives the target type's default: a
 member of the source object that holds null passes null on, also to a
 constructor parameter that declares a default (only a member the source object
-does not have gets the declared default). A member pair with no conversion is an error when the mapper is compiled, not
-when it runs.
+does not have gets the declared default). A struct, and an object that only a constructor
+makes, is put together from `CustomerName` and so on when one of them has a value: with
+none, a nullable struct or a class is null, and a struct keeps what it is. A struct also keeps the members
+that the source object does not have. One put together so is left alone where a member has no conversion from
+its value, or where its constructor refuses a value that is null or an empty text. Any other member pair with no
+conversion is an error when the mapper is compiled, not when it runs.
 
 ```csharp
 // Each object to the class that matches its own: a Circle among Shapes becomes a CircleDto.
@@ -81,6 +85,22 @@ missing in a dictionary, and the constructor is not used for an object that
 has no such member. A dictionary found as a value becomes the object the member asks
 for. Whether keys match in any case is up to the dictionary's comparer. A
 member typed `object` is likewise converted by what it holds.
+
+A member that is an object, a class or a struct, and has no key of its own by that
+comparer is built from the keys with its name in front, by the rules for
+[a row](rows.md): in any case, with underscores or without, four deep, and left
+alone when none of the keys has a value, or when a value has no conversion to its member. A
+dictionary of a class of your own that cannot list its keys gives values by their own keys alone.
+Finding these keys costs time for each key of the dictionary: they are looked through when the dictionary has a key that no
+member takes while a member or constructor parameter that is an object has no key of its own, and always with `PreserveReferences`.
+On the machine of the [measurements](measurements.md) that adds about 5 ns to the 22 ns of a dictionary with three keys, and about 20 ns
+with 19 keys; with the netstandard2.0 build on .NET 8 it adds 15 to 20 ns to 29 ns, and 60 to 75 ns. An object of two such keys takes
+about 45 ns to build, or 95 ns. Telling whether the keys must be looked through takes up to 3 ns.
+A `Version`, an `IPAddress` or a number type is made of a dictionary as it is of a row.
+
+```csharp
+Mapper<Order>.Map(new Dictionary<string, object?> { ["Id"] = 1, ["CustomerName"] = "Ada", ["Customer_Address_City"] = "Bergen" });
+```
 
 ## A value for the call
 

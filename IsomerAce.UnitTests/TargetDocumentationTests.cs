@@ -801,22 +801,88 @@ public sealed class TargetDocumentationTests : IDisposable
         Assert.Equal("""[1,2]""", Text(writer => Mapper.WriteAll(new[] { 1, 2 }, target.To(writer))));
     }
 
-    private sealed class Typed
-    {
-        public Type? Kind { get; set; }
-    }
-
-    private sealed class Linked
+    private sealed class Wholes
     {
         public Uri? Link { get; set; }
+
+        public Uri? Site { get; set; }
+
+        public Version? Version { get; set; }
+
+        public System.Net.IPAddress? Host { get; set; }
+
+        public System.Numerics.BigInteger Big { get; set; }
+
+        public Type? Kind { get; set; }
+
+        public System.Globalization.CultureInfo? Culture { get; set; }
+
+        public Uri? None { get; set; }
+    }
+
+    private static Wholes AWhole() => new()
+    {
+        Link = new Uri("a/b", UriKind.Relative),
+        Site = new Uri("http://example.com"),
+        Version = new Version(1, 2),
+        Host = System.Net.IPAddress.Loopback,
+        Big = System.Numerics.BigInteger.Parse("-123456789012345678901234567890", System.Globalization.CultureInfo.InvariantCulture),
+        Kind = typeof(int),
+        Culture = System.Globalization.CultureInfo.GetCultureInfo("nb-NO"),
+    };
+
+    /// <summary>Writes lines of names and texts, and has no put but the one for text.</summary>
+    private sealed class TextLines : Target<List<string>, string>
+    {
+        public TextLines()
+            : base(name => name)
+        {
+            Put<string>((lines, name, value) => lines.Add(name + "=" + value));
+            PutElement<string>((lines, value) => lines.Add(value));
+        }
+    }
+
+    /// <summary>Has a put for a number alone.</summary>
+    private sealed class NumberLines : Target<List<string>, string>
+    {
+        public NumberLines()
+            : base(name => name) => Put<int>((lines, name, value) => lines.Add(name + "=" + value));
     }
 
     [Fact]
-    public void ATypeOfTheFrameworkThatIsNotASingleValueIsAnObject()
+    public void ATypeThatIsItsTextOrNoObjectOfMembersIsOneValue()
     {
-        Assert.Throws<InvalidOperationException>(() => Mapper.Write(new Typed { Kind = typeof(int) }, new DictionaryTarget().To(new Cursor())));
-        Assert.Throws<InvalidOperationException>(
-            () => Text(writer => Mapper.Write(new Linked { Link = new Uri("a/b", UriKind.Relative) }, new JsonTarget().To(writer))));
+        List<string> lines = [];
+        Mapper.Write(AWhole(), new TextLines().To(lines));
+        Assert.Equal(
+            ["Link=a/b", "Site=http://example.com", "Version=1.2", "Host=127.0.0.1", "Big=-123456789012345678901234567890", "Kind=System.Int32", "Culture=nb-NO"],
+            lines);
+        Assert.Empty(new TextLines().Unwritten<Wholes>());
+
+        lines.Clear();
+        Mapper.Write(new Dictionary<string, object?> { ["a"] = new Uri("a/b", UriKind.Relative), ["b"] = typeof(int) }, new TextLines().To(lines));
+        Mapper.WriteAll(new[] { new Uri("a/b", UriKind.Relative) }, new TextLines().To(lines));
+        Assert.Equal(["a=a/b", "b=System.Int32", "a/b"], lines);
+
+        // A put for object is given the value itself.
+        Cursor cursor = new();
+        Wholes whole = AWhole();
+        Mapper.Write(whole, new DictionaryTarget().To(cursor));
+        Dictionary<string, object?> values = (Dictionary<string, object?>)cursor.Result!;
+        Assert.Same(whole.Link, values["Link"]);
+        Assert.Same(typeof(int), values["Kind"]);
+        Assert.Same(whole.Culture, values["Culture"]);
+        Assert.Null(values["None"]);
+
+        // A target with nothing for them writes the members it can.
+        lines.Clear();
+        Mapper.Write(new Versioned { V = new Version(1, 2) }, new NumberLines().To(lines));
+        Assert.Equal(["VMajor=1", "VMinor=2", "VBuild=-1", "VRevision=-1"], lines.Take(4));
+    }
+
+    private sealed class Versioned
+    {
+        public Version? V { get; set; }
     }
 
     [Fact]

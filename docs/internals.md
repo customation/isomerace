@@ -29,6 +29,14 @@ between. A bulk insert turns that round: `ObjectReader<T>` presents objects as
 a reader, and one reader per destination column converts each value to the
 column's type with the same compiled conversions a query uses.
 
+CSV is written by a [target](targets.md) like any other (`CsvTarget`): its writer,
+`CsvWriter`, puts the header before the first row and checks each row against it.
+A row whose names are the header's in another order is written as it comes, and
+`CsvRowOrder` moves its fields to their columns when it ends.
+It asks the items for their names first (`Writable<TWriter>.RowNames`), so a list
+or a reader without rows still has a header; a dictionary has none until its
+first row.
+
 An input (`Json.From`, `Csv.File`, `source.Items`) is one more source kind,
 `InputKind`: `Mapper<T>.Map(input)` calls the member of `IInput` that has the
 same name, through a method made for the input's own type, so that a struct is
@@ -149,6 +157,12 @@ object, the columns of a row, the keys of a dictionary, the names of a user
 source), and `Inside` gives the values inside a member that is an object, for
 writing it flat.
 
+The names a plan flattens are checked as it is made (`RefuseRepeatedNames`), for
+every target alike: `SameName` says when two names are one, and `RepeatedNames`
+what the caller can do about it, or null for no check. `CsvTarget` compares
+without case, as its reader does, and has a second instance without the check for
+a file whose names are those of `CsvOptions.Columns`.
+
 A plan is made first, as data (`WritePlan`): for each value, how it is written
 (a put, a conversion then a put, a run-time class, a call of another method,
 flattened, left out). `WritePlanner` makes it by the rules in
@@ -223,9 +237,9 @@ The limit is a number, and not the size of the stack, for two reasons. It is
 the same on every runtime and operating system. And an exception that passes N
 frames of dynamic methods takes time in proportion to N squared on .NET 8 and
 on .NET Framework, so a graph that contains itself, which fails after 1,000
-levels in milliseconds, would take seconds to fail from the end of a stack of
-8 MB. The look at the stack is for a thread with a small stack, for a write that
-begins deep in one, and for a target whose limit is more than the stack holds:
+levels in milliseconds, would take about two seconds on .NET 8 and half a second
+on .NET Framework to fail from the end of a stack of 8 MB. The look at the stack
+is for a thread with a small stack, for a write that begins deep in one, and for a target whose limit is more than the stack holds:
 such a write ends where the stack is nearly full, with the same message. It is
 made at every 16th level because the frames of 16 levels are small beside what
 a runtime holds back when it calls the stack sufficient: about 128 KB on .NET 8
@@ -233,8 +247,9 @@ and .NET 10, half of the stack on .NET Framework. A level takes less than a
 kilobyte of stack where its object has 16 values or fewer. The method of an
 object with more values (`WriteGuard.WideObject`) is the exception: a runtime
 keeps every value such a method reads on the stack once there are enough of
-them (some dozens on .NET Framework and .NET 8), up to about 70 bytes for each,
-which is kilobytes for each level, so that method looks at the stack on every
+them (some dozens on .NET Framework and .NET 8). With 1,000 values that is 20
+bytes for each `int`, 40 for a `string`, 48 for an `int?` and 56 for a `decimal`,
+tens of kilobytes for each level, so that method looks at the stack on every
 level.
 
 A row, a table or a reader plugs in as a source kind for writing, as it does
@@ -275,7 +290,12 @@ the library as any other assembly sees it. It is not in the library's
 `InternalsVisibleTo`, so it builds only while the JSON code needs nothing but
 the public and protected members of the library. Its types also exist in the
 library it references, so it silences the compiler's CS0436 and says why.
-Nothing references it, and the two builds compile the same code.
+Nothing references it, and the two builds compile the same code. Four internal
+files that use the framework alone are linked beside them, as other code uses them
+too: the buffer kept on the thread (`Utf8Buffer`), what keeps the failure of
+a writer or a stream apart from the message a reader puts around it
+(`WriteFailure`), the types that are their text (`TextTypes`), and the text of a
+dictionary's key (`KeyTexts`).
 
 **One hook in the engine.** A `JsonElement` mapped to a class has to be read as
 JSON without anyone registering a source, or it would be read as an object with
@@ -303,6 +323,38 @@ type such as `Uri` or `Half` is a single value because the source converts to it
 and a `JsonElement` that is kept is cloned by its conversion. What `JsonSource`
 answers by shape (enums and the number types without a conversion of their own)
 is one open conversion.
+
+**Types that are their text.** `TextTypes` is the one list of the framework's
+types with properties that are written as text all the same (`Uri`, `Version`,
+`IPAddress`, `Rune`, and what derives from one), with their text and the method that reads
+it. `Conversions` takes the reader from it after a conversion of the caller's,
+`CsvTarget` the text, and `JsonTexts` both, for the target and the two sources.
+A class derived from `Uri` with a public parameterless constructor is written as an object, except as CSV, and read as either.
+`TargetBinding.IsOneValue` asks it too, so that none of them is built from columns with
+their properties' names; `MapSource.IsOneValue` makes the exception, a constructor that takes
+more by name than the first column, or a first column that cannot be read as the type. `Conversions.Add` tells `TextTypes`
+of each conversion a caller registers (`Note`), as the JSON code cannot ask `Conversions`:
+such a type is not handled by `JsonTexts`, so that the caller's conversion is found. A `Uri`
+and a `Version` are JSON text whatever is registered.
+
+**Keys with a member's name in front.** The keys of one dictionary on its own are not known when
+its method is compiled. The method takes the members' own keys directly and counts what it found; where that is all
+the dictionary has, or each member that is an object has a key of its own, it is done. Otherwise `KeyStarts` looks through
+the keys, at the cost of one or two characters for most of them, for one that can have the name of such a member in front. Only
+for a dictionary with one is `PrefixedKeys` called, which keeps a compiled method for each set of keys, up to 64 of them. The last few
+sets of keys are kept as lists too, which the keys of the next dictionary are compared with, so that one with the
+same keys and the same comparer costs no allocation. For other keys the dictionary is asked for each member's names, so that
+its comparer decides which members have a key of their own, and which key that is: it is not used in an object as well. A dictionary whose count or keys cannot be had has no such keys.
+
+**Objects put together from flattened names.** `PlanEmitter.Members` reads the values of a struct, or
+of an object that a constructor makes, and notes the arrival of the first that is there:
+a value that is null is none. Without one the object is not made and its member is not
+assigned. A struct starts from the one its holder has, so what the source lacks is kept.
+The call of the constructor stands in a try block of its own: one that refuses its arguments leaves the
+member alone where a value is not in the source, is null or is an empty text, and else the error is let through.
+An object that only a constructor makes, a struct and one from a dictionary is left alone, too, when it cannot be
+planned (`ObjectPlan.Lenient`), as where a value has no conversion.
+A class with a parameterless constructor is made when its first value arrives.
 
 **The reader side.** Text, bytes and streams are not read through that source but
 through a second one, `JsonReaderSource`, a [reader source](sources.md#sources-read-through-a-reader)
@@ -444,14 +496,31 @@ listed below, together with what the .NET Standard build lacks.
 
 What the .NET Standard build does differently:
 
-- No `DateOnly` or `TimeOnly`: the old runtime has none.
-- CSV is read without vector instructions. Whole numbers, plain decimals and
-  ISO 8601 dates are still read from the bytes; floats, GUIDs, time spans,
-  dates in other forms and numbers over 18 digits go through strings on the
-  way, which is slower and allocates.
-- A `float` or `double` is read from text by the runtime's own parser, which
-  on .NET Framework can be one step off in the last digit of a long digit
-  string. Written as text it is the shortest text that reads back as the same
+- No `DateOnly` or `TimeOnly`: the old runtime has none. Where the build runs on
+  a runtime that has them (.NET 6 and 7) they are known by name, and are written
+  as text in ISO 8601, and read from it. They are also made of their parts (a `Year`, a `Month` and a
+  `Day` of a row, an object or a JSON object; `Ticks`, or `Hour`, `Minute` and so on), and written as them
+  by a target that has no put for the text. `Half`, `Int128` and `UInt128` are known by name
+  too (`JsonRuntimeTypes`), and are JSON numbers. So is a type of your own with one of those names, if it
+  takes the format; one that does not is written in its default format. A `Rune`
+  is known by name too, and is written as its text and read from it.
+- No `IParsable<T>`: a type of your own is read from text by its public static
+  `Parse(string, IFormatProvider)`, found by its signature.
+- CSV is read without vector instructions. Whole numbers, plain decimals, a
+  `float`, a `double` and ISO 8601 dates are still read from the bytes; GUIDs, time spans,
+  dates in other forms and whole numbers over 18 digits go through strings on the
+  way, which is slower and allocates. A `Version`, an `IPAddress` and a
+  `BigInteger` are written as CSV through a string; a `float` and a `double`
+  only where their digits must be checked with the framework's parser.
+- A `float` or `double` is read from text by the library (`FloatingPointParsing`), as
+  .NET Framework's own parser can be one step off and has no `-0`. The result is the number
+  nearest to the digits, as on .NET 8: from an exact product where the digits
+  and the power of ten are exact in a `double`, else from 64 bits of each, and where those do
+  not say how to round, by comparing the digits with the middle between two
+  numbers in whole numbers. A text with thousands separators is put to the
+  runtime's parser first, which says whether it is a number. A JSON number is read so too; one too large is
+  refused on .NET Framework, as System.Text.Json refuses it there.
+- Written as text it is the shortest text that reads back as the same
   value, as on .NET 8; where the framework's parser does not read that text
   back, a longer one is written. Overflow, `-0`, NaN and infinity are the same.
 - Async disposal and the async transaction steps (begin, commit, roll back,
@@ -465,8 +534,8 @@ What the .NET Standard build does differently:
   source as it is. On .NET 8 other sources are parsed as a date or refused.
 - Text converts to a type when the type has a public static
   `Parse(string, IFormatProvider)`. On .NET 8 it is when the type implements
-  `IParsable<T>`, so `IntPtr`, `UIntPtr` and `Complex` do not convert from
-  text on .NET Standard.
+  `IParsable<T>`, so `Complex` does not convert from text on .NET Standard.
+  `IntPtr` and `UIntPtr` do.
 - Tested on .NET Framework 4.8 only. A project on 4.6.2 to 4.7.1 with
   `packages.config` may need binding redirects and the `netstandard` facade,
   which SDK-style projects get by themselves.

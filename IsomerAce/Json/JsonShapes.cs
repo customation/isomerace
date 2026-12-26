@@ -5,7 +5,7 @@ namespace IsomerAce.Json;
 
 /// <summary>
 /// Reads of the types <see cref="JsonSource"/> is asked for by shape, not by
-/// name: every enum, and the number types that have no conversion of their own.
+/// name: every enum, the number types that have no conversion of their own, and the types that are their text.
 /// </summary>
 internal static class JsonShapes
 {
@@ -30,7 +30,7 @@ internal static class JsonShapes
 
     /// <summary>
     /// The read of <paramref name="wanted"/> from an element, or null when the source does not read it by shape:
-    /// an enum, or one of the number types.
+    /// an enum, one of the number types, or a type that is its text.
     /// </summary>
     /// <param name="wanted">The type a member wants.</param>
     public static Delegate? For(Type wanted)
@@ -40,7 +40,7 @@ internal static class JsonShapes
             return number;
         }
 
-        return wanted.IsEnum ? EnumerationMethod.MakeGenericMethod(wanted).CreateDelegate(Function(wanted)) : null;
+        return wanted.IsEnum ? EnumerationMethod.MakeGenericMethod(wanted).CreateDelegate(Function(wanted)) : JsonTexts.Conversion(wanted);
     }
 
     private static Type Function(Type result) => typeof(Func<,>).MakeGenericType(typeof(JsonElement), result);

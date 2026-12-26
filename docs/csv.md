@@ -10,6 +10,9 @@ long rows = connection.BulkInsert("Orders", Csv.File("orders.csv"));
 foreach (Order order in Mapper<Order>.Stream(Csv.File("orders.csv"))) { ... }   // a file as objects, one at a time
 long written = connection.BulkInsert("Orders", orders);                         // objects into a table
 long copied = target.BulkInsert("Orders", source.ExecuteReader(sql));           // one database into another
+
+// And out again: objects, a reader or a table to a file.
+Mapper.WriteAll(orders, Csv.ToFile("orders.csv"));
 ```
 
 Each has an `Async` form: `Mapper<T>.StreamAsync(Csv.File(path))` gives an
@@ -91,6 +94,138 @@ A value that cannot be read is an error that names the line, the column and
 the text. A conversion of your own from `string`, registered with
 `Mapper.AddConversion`, is used in place of the built-in reading for that
 type.
+
+## Writing a CSV file
+
+`Csv` also says where CSV goes: hand `Csv.ToText()`, `Csv.ToUtf8()`,
+`Csv.To(stream)`, `Csv.To(bufferWriter)` or `Csv.ToFile(path)` to `Mapper.Write`,
+`Mapper.WriteAll` or `Mapper.WriteAllAsync`.
+
+```csharp
+string csv = Mapper.WriteAll(products, Csv.ToText());                    // a header and a line for each
+byte[] utf8 = Mapper.WriteAll(products, Csv.ToUtf8());
+long rows = Mapper.WriteAll(products, Csv.ToFile("products.csv"));       // gives the number of rows
+Mapper.WriteAll(reader, Csv.To(stream));                                 // a reader, a table, a list, dictionaries
+Mapper.Write(product, Csv.ToText());                                     // a header and one line
+
+// A query to a response or a file, without blocking and without holding the result.
+await Mapper.WriteAllAsync(reader, Csv.To(response.Body), cancellationToken);
+await Mapper.WriteAllAsync(connection.QueryUnbufferedAsync<Product>(sql), Csv.ToFile("products.csv"), cancellationToken);
+
+// The same options write it and read it back.
+CsvOptions options = new() { Delimiter = ';' };
+Mapper.WriteAll(products, Csv.ToFile("products.csv", options));
+List<Product> same = Mapper<Product>.MapAll(Csv.File("products.csv", options));
+```
+
+Except where a line below says otherwise, what is written is read back equal by the same
+options.
+
+**The columns**
+
+- **The columns are the members of the object**, the columns of the reader or the
+  table, or the keys of the dictionary, in their own order. The first of several
+  dictionaries says the order for all.
+- **A value is under its own name.** A row that has the names of the header in
+  another order is written in the header's.
+- **An object is written as the type it is declared as**, and one declared as `object`
+  as the class it is. What a derived class adds is not in the file.
+- **An object inside an object is written in its place**, as `AddressCity`, up to
+  four objects deep, the item counted; a deeper one is left out. It is read back into `Address`: a class
+  or a struct, with setters or a constructor ([Rows](rows.md)). An `Address` that is
+  null, or that holds nothing but nulls, is read back as null.
+- **Two members that flatten to one name are refused.** `Address.City` beside a member
+  `AddressCity` would be two columns named `AddressCity`, whatever the case: an
+  `InvalidOperationException` names both members and the column. With `Columns` you
+  give the names, and both are written.
+- **Two columns can have one name**, or names that differ in case alone, where the
+  source has them so: `City` and `city` of one object, or a reader with `Id` twice.
+- **A collection inside an item is left out**, and so is a `byte[]`, unless a
+  conversion of it to text is registered with `Mapper.AddConversion`.
+- **A single value is a row of one field** (a number, a text, a `Uri`) where
+  `Columns` has one name, or `HasHeader` is false and there are no `Columns`.
+  `Mapper<int>.MapAll` reads a list of `int` back.
+
+**The header**
+
+- **The header is the first line** unless `HasHeader = false`. `Columns` replaces its
+  names and must have one for each column.
+- **A list without rows gives the header alone** where its type, its reader or its table
+  says the names, or `Columns` does. An empty list of dictionaries without
+  `Columns` gives nothing.
+- **A file without a header is read back into objects with `Columns`**, which say what
+  its columns are.
+
+**The fields**
+
+- **Every line ends with CRLF**, the last one too.
+- **Quotes are written only where they are needed**: around a text that holds the
+  delimiter, a quote or a line end. A quote inside is doubled.
+- **Null is an empty field**, and the empty string is `""`.
+- **UTF-8 is written without a byte order mark.** `CsvOptions.Encoding` names another
+  encoding, and its mark is written if it has one: `Encoding = Encoding.UTF8` writes
+  the mark. `ToText` does not look at the encoding; `ToUtf8` and
+  `To(bufferWriter)` take no other than UTF-8.
+
+**The values** are in the invariant culture.
+
+- **Numbers have the digits it takes to read the same number back.** `bool` is
+  `true` or `false`; an enum is its name.
+- **Dates are ISO 8601**, with a fraction where there is one. UTC ends in `Z`, a
+  local time and a `DateTimeOffset` have the offset, and a `DateTime` of no kind
+  has nothing.
+- **A `Uri`, a `Version`, an `IPAddress`, a `Rune` and a `BigInteger` are their
+  text**, and so is a value of a class derived from one. A member declared as the
+  derived class is read back through its constructor that takes the text, without what the class adds
+  ([a class without one](rows.md) needs a registered conversion). A `Uri` keeps the
+  text it was made from.
+- **A type of your own that formats itself is its text** (`IFormattable`) where it is
+  read from text by its own `Parse`.
+- **A text that starts with `=` is written as it is.** A spreadsheet may take it for
+  a formula: check text from someone you do not trust before you write it.
+
+**Refused**, with an `InvalidOperationException` that names the row:
+
+- **A null item.**
+- **An item that is itself a collection**, as in a list of lists: a row holds no
+  collection, and its elements as rows of their own would lose which list they are in.
+- **A single value without a name**: one in a file with a header and no `Columns`, and one
+  where `Columns` has more than one name.
+- **A row that lacks a name of the header, or has one more.** The message has the name.
+  A member or a column declared as `object` has its place in the header before its
+  value is known: a row with a collection or an object in one lacks that name.
+- **A null in a file of one column.** It would be an empty line, which the reader
+  skips.
+- **A character that the encoding does not have**, such as `€` in Latin-1. It is not
+  replaced: a stand-in can be a quote or the delimiter.
+- **A text that is not valid UTF-16**, in a row or in the header: half of a surrogate
+  pair is a character in no encoding. The message says which character of it.
+- **Bytes that are not UTF-8**, from a type of your own that writes itself.
+
+**The stream and the file**
+
+- **`Csv.To(stream)` leaves the stream open.** What is written is sent on whenever
+  it has grown to about 16 KB.
+- **`Mapper.WriteAllAsync` makes no synchronous write or flush**, the header and the
+  end included, and sends on between rows whatever the rows come from: a reader,
+  a sequence, a `DataTable`, its `Rows` or `source.Items(...)`.
+- **`Csv.ToFile(path)` replaces the file and closes it.** If the write fails, or is
+  cancelled, the file is deleted: half of one looks like a whole one. The file is
+  opened when the first row is whole and the encoding has its characters and the
+  header's, so a call that fails before that leaves the file that is there.
+
+**What the values cost.** A row of numbers, dates and texts allocates nothing, with these
+exceptions:
+
+- **A type of your own that cannot format itself into a buffer of UTF-8** takes a string
+  for each value.
+- **On .NET 8 a `BigInteger` of more than 127 bits** takes what the runtime needs to make
+  its digits.
+- **On .NET Framework a `BigInteger`, a `Version` and an `IPAddress`** take a string for
+  each value.
+- **On .NET Framework some `double` values** take a string, to check that the framework
+  reads their digits back: about one in sixty of random values between 0 and 1000, and
+  most of those nearer to zero than 1E-30.
 
 ## Bulk insert
 

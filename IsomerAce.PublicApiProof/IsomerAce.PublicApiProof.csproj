@@ -6,8 +6,11 @@
     (linked, not copied), against the library as any other assembly sees it: its
     internal types and members are not visible here, and this project is not in
     the library's InternalsVisibleTo. So it builds only while the JSON code
-    needs nothing but what a caller of the library has. Nothing references it
-    and nothing is built from it.
+    needs nothing but what a caller of the library has. The four files the JSON
+    code shares with the rest of the library (a buffer, the failure of a write,
+    the list of types that are their text, and the texts of keys) use the framework alone, and are
+    compiled here with it. Nothing
+    references this project and nothing is built from it.
   -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -26,6 +29,10 @@
 
   <ItemGroup>
     <Compile Include="..\IsomerAce\Json\**\*.cs" Link="Json\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="..\IsomerAce\KeyTexts.cs" Link="KeyTexts.cs" />
+    <Compile Include="..\IsomerAce\TextTypes.cs" Link="TextTypes.cs" />
+    <Compile Include="..\IsomerAce\Utf8Buffer.cs" Link="Utf8Buffer.cs" />
+    <Compile Include="..\IsomerAce\WriteFailure.cs" Link="WriteFailure.cs" />
   </ItemGroup>
 
   <ItemGroup>

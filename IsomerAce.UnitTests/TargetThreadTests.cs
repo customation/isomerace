@@ -43,7 +43,7 @@ public sealed class TargetThreadTests
 
     private static string Expected(int n)
         => $"{{\"Id\":{n},\"Leaf\":{{\"A\":{n},\"B\":\"b{n}\"}},\"Leaves\":[{{\"A\":{n},\"B\":null}},{{\"A\":{n + 1},\"B\":null}}],"
-            + $"\"Counts\":{{\"k{n}\":{n}}},\"Any\":{{\"A\":{-n},\"B\":null}}}}";
+            + $"\"Counts\":{{\"k{n}\":{n}}},\"Any\":{{\"A\":{(-n).ToString(System.Globalization.CultureInfo.InvariantCulture)},\"B\":null}}}}";
 
     [Fact]
     public void ManyThreadsCompilingAndWritingAtOnceAllGetTheRightResult()

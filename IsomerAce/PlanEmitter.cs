@@ -103,6 +103,24 @@ internal static partial class PlanEmitter
     }
 
     /// <summary>
+    /// The method that gives an existing <typeparamref name="TTarget"/> the objects of <paramref name="plan"/> that are
+    /// built from prefixed values, and nothing else.
+    /// </summary>
+    /// <param name="source">The source the plan is made for.</param>
+    /// <param name="plan">The plan; its other members are not assigned.</param>
+    /// <param name="filled">Whether the target is the caller's, whose objects are filled in place, as opposed to one just made.</param>
+    public static Action<TSource, TTarget> Complete<TSource, TTarget>(MapSource source, ObjectPlan plan, bool filled)
+    {
+        DynamicMethod method = new($"Complete{typeof(TTarget).Name}From{typeof(TSource).Name}", typeof(void),
+            [typeof(object?[]), typeof(TSource), typeof(TTarget)], typeof(PlanEmitter).Module, skipVisibility: true);
+
+        Emitter emitter = new(method.GetILGenerator(), source, typeof(TSource), typeof(TTarget), MapOptions.None);
+        emitter.EmitComplete(plan with { Members = Array.FindAll(plan.Members, member => member.Value is BuildPlan) }, filled);
+
+        return (Action<TSource, TTarget>)method.CreateDelegate(typeof(Action<TSource, TTarget>), emitter.Constants());
+    }
+
+    /// <summary>
     /// The method that folds many <typeparamref name="TSource"/> items into
     /// fewer <typeparamref name="TTarget"/> objects, or null when the target
     /// collects nothing from this source.
@@ -144,6 +162,9 @@ internal static partial class PlanEmitter
         return new CompiledFold<TSource, TTarget>(
             method.CreateDelegate<Action<TSource, object[]>>(emitter.Constants()), emitter.Levels);
     }
+
+    /// <summary>Why an item is refused, with what to do about it; null for an item that is not refused.</summary>
+    public static string? Advised(string? why, string advice) => why == null ? null : why + advice;
 
     /// <summary>Called by a compiled method of a source that refuses items: a text is why the item is refused.</summary>
     public static void Refuse(string? why)
@@ -215,6 +236,7 @@ internal static partial class PlanEmitter
         {
             LocalBuilder result = _il.DeclareLocal(_target);
             bool single = _source.IsSingle(_target);
+            object? prefixed = single ? null : PrefixedKeysOf();
 
             // A null item holds nothing: a single value is not read from it either.
             EmitReturnIfSourceNull(result);
@@ -238,6 +260,13 @@ internal static partial class PlanEmitter
                     _il.Emit(OpCodes.Throw);
                     return;
                 }
+            }
+
+            bool ahead = prefixed != null && (_options.PreserveReferences || TextTypes.IsKnown(_target));
+
+            if (ahead)
+            {
+                EmitPrefixedAhead(prefixed!);
             }
 
             bool preserve = !single && _options.PreserveReferences && !_sourceType.IsValueType && !_target.IsValueType;
@@ -290,6 +319,7 @@ internal static partial class PlanEmitter
 
                 case ObjectPlan obj:
                     Unmapped = obj.Unmapped;
+                    bool counted = prefixed != null && !ahead && EmitCountFound(obj);
                     EmitConstruct(obj, result);
 
                     if (preserve)
@@ -305,6 +335,13 @@ internal static partial class PlanEmitter
                     // One item on its own: each collection gets the one element the item holds.
                     EmitReadyCollections(obj, result);
                     EmitCollections(obj, result, fold: false);
+
+                    if (prefixed != null && !ahead)
+                    {
+                        // result = keys.Complete(source, result); when the dictionary has more than was asked for.
+                        EmitPrefixed(prefixed, counted, "Complete", () => _il.Emit(OpCodes.Ldloc, result), () => _il.Emit(OpCodes.Stloc, result));
+                    }
+
                     break;
             }
 
@@ -460,7 +497,7 @@ internal static partial class PlanEmitter
                 void Make()
                 {
                     EmitConstruct(made, item);
-                    EmitMembers(made, () => _il.Emit(OpCodes.Ldloc, item));
+                    EmitMembers(made, () => EmitOwner(item));
                     EmitReadyCollections(element, item);
                     EmitAdd(collection, owner, item);
                 }
@@ -472,7 +509,14 @@ internal static partial class PlanEmitter
 
                     EmitFindOrMake(children, level, item, () =>
                     {
-                        _il.Emit(OpCodes.Ldloc, owner);
+                        // Known by reference: a struct is a copy each time, and the collection it holds is not.
+                        EmitOwner(owner);
+
+                        if (owner.LocalType.IsValueType)
+                        {
+                            EmitGet(collection.Member);
+                        }
+
                         _il.Emit(OpCodes.Ldloc, key);
                     }, Make);
                 }
@@ -543,13 +587,13 @@ internal static partial class PlanEmitter
                 Label ready = _il.DefineLabel();
 
                 EmitNote($"{member.Describe()} could not be made ready");
-                _il.Emit(OpCodes.Ldloc, owner);
+                EmitOwner(owner);
                 EmitGet(member);
                 _il.Emit(OpCodes.Brtrue, ready);
 
                 if (member.CanSet)
                 {
-                    _il.Emit(OpCodes.Ldloc, owner);
+                    EmitOwner(owner);
                     _il.Emit(OpCodes.Newobj, member.Constructor);
 
                     if (member.Field != null)
@@ -558,7 +602,7 @@ internal static partial class PlanEmitter
                     }
                     else
                     {
-                        _il.Emit(OpCodes.Callvirt, member.Setter!);
+                        _il.Emit(owner.LocalType.IsValueType ? OpCodes.Call : OpCodes.Callvirt, member.Setter!);
                     }
                 }
                 else
@@ -578,7 +622,7 @@ internal static partial class PlanEmitter
             CollectionMember member = collection.Member;
 
             EmitNote($"A {collection.Element.Target.Name} could not be added to {member.Describe()}");
-            _il.Emit(OpCodes.Ldloc, owner);
+            EmitOwner(owner);
             EmitGet(member);
 
             if (member.AddThrough != null)
@@ -604,9 +648,12 @@ internal static partial class PlanEmitter
             }
             else
             {
-                _il.Emit(OpCodes.Callvirt, member.Getter!);
+                _il.Emit(member.Member.DeclaringType!.IsValueType ? OpCodes.Call : OpCodes.Callvirt, member.Getter!);
             }
         }
+
+        /// <summary>Pushes the object in a local, to read or assign a member of: of a struct its address.</summary>
+        private void EmitOwner(LocalBuilder owner) => _il.Emit(owner.LocalType.IsValueType ? OpCodes.Ldloca : OpCodes.Ldloc, owner);
 
         /// <summary>Notes what is being done, for sources that report their failures.</summary>
         private void EmitNote(string description)
@@ -625,11 +672,112 @@ internal static partial class PlanEmitter
             EmitDerived(fill: true);
 
             ObjectPlan plan = Planner.Members(_target, _source, _options);
+            object? prefixed = PrefixedKeysOf();
             BeginBody();
             EmitRootRefusal();
+            bool counted = prefixed != null && EmitCountFound(plan);
             EmitMembers(plan, () => _il.Emit(OpCodes.Ldarg_2), existing: true);
+
+            if (prefixed != null)
+            {
+                EmitPrefixed(prefixed, counted, "Fill", () => _il.Emit(OpCodes.Ldarg_2), static () => { });
+            }
+
             EndBody();
             _il.Emit(OpCodes.Ret);
+        }
+
+        /// <summary>The body of <see cref="PlanEmitter.Complete{TSource, TTarget}"/>.</summary>
+        public void EmitComplete(ObjectPlan plan, bool filled)
+        {
+            BeginBody();
+            EmitMembers(plan, () => _il.Emit(OpCodes.Ldarg_2), existing: filled);
+            EndBody();
+            _il.Emit(OpCodes.Ret);
+        }
+
+        /// <summary>The <see cref="PrefixedKeys{TSource, TTarget}"/> of a dictionary on its own whose target can hold objects built from keys; null for any other source and target.</summary>
+        private object? PrefixedKeysOf()
+            => _source is DictionarySource { HasPrefixedValues: false } && !_sourceType.IsValueType && Planner.Prefixes(_target, _options) is { Length: > 0 } prefixes
+                ? Activator.CreateInstance(typeof(PrefixedKeys<,>).MakeGenericType(_sourceType, _target), prefixes, _options)
+                : null;
+
+        /// <summary>
+        /// Counts the keys the plan finds, so that a dictionary whose every key is found is not looked at again. Not
+        /// where two values ask for one name, which would count a key twice; false then. Nor is a dictionary looked at
+        /// again that has a key of its own for each member that could be built from others.
+        /// </summary>
+        private bool EmitCountFound(ObjectPlan plan)
+        {
+            SourceValue[] values = [.. plan.Arguments.Concat(plan.Members.Select(member => member.Value)).OfType<ReadPlan>().Select(read => read.Value).Where(value => value is INamedValue)];
+            string[][] names = [.. values.Select(value => ((INamedValue)value).Names.Distinct(StringComparer.OrdinalIgnoreCase).ToArray())];
+
+            if (names.Sum(asked => asked.Length) != names.SelectMany(asked => asked).Distinct(StringComparer.OrdinalIgnoreCase).Count())
+            {
+                return false;
+            }
+
+            string[] built = [.. Planner.Prefixes(_target, _options).Select(prefix => prefix.Name)];
+            bool IsFor(int value, string name) => names[value].Contains(name, StringComparer.OrdinalIgnoreCase);
+            SourceValue[] parts = [.. values.Where((_, value) => Array.Exists(built, name => IsFor(value, name)))];
+
+            // One that has no value of its own in the plan, a parameter of another constructor, is always looked for.
+            bool complete = Array.TrueForAll(built, name => Enumerable.Range(0, values.Length).Any(value => IsFor(value, name)));
+            ((DictionarySource)_source).EmitCountFound(_context, complete ? parts : []);
+            return true;
+        }
+
+        /// <summary>if (source.Count != found) target = keys.Method(source, target);</summary>
+        private void EmitPrefixed(object keys, bool counted, string method, Action load, Action store)
+        {
+            Label all = _il.DefineLabel();
+
+            if (counted)
+            {
+                ((DictionarySource)_source).EmitIfAllFound(_context, all);
+            }
+
+            EmitUnlessKeysMayStart(keys, all);
+            _context.EmitConstant(keys, keys.GetType());
+            _il.Emit(OpCodes.Ldarg_1);
+            load();
+            _il.Emit(OpCodes.Call, keys.GetType().GetMethod(method)!);
+            store();
+            _il.MarkLabel(all);
+        }
+
+        /// <summary>if (!KeyStarts.MayStart(source, keys.Starts)) goto none; for the framework's own dictionary, whose keys are looked through without a call for each.</summary>
+        private void EmitUnlessKeysMayStart(object keys, Label none)
+        {
+            if (KeyStarts.IsAskedFirst(_sourceType))
+            {
+                _il.Emit(OpCodes.Ldarg_1);
+                _context.EmitConstant(keys.GetType().GetProperty("Starts")!.GetValue(keys)!, typeof(KeyStarts));
+                _il.Emit(OpCodes.Call, typeof(KeyStarts).GetMethod(nameof(KeyStarts.MayStart))!.MakeGenericMethod(_sourceType.GenericTypeArguments[1]));
+                _il.Emit(OpCodes.Brfalse, none);
+            }
+        }
+
+        /// <summary>
+        /// if (keys.Whole(source) is { } map) return map(source); where the object must be right from the start:
+        /// it is remembered before its members are read, or the keys tell which constructor makes it.
+        /// </summary>
+        private void EmitPrefixedAhead(object keys)
+        {
+            Type whole = typeof(Func<,>).MakeGenericType(_sourceType, _target);
+            LocalBuilder map = _il.DeclareLocal(whole);
+            Label none = _il.DefineLabel();
+            EmitUnlessKeysMayStart(keys, none);
+            _context.EmitConstant(keys, keys.GetType());
+            _il.Emit(OpCodes.Ldarg_1);
+            _il.Emit(OpCodes.Call, keys.GetType().GetMethod("Whole")!);
+            _il.Emit(OpCodes.Stloc, map);
+            EmitBranchUnless(map, none);
+            _il.Emit(OpCodes.Ldloc, map);
+            _il.Emit(OpCodes.Ldarg_1);
+            _il.Emit(OpCodes.Callvirt, whole.GetMethod("Invoke")!);
+            _il.Emit(OpCodes.Ret);
+            _il.MarkLabel(none);
         }
 
         /// <summary>What the source needs first, and the try block for sources that report their failures.</summary>
@@ -707,6 +855,13 @@ internal static partial class PlanEmitter
         private void EmitRefusal()
         {
             _source.EmitRefusal(_context);
+
+            if (TextTypes.LacksReader(_target))
+            {
+                _il.Emit(OpCodes.Ldstr, " " + TextTypes.Advice(_target));
+                _il.Emit(OpCodes.Call, typeof(PlanEmitter).GetMethod(nameof(Advised))!);
+            }
+
             _il.Emit(OpCodes.Call, RefuseMethod);
         }
 
@@ -776,42 +931,9 @@ internal static partial class PlanEmitter
                 return;
             }
 
-            ParameterInfo[] parameters = plan.Constructor.GetParameters();
-            LocalBuilder[] arguments = new LocalBuilder[parameters.Length];
-            List<(ReadPlan Read, LocalBuilder Local)> reads = [];
-
-            for (int i = 0; i < parameters.Length; i++)
-            {
-                arguments[i] = _il.DeclareLocal(parameters[i].ParameterType);
-
-                switch (plan.Arguments[i])
-                {
-                    case ReadPlan read:
-                        reads.Add((read, arguments[i]));
-
-                        // What the parameter declares stays when the source has no value for it in this item.
-                        if (TargetBinding.DeclaredDefault(parameters[i]) is { } declared)
-                        {
-                            _context.EmitConstant(declared, parameters[i].ParameterType);
-                            _il.Emit(OpCodes.Stloc, arguments[i]);
-                        }
-
-                        break;
-
-                    case ConstantPlan constant:
-                        _context.EmitConstant(constant.Value, constant.Type);
-                        _il.Emit(OpCodes.Stloc, arguments[i]);
-                        break;
-                }
-            }
-
-            foreach ((ReadPlan read, LocalBuilder local) in InOrder(reads, read => read.Read))
-            {
-                Label skip = _il.DefineLabel();
-                EmitToLocal(read, local, skip);
-                _il.MarkLabel(skip);
-            }
-
+            Parts parts = new();
+            LocalBuilder[] arguments = CollectArguments(plan, parts, arrived: null, existing: null, waiting: null);
+            EmitParts(parts);
             EmitCurrent(-1);
 
             foreach (LocalBuilder argument in arguments)
@@ -821,136 +943,6 @@ internal static partial class PlanEmitter
 
             _il.Emit(OpCodes.Newobj, plan.Constructor);
             _il.Emit(OpCodes.Stloc, result);
-        }
-
-        /// <summary>
-        /// owner.Member = value, for the members of the plan and of the objects
-        /// built inside it. Every value is assigned in the source's order,
-        /// then each nested object is put in its place, innermost first.
-        /// </summary>
-        /// <remarks>
-        /// Where a missing value leaves a member alone (rows), a nested object
-        /// is only created when the first of its values turns up, so a row
-        /// whose customer columns are all null gets no customer. Where a
-        /// missing value assigns the default (objects), it is created up front.
-        /// When an object that is already there is filled
-        /// (<paramref name="existing"/>) from such a source, a nested object
-        /// it holds is filled in place, and one is only created where it has none.
-        /// </remarks>
-        private void EmitMembers(ObjectPlan plan, Action loadOwner, bool existing = false)
-        {
-            bool onDemand = !_source.AssignsDefaultWhenMissing;
-            List<(MemberPlan Member, Action LoadOwner, Type Owner)> leaves = [];
-            List<(MemberPlan Member, Action LoadOwner, Type Owner, LocalBuilder Local)> nested = [];
-
-            void Collect(ObjectPlan obj, Action load, LocalBuilder? ownerLocal)
-            {
-                foreach (MemberPlan member in obj.Members)
-                {
-                    if (member.Value is not BuildPlan build)
-                    {
-                        leaves.Add((member, load, obj.Target));
-                        continue;
-                    }
-
-                    LocalBuilder local = _il.DeclareLocal(build.Object.Target);
-                    ConstructorInfo constructor = build.Object.Constructor!;
-                    nested.Add((member, load, obj.Target, local));
-
-                    if (onDemand && existing)
-                    {
-                        EmitTakeExisting(member.Member, load, ownerLocal, local);
-                    }
-
-                    if (onDemand)
-                    {
-                        // if (local == null) local = new(); then the local.
-                        Collect(build.Object, () =>
-                        {
-                            Label exists = _il.DefineLabel();
-                            _il.Emit(OpCodes.Ldloc, local);
-                            _il.Emit(OpCodes.Brtrue, exists);
-                            _il.Emit(OpCodes.Newobj, constructor);
-                            _il.Emit(OpCodes.Stloc, local);
-                            _il.MarkLabel(exists);
-                            _il.Emit(OpCodes.Ldloc, local);
-                        }, local);
-                    }
-                    else
-                    {
-                        _il.Emit(OpCodes.Newobj, constructor);
-                        _il.Emit(OpCodes.Stloc, local);
-                        Collect(build.Object, () => _il.Emit(OpCodes.Ldloc, local), local);
-                    }
-                }
-            }
-
-            Collect(plan, loadOwner, null);
-
-            foreach ((MemberPlan member, Action load, Type owner) in InOrder(leaves, leaf => (ReadPlan)leaf.Member.Value))
-            {
-                EmitAssign((ReadPlan)member.Value, load, () => EmitStore(member.Member, owner), member.Member.Type,
-                    keepWhenMissing: onDemand);
-            }
-
-            // Innermost first: putting a nested object in place may be what creates the one around it.
-            foreach ((MemberPlan member, Action load, Type owner, LocalBuilder local) in Enumerable.Reverse(nested))
-            {
-                Label none = _il.DefineLabel();
-
-                if (onDemand)
-                {
-                    _il.Emit(OpCodes.Ldloc, local);
-                    _il.Emit(OpCodes.Brfalse, none);
-                }
-
-                load();
-                _il.Emit(OpCodes.Ldloc, local);
-                EmitStore(member.Member, owner);
-                _il.MarkLabel(none);
-            }
-        }
-
-        /// <summary>
-        /// local = owner.Member, where the owner is there and the member can
-        /// be read: what an object being filled already holds.
-        /// </summary>
-        /// <param name="member">The member that holds the nested object.</param>
-        /// <param name="loadOwner">Pushes the object being filled, when it is the owner.</param>
-        /// <param name="ownerLocal">The owner when it is a nested object itself, which may not be there.</param>
-        /// <param name="local">Takes the nested object.</param>
-        private void EmitTakeExisting(TargetMember member, Action loadOwner, LocalBuilder? ownerLocal, LocalBuilder local)
-        {
-            MethodInfo? getter = (member.Member as PropertyInfo)?.GetGetMethod(nonPublic: true);
-            if (member.Field == null && getter == null)
-            {
-                return;
-            }
-
-            Label none = _il.DefineLabel();
-
-            if (ownerLocal != null)
-            {
-                _il.Emit(OpCodes.Ldloc, ownerLocal);
-                _il.Emit(OpCodes.Brfalse, none);
-                _il.Emit(OpCodes.Ldloc, ownerLocal);
-            }
-            else
-            {
-                loadOwner();
-            }
-
-            if (member.Field != null)
-            {
-                _il.Emit(OpCodes.Ldfld, member.Field);
-            }
-            else
-            {
-                _il.Emit(OpCodes.Callvirt, getter!);
-            }
-
-            _il.Emit(OpCodes.Stloc, local);
-            _il.MarkLabel(none);
         }
 
         /// <summary>The reads in the order the source wants them; as they are for a source without one.</summary>
@@ -986,6 +978,7 @@ internal static partial class PlanEmitter
             {
                 EmitCurrent(read);
                 read.Value.EmitProbe(_context, skip);
+                EmitLook(read, skip);
 
                 if (read.MaySkip)
                 {
@@ -1004,7 +997,7 @@ internal static partial class PlanEmitter
                 store();
                 _il.MarkLabel(skip);
             }
-            else if (!read.Value.HasProbe && !read.MaySkip)
+            else if (!read.Value.HasProbe && !read.MaySkip && _fitting == null)
             {
                 // Always there: straight from the source into the member.
                 EmitCurrent(read);
@@ -1028,6 +1021,7 @@ internal static partial class PlanEmitter
         {
             EmitCurrent(read);
             read.Value.EmitProbe(_context, skip);
+            EmitLook(read, skip);
             EmitValue(read, skip);
             _il.Emit(OpCodes.Stloc, destination);
         }
@@ -1039,6 +1033,14 @@ internal static partial class PlanEmitter
         /// </summary>
         private void EmitValue(ReadPlan read, Label skip)
         {
+            if (_looked is { } looked)
+            {
+                _looked = null;
+                _il.Emit(OpCodes.Ldloc, looked);
+                _il.Emit(OpCodes.Call, read.Conversion.Method!);
+                return;
+            }
+
             if (read.Boxed)
             {
                 read.Value.EmitLoadBoxed(_context);

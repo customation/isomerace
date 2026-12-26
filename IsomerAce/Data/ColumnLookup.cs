@@ -4,12 +4,14 @@ namespace IsomerAce.Data;
 internal readonly record struct Column(string Name, Type Type);
 
 /// <summary>
-/// Finds columns by name. An exact match (ignoring case) wins; failing that,
+/// Finds columns by name. An exact match (ignoring case) wins, and of names that
+/// differ only in case the one that is written the same; failing that,
 /// a match that also ignores underscores, so <c>user_id</c> fills <c>UserId</c>.
 /// When a result has a name twice, the first column is the one found.
 /// </summary>
 internal sealed class ColumnLookup
 {
+    private readonly Dictionary<string, int> _same = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _exact = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> _loose = new(StringComparer.OrdinalIgnoreCase);
 
@@ -17,6 +19,7 @@ internal sealed class ColumnLookup
     {
         for (int i = 0; i < columns.Length; i++)
         {
+            _same.TryAdd(columns[i].Name, i);
             _exact.TryAdd(columns[i].Name, i);
             _loose.TryAdd(SourceBinding.Loose(columns[i].Name), i);
         }
@@ -27,7 +30,7 @@ internal sealed class ColumnLookup
     {
         foreach (string name in names)
         {
-            if (_exact.TryGetValue(name, out int ordinal))
+            if (_same.TryGetValue(name, out int ordinal) || _exact.TryGetValue(name, out ordinal))
             {
                 return ordinal;
             }

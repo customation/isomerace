@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 
@@ -62,14 +63,15 @@ internal static class JsonEnums
 
     /// <summary>
     /// The text of the value, or null where it is a number: a value with no name is formatted as its
-    /// number, and a name starts with a letter, as a number does not. Flags that name some of the bits and
+    /// number, and a name starts with a letter or an underscore, as a number does not: it starts with a digit or with the
+    /// sign of the thread's culture, which need not be a hyphen. Flags that name some of the bits and
     /// not all (<c>Read, 8</c>) are text, as the converter writes them.
     /// </summary>
     private static string? Text<T>(T value)
         where T : struct, Enum
     {
         string text = value.ToString();
-        return text.Length > 0 && text[0] >= 'A' ? text : null;
+        return text.Length > 0 && (char.IsLetter(text[0]) || text[0] == '_' || char.GetUnicodeCategory(text[0]) == UnicodeCategory.LetterNumber) ? text : null;
     }
 
     /// <summary>What is known of an enum type, found once.</summary>

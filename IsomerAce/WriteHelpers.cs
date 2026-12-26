@@ -22,7 +22,7 @@ internal static class WriteGuard
 
     /// <summary>
     /// How many values an object may have for its method to look at the stack at every 16th level only.
-    /// The frame of a method grows with the values it reads, by up to about 70 bytes for each where the
+    /// The frame of a method grows with the values it reads, by 20 to 56 bytes for each of the usual kinds where the
     /// runtime keeps them all on the stack, and the frames of 16 levels must be small beside what a
     /// runtime holds back when it calls the stack sufficient: about 128 KB on .NET 8 and .NET 10, half
     /// of the stack on .NET Framework. A method for more values looks at the stack on every level.
@@ -112,6 +112,32 @@ internal static class WriteHelpers<TWriter, TName>
         }
     }
 
+    /// <summary>As <see cref="Entries{TValue}"/>, for keys that have a text, which is the name.</summary>
+    public static void TextKeyEntries<TKey, TValue>(
+        IEnumerable<KeyValuePair<TKey, TValue>> entries, TWriter writer, Action<TValue, TWriter, TName, int> value, WriteTable<TWriter, TName> table, int depth)
+    {
+        TextKeysAttribute? plain = KeyTexts.IsPlain(typeof(TKey)) ? table.Target.TextKeys : null;
+
+        foreach (KeyValuePair<TKey, TValue> entry in entries)
+        {
+            string text = KeyTexts.Text(entry.Key);
+            value(entry.Value, writer, plain != null ? (TName)plain.PlainName(text) : table.KeyName(text), depth);
+        }
+    }
+
+    /// <summary>As <see cref="Entries{TValue}"/>, for keys whose name is what the caller's conversion to text gives.</summary>
+    public static void ConvertedKeyEntries<TKey, TValue>(
+        IEnumerable<KeyValuePair<TKey, TValue>> entries, TWriter writer, Action<TValue, TWriter, TName, int> value, WriteTable<TWriter, TName> table, int depth)
+    {
+        Func<TKey, string?> text = (Func<TKey, string?>)Conversions.Find(typeof(TKey), typeof(string))!.CreateDelegate(typeof(Func<TKey, string?>));
+
+        foreach (KeyValuePair<TKey, TValue> entry in entries)
+        {
+            string name = text(entry.Key) ?? throw new InvalidOperationException($"The conversion of the key '{entry.Key}' ({typeof(TKey).Name}) to a String gave null.");
+            value(entry.Value, writer, table.KeyName(name), depth);
+        }
+    }
+
     /// <summary>As <see cref="Entries{TValue}"/>, for a <see cref="Dictionary{TKey, TValue}"/>, without an enumerator.</summary>
     public static void DictionaryEntries<TValue>(
         Dictionary<string, TValue> entries, TWriter writer, Action<TValue, TWriter, TName, int> value, WriteTable<TWriter, TName> table, int depth)
@@ -134,6 +160,12 @@ internal abstract class RuntimeWriter<TWriter, TName>
 
     /// <summary>Writes every item <paramref name="value"/> holds, as a collection without a name; how many there were.</summary>
     public abstract long All(object value, TWriter writer);
+
+    /// <summary>As <see cref="All"/>, as an awaited write has it: <see cref="Target{TWriter, TName}.WriteManyAsync"/> for this class.</summary>
+    public abstract Task<long> AllAsync(object value, TWriter writer, Func<TWriter, CancellationToken, ValueTask> written, CancellationToken cancellationToken);
+
+    /// <summary>The names of the rows the items of <paramref name="value"/> are written as: <see cref="Target{TWriter, TName}.RowNamesOfMany"/> for this class.</summary>
+    public abstract IReadOnlyList<string>? RowNamesOfMany(object value);
 
     /// <summary>The method for items of this class, bound to the shape <paramref name="sample"/> has.</summary>
     public abstract Action<object, TWriter, int> For(object sample);
@@ -166,6 +198,11 @@ internal sealed class RuntimeWriter<TWriter, TName, TClass>(WriteTable<TWriter, 
         _all ??= table.Many<TClass>();
         return _all((TClass)value, writer);
     }
+
+    public override Task<long> AllAsync(object value, TWriter writer, Func<TWriter, CancellationToken, ValueTask> written, CancellationToken cancellationToken)
+        => table.Target.WriteManyAsync((TClass)value, writer, written, cancellationToken);
+
+    public override IReadOnlyList<string>? RowNamesOfMany(object value) => table.Target.RowNamesOfMany((TClass)value);
 
     public override Action<object, TWriter, int> For(object sample)
     {

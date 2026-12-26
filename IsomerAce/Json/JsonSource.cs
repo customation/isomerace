@@ -25,9 +25,10 @@ namespace IsomerAce.Json;
 /// </para>
 /// <para>
 /// Numbers are read as the type the member has, from a JSON number only. An
-/// enum is its number, or its name in any case. A <c>Dictionary&lt;string, V&gt;</c>
+/// enum is its number, or its name in any case. A <c>Dictionary&lt;K, V&gt;</c>
 /// (also as <c>IDictionary</c> or <c>IReadOnlyDictionary</c>) is read from a
-/// JSON object, each property an entry. A <see cref="JsonElement"/> or
+/// JSON object, each property an entry, where its keys are strings or have a text (a number, a date, an enum), and
+/// else from a JSON array of objects with a key and a value. A <see cref="JsonElement"/> or
 /// <see cref="object"/> member, and a collection of them, gets elements that
 /// stay usable after the document they came from is gone.
 /// </para>
@@ -69,13 +70,20 @@ public sealed class JsonSource : Source<JsonElement>
     /// <summary>Reads each member from the property of its own name, else from the one the policy gives.</summary>
     /// <param name="naming">How a member's name is changed to the form the JSON has; null to read the member's own name only.</param>
     public JsonSource(JsonNamingPolicy? naming)
+        : this(naming, derivedTexts: true)
+    {
+    }
+
+    /// <param name="naming">As that of the other constructor.</param>
+    /// <param name="derivedTexts">Whether a class derived from a type that is its text is read from a JSON string.</param>
+    private JsonSource(JsonNamingPolicy? naming, bool derivedTexts)
     {
         _naming = naming;
 
         Convert<JsonElement, bool>(static element => element.GetBoolean());
         Convert<JsonElement, int>(static element => element.GetInt32());
         Convert<JsonElement, long>(static element => element.GetInt64());
-        Convert<JsonElement, double>(static element => element.GetDouble());
+        Convert<JsonElement, double>(JsonReads.Double);
         Convert<JsonElement, decimal>(static element => element.GetDecimal());
         Convert<JsonElement, uint>(static element => element.GetUInt32());
         Convert<JsonElement, ulong>(static element => element.GetUInt64());
@@ -83,7 +91,7 @@ public sealed class JsonSource : Source<JsonElement>
         Convert<JsonElement, ushort>(static element => element.GetUInt16());
         Convert<JsonElement, byte>(static element => element.GetByte());
         Convert<JsonElement, sbyte>(static element => element.GetSByte());
-        Convert<JsonElement, float>(static element => element.GetSingle());
+        Convert<JsonElement, float>(JsonReads.Single);
         Convert<JsonElement, string>(static element => element.GetString()!);
         Convert<JsonElement, char>(JsonReads.Character);
         Convert<JsonElement, Guid>(static element => element.GetGuid());
@@ -91,8 +99,6 @@ public sealed class JsonSource : Source<JsonElement>
         Convert<JsonElement, DateTimeOffset>(static element => element.GetDateTimeOffset());
         Convert<JsonElement, TimeSpan>(JsonReads.Duration);
         Convert<JsonElement, byte[]>(static element => element.GetBytesFromBase64());
-        Convert<JsonElement, Uri>(JsonReads.Address);
-        Convert<JsonElement, Version>(JsonReads.Release);
 #if NET
         Convert<JsonElement, DateOnly>(JsonReads.Date);
         Convert<JsonElement, TimeOnly>(JsonReads.Time);
@@ -105,7 +111,8 @@ public sealed class JsonSource : Source<JsonElement>
         // An array is the sequence of its elements and an object the sequence of its entries, which the engine builds collections and dictionaries from.
         Convert<JsonElement, JsonArrayItems>(static element => new JsonArrayItems(element));
         Convert<JsonElement, JsonObjectEntries>(static element => new JsonObjectEntries(element));
-        Convert<JsonElement>(JsonShapes.For);
+        Convert<JsonElement>(wanted => !TextTypes.IsDerived(wanted) ? JsonShapes.For(wanted) : derivedTexts ? Derived(wanted) : null);
+        Convert<JsonElement>(Entries);
     }
 
     /// <summary>The source with the default naming: members under their own name, else in camel case.</summary>
@@ -123,6 +130,109 @@ public sealed class JsonSource : Source<JsonElement>
         JsonKeys keys = new(names, _naming);
 
         return Try<JsonKeys, JsonElement>(Property, keys, $"Property '{keys.Display}'");
+    }
+
+    /// <summary>What reads a class derived from a type that is its text: from a string its text, from an object the values its constructor takes. Null where it is not read from text.</summary>
+    private Delegate? Derived(Type wanted)
+        => JsonShapes.For(wanted) is { } read
+            ? (Delegate)typeof(JsonSource).GetMethod(nameof(DerivedOf), BindingFlags.NonPublic | BindingFlags.Instance)!.MakeGenericMethod(wanted).Invoke(this, [read])!
+            : null;
+
+    private Func<JsonElement, T> DerivedOf<T>(Func<JsonElement, T> read)
+    {
+        Func<JsonElement, T>? build = null;
+
+        return element => element.ValueKind == JsonValueKind.Object
+            ? (build ??= new JsonSource(_naming, derivedTexts: false).For<T>())(element)
+            : read(element);
+    }
+
+    /// <summary>
+    /// The conversion of an element to the entries of a dictionary with keys that are no strings, which the engine asks for
+    /// as a sequence of pairs; null for any other type.
+    /// </summary>
+    private Delegate? Entries(Type wanted)
+        => wanted.IsGenericType && wanted.GetGenericTypeDefinition() == typeof(IEnumerable<>)
+            && wanted.GenericTypeArguments[0] is { IsGenericType: true } entry && entry.GetGenericTypeDefinition() == typeof(KeyValuePair<,>)
+            && entry.GenericTypeArguments is [{ } key, { } value] && value == typeof(JsonElement) && key != typeof(string)
+            ? (Delegate)typeof(JsonSource).GetMethod(nameof(EntriesOf), BindingFlags.NonPublic | BindingFlags.Instance)!.MakeGenericMethod(key).Invoke(this, null)!
+            : null;
+
+    private Func<JsonElement, IEnumerable<KeyValuePair<TKey, JsonElement>>> EntriesOf<TKey>()
+    {
+        JsonKeys key = new([nameof(KeyValuePair<int, int>.Key)], _naming);
+        JsonKeys value = new([nameof(KeyValuePair<int, int>.Value)], _naming);
+
+        // The method for a key is made when an array has one: a key can be of the type that is being compiled.
+        return element => element.ValueKind switch
+        {
+            JsonValueKind.Object when KeyTexts.Has(typeof(TKey)) => Properties(element),
+            JsonValueKind.Array => Pairs(element),
+            _ => throw new InvalidOperationException(
+                (KeyTexts.Has(typeof(TKey)) ? "A JSON object, or a JSON array of keys and values, is wanted" : "A JSON array of keys and values is wanted")
+                + $", and this is a JSON {JsonReads.KindName(element.ValueKind)}."),
+        };
+
+        IEnumerable<KeyValuePair<TKey, JsonElement>> Properties(JsonElement element)
+        {
+            Func<JsonElement, TKey>? read = JsonTexts.IsCallers(typeof(TKey)) ? For<TKey>() : null;
+
+            foreach (JsonProperty property in element.EnumerateObject())
+            {
+                yield return new(read == null ? KeyTexts.Read<TKey>(property.Name) : NamedKey(read, property.Name), property.Value);
+            }
+        }
+
+        IEnumerable<KeyValuePair<TKey, JsonElement>> Pairs(JsonElement element)
+        {
+            Func<JsonElement, TKey>? read = null;
+
+            foreach (JsonElement pair in element.EnumerateArray())
+            {
+                if (pair.ValueKind != JsonValueKind.Object || !Property(pair, key, out JsonElement held))
+                {
+                    throw new KeyException($"An entry is a JSON object with a '{key.Display}', and this is {(pair.ValueKind == JsonValueKind.Object ? "one without" : $"a JSON {JsonReads.KindName(pair.ValueKind)}")}.");
+                }
+
+                yield return new(KeyOf(read ??= For<TKey>(), held), Property(pair, value, out JsonElement found) ? found : Null);
+            }
+        }
+    }
+
+    /// <summary>A key that is a property name, read as a JSON string with that text is: by the caller's own conversion.</summary>
+    private static TKey NamedKey<TKey>(Func<JsonElement, TKey> read, string name)
+    {
+        using JsonDocument text = JsonDocument.Parse($"\"{JsonEncodedText.Encode(name)}\"");
+
+        try
+        {
+            return read(text.RootElement);
+        }
+        catch (Exception error)
+        {
+            throw new KeyException($"The key '{name}' could not be read as {typeof(TKey).Name}: {error.Message}", error);
+        }
+    }
+
+    private static TKey KeyOf<TKey>(Func<JsonElement, TKey> read, JsonElement held)
+    {
+        try
+        {
+            return read(held);
+        }
+        catch (Exception error) when (error is DataException or FormatException or InvalidOperationException or OverflowException)
+        {
+            throw new KeyException($"A key could not be read: {error.Message}", error);
+        }
+    }
+
+    /// <summary>What stands for the value of an entry that has none.</summary>
+    private static readonly JsonElement Null = NullElement();
+
+    private static JsonElement NullElement()
+    {
+        using JsonDocument document = JsonDocument.Parse("null");
+        return document.RootElement.Clone();
     }
 
     /// <summary>A JSON null item.</summary>

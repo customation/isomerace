@@ -153,7 +153,7 @@ output:
 |---|---|
 | `Mapper.Write(item, output)` | One item: an object, a dictionary, a single value, a sequence as a collection, a row, a source's item. |
 | `Mapper.WriteAll(items, output)` | Every item of a list, a table, a reader or a sequence, as a collection without a name. |
-| `Mapper.WriteAllAsync(items, output, cancellationToken)` | The same for a `DbDataReader` and an `IAsyncEnumerable<T>`, reading without blocking. |
+| `Mapper.WriteAllAsync(items, output, cancellationToken)` | The same, reading a `DbDataReader` and an `IAsyncEnumerable<T>` without blocking, and sending on between items. |
 
 `target.To(writer)` gives the output for a writer that you own: it is left as
 it is, and the call gives back the number of items written. The library's JSON
@@ -280,7 +280,10 @@ is an `int` that may be missing.
    table of keys the target keeps (one for the types it writes, one for each
    source of your own that is not registered, one for each shape of rows or
    reader); a key that comes after that is named again for each write. Each
-   value is written by these rules for the dictionary's value type.
+   value is written by these rules for the dictionary's value type. A dictionary
+   with other keys is a sequence of `KeyValuePair<TKey, TValue>` (rule 6), each an
+   object of a `Key` and a `Value`; the JSON target alone writes keys that have a
+   text [as names](json.md#dictionaries).
 6. **A sequence** is a collection: an array (also `byte[]`), a list, a set,
    anything that is an `IEnumerable<T>` but not a `string`. Each element is
    written by these rules, as an element. A sequence that does not say what it
@@ -300,7 +303,16 @@ is an `int` that may be missing.
 
    Failing that, a put for `object` gets the value boxed. Failing that, the
    method cannot be made.
-8. **Anything else is an object** with values of its own: a class or struct
+8. **A value that is one value although it has properties** is written by the
+   first put that takes it without loss, or is for `string`, which is given its
+   text; failing that, by the put for `object`. That is a `Uri` (its text is
+   the one it was made from), a `Version`, an `IPAddress`, a `Rune`, a class
+   derived from one of them (but a class derived from `Uri` with a public parameterless
+   constructor is an object), a `BigInteger`, `Half`, `Int128` or `UInt128`, and
+   what is no object of members to write: a `Type`, a `CultureInfo`, a
+   `MemberInfo`, an `Assembly`, a delegate. A target with none of these puts
+   goes on to rule 9.
+9. **Anything else is an object** with values of its own: a class or struct
    with readable properties and public fields, a record, or an item of a
    registered source. Its values are written by a method of the target's own for
    that type.
@@ -509,6 +521,10 @@ the same message.
 
 ## A CSV target
 
+To write a CSV file, hand `Csv.ToText()`, `Csv.ToUtf8()`, `Csv.To(stream)` or
+`Csv.ToFile(path)` to `Mapper`: see [writing a CSV file](csv.md#writing-a-csv-file).
+This one shows how a target of your own is made.
+
 A line of a CSV file is a writer of its own: the fields are collected, and
 `Item`'s end writes them out. There is no `Nested` and no `Collection`.
 
@@ -575,6 +591,11 @@ values is named with the member's name in front of its own: `Address.City` is
 - A struct that may be missing (an `Address?` that is a struct) is flattened
   like the struct. When it has no value, each of its values is missing.
 - Flattening goes at most four objects deep. A fifth is left out.
+- A target can be given one name twice: a flattened name can be one that another
+  member has too (`Address.City` beside a member `AddressCity`). The puts are
+  called for both, in the order of the members, so a target that keeps its values
+  by name keeps the last. Give one of them another name with `NameOf`, or leave
+  one out with `Includes`.
 - A flattened object that is null gives each of its values as missing, so
   `PutNull` runs for each one and a CSV line keeps its columns.
 - A registered source's item type, a dictionary, and a collection are never
@@ -733,7 +754,8 @@ Mapper.WriteAll(reader, json.To(writer));
   written by the next call, after `NextResult()`; each may have its own shape.
 - **A `DataRow`** is one item. **A `DataTable`** and **a `DataRowCollection`**
   are many: `Mapper.WriteAll(table, output)`. A table with no rows is an empty
-  collection.
+  collection. **A `DataView`** is the rows it shows, in its order, and **a
+  `DataRowView`** is its row, with the values the view shows.
 - **A list or array of rows or records**, and any `IEnumerable<T>` of them, is
   many items. Rows of different tables may be mixed in one list; each is
   written as its table is.
@@ -904,8 +926,8 @@ string awaited = await Mapper.WriteAllAsync(reader, output, cancellationToken);
   calls `Written(writer, cancellationToken)` after each item, so that an output
   that sends on what it holds (the JSON stream output does, at about 16 KB) can
   keep memory flat. The default does nothing. The elements of a list, an array
-  or another sequence in memory get the same call after each; a table or the
-  items of a source are written as `WriteTo` writes them.
+  or another sequence in memory, the rows of a table and the items of a source
+  get the same call after each.
 - **A failure** leaves the writer to the output: clear it away in `Write`
   before the exception goes on.
 
@@ -1031,16 +1053,13 @@ source without `Names`, a table, which is many items).
 - **A source without `Names`** cannot be written. A `Source<string>` that is
   not registered reads each item through its source, never as the text it is;
   its values, which are text too, are single values like any other.
-- **Types of the framework that are not single values** are objects: `Type`,
-  `CultureInfo`, `Uri`, and anything else with readable properties that is not
-  a number, text, date, `Guid` or the like. They are written as objects of
-  their properties, so a `Type` or `CultureInfo` member fails: its properties
-  lead back to it (the message about a cycle, or that of a writer whose own
-  limit on depth is reached first) or raise an error of their own. A relative
-  `Uri` fails because it has no `AbsolutePath`. Register a conversion to text
-  for the type (`Mapper.AddConversion`, rule 3) where such a member is wanted.
-- **No async form** in `Target` itself: `Mapper.WriteAllAsync` is asynchronous
-  for a reader or an async sequence where the output is (`Json.To(stream)` is),
-  and no writer of CSV of the library's own: a target of your own writes it.
+- **A type that is one value although it has properties** (a `Uri`, a `Type`, a
+  `CultureInfo`; rule 8) is written as the object of its properties by a target
+  that has no put for it, for `string` or for `object`. The properties of a
+  `Type` and of a `CultureInfo` lead back to it, so that write fails.
+- **No async form** in `Target` itself: `Mapper.WriteAllAsync` reads a
+  reader or an async sequence without blocking, and sends any items on without
+  blocking where the output does (`Json.To(stream)`,
+  `Csv.To(stream)` and `Csv.ToFile(path)` are).
 
 [Back to the README](../README.md)

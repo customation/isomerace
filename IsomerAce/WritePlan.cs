@@ -21,7 +21,16 @@ internal sealed record CallHow(ReadPlan Read, WriterMethod Method) : WriteHow;
 
 /// <summary>An object with no scope of its own: its values are written in its place.</summary>
 /// <param name="Values">The values inside the object, named with the object's name in front.</param>
-internal sealed record FlatHow(WriteValue[] Values) : WriteHow;
+internal sealed record FlatHow(WriteValue[] Values) : WriteHow
+{
+    /// <summary>The values that are written, also those of the objects inside the object.</summary>
+    public IEnumerable<WriteValue> Leaves => Values.SelectMany(value => value.How switch
+    {
+        FlatHow flat => flat.Leaves,
+        LeftOutHow => [],
+        _ => [value],
+    });
+}
 
 /// <summary>A value the target has no way to write.</summary>
 /// <param name="Label">What <see cref="Target{TWriter, TName}.Unwritten{TSource}()"/> says of it.</param>
@@ -59,6 +68,12 @@ internal abstract record WritePlan(Type Type, bool Named, MapSource Source)
     /// <summary>The names of the values written at the top level, as the source has them.</summary>
     public virtual IReadOnlyList<string> Names => [];
 
+    /// <summary>
+    /// The names every row of the item has where the plan alone says them: those of an object, or of the
+    /// objects of a sequence. Null where only an item does (a dictionary, an element declared as an object).
+    /// </summary>
+    public virtual IReadOnlyList<string>? RowNames => null;
+
     /// <summary>What is left out, as the type and member, or the name of a column.</summary>
     public virtual IReadOnlyList<string> Unwritten => [];
 }
@@ -84,14 +99,18 @@ internal sealed record ObjectWrite(Type Type, bool Named, MapSource Source, Writ
     /// <summary>What is written for a member, a flattened member or a column that is missing or null; null for nothing.</summary>
     public Delegate? NullMember { get; init; }
 
-    public override IReadOnlyList<string> Names => [.. Values.SelectMany(Written)];
+    private IReadOnlyList<string>? _names;
+
+    public override IReadOnlyList<string> Names => _names ??= [.. Values.SelectMany(Written)];
+
+    public override IReadOnlyList<string> RowNames => Names;
 
     public override IReadOnlyList<string> Unwritten => [.. Values.SelectMany(LeftOut)];
 
     private static IEnumerable<string> Written(WriteValue value)
         => value.How switch
         {
-            FlatHow flat => flat.Values.SelectMany(Written),
+            FlatHow flat => flat.Leaves.Select(leaf => leaf.Text),
             LeftOutHow => [],
             _ => [value.Text],
         };
@@ -114,18 +133,24 @@ internal sealed record ObjectWrite(Type Type, bool Named, MapSource Source, Writ
 internal sealed record CollectionWrite(Type Type, bool Named, MapSource Source, Type Element, WriterMethod ElementMethod)
     : WritePlan(Type, Named, Source)
 {
+    public override IReadOnlyList<string>? RowNames => ElementMethod.Plan?.RowNames;
+
     public override IReadOnlyList<string> Unwritten => WriterMethod.LeftOut(ElementMethod);
 }
 
-/// <summary>A dictionary with string keys: its entries, each written under its key.</summary>
+/// <summary>A dictionary with string keys, or keys that have a text: its entries, each written under its key.</summary>
 /// <param name="Type">The type of the dictionary.</param>
 /// <param name="Named">Whether it is written under a name.</param>
 /// <param name="Source">The source, which here has no values of its own.</param>
+/// <param name="Key">The type of a key.</param>
 /// <param name="Value">The type of a value.</param>
 /// <param name="ValueMethod">The method that writes one value under a name.</param>
-internal sealed record DictionaryWrite(Type Type, bool Named, MapSource Source, Type Value, WriterMethod ValueMethod)
+internal sealed record DictionaryWrite(Type Type, bool Named, MapSource Source, Type Key, Type Value, WriterMethod ValueMethod)
     : WritePlan(Type, Named, Source)
 {
+    /// <summary>Whether the text of a key is what a conversion of the caller's gives.</summary>
+    public bool IsConverted { get; init; }
+
     public override IReadOnlyList<string> Unwritten => WriterMethod.LeftOut(ValueMethod);
 }
 
@@ -184,6 +209,9 @@ internal sealed class WriterMethod<TDelegate> : WriterMethod where TDelegate : D
 
     public override void Set(Delegate method) => Method = (TDelegate)method;
 }
+
+/// <summary>The method that writes the items of a source that is not registered, and what it writes.</summary>
+internal sealed record SourceWrite<TItem, TWriter>(WriteStart<TItem, TWriter> Start, WritePlan Plan);
 
 /// <summary>
 /// A method that writes an item at a depth, and the form of it that a caller outside the compiled methods is

@@ -102,6 +102,13 @@ internal abstract class SourceKind
     public virtual Func<TSource, TWriter, long>? WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table) => null;
 
     /// <summary>
+    /// As <see cref="WriteMany"/>, with a call of the output's <c>Written</c> after each item, so that what is
+    /// written can be sent on between them; a source that can be read without blocking is. Null for a source
+    /// that is one item.
+    /// </summary>
+    public virtual WriteAwaited<TSource, TWriter>? WriteManyAsync<TSource, TWriter, TName>(WriteTable<TWriter, TName> table) => null;
+
+    /// <summary>
     /// The method that writes sources of the shape <paramref name="sample"/> has, to look up once, with
     /// the form of it that starts a write.
     /// </summary>
@@ -115,9 +122,20 @@ internal abstract class SourceKind
     public virtual Action<TSource, TWriter, int>? WriteSession<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
         => WriteOne<TSource, TWriter, TName>(table);
 
+    /// <summary>Whether <paramref name="source"/> says what it holds, which rows without a table do not.</summary>
+    public virtual bool HasShape(object source) => true;
+
     /// <summary>What is written for the shape <paramref name="sample"/> has: for a source that holds many, for each of its items.</summary>
     public abstract WritePlan WritePlanFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample);
 }
+
+/// <summary>Writes every item a source holds, as a collection without a name, and gives how many there were.</summary>
+/// <param name="items">The source.</param>
+/// <param name="writer">What is written to.</param>
+/// <param name="written">Called after each item: the output sends on what the writer holds.</param>
+/// <param name="cancellationToken">Stops the writing between items.</param>
+internal delegate Task<long> WriteAwaited<in TSource, TWriter>(
+    TSource items, TWriter writer, Func<TWriter, CancellationToken, ValueTask> written, CancellationToken cancellationToken);
 
 /// <summary>The source kinds there are. Filled when the library loads.</summary>
 internal static class SourceKinds

@@ -154,6 +154,59 @@ internal sealed class RowWriters<TWriter, TName>(WriteTable<TWriter, TName> tabl
         return WriteAll(rows[0].Table, writer);
     }
 
+    /// <summary>As <see cref="WriteAll(DbDataReader, TWriter)"/>, reading without blocking, with <paramref name="written"/> after each row.</summary>
+    public async Task<long> WriteAllAsync(DbDataReader reader, TWriter writer, Func<TWriter, CancellationToken, ValueTask> written,
+        CancellationToken cancellationToken)
+    {
+        Entry<DbDataReader> entry = Find(reader);
+        table.BeginItems(writer);
+        long count = 0;
+
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            entry.Write(reader, writer, 0);
+            count++;
+            await written(writer, cancellationToken).ConfigureAwait(false);
+        }
+
+        table.EndItems(writer);
+        return count;
+    }
+
+    /// <summary>
+    /// As <see cref="WriteAll(IDataReader, TWriter)"/>, with <paramref name="written"/> after each row: a
+    /// <see cref="DbDataReader"/> is read without blocking, and any other as it can be.
+    /// </summary>
+    public Task<long> WriteAllAsync(IDataReader reader, TWriter writer, Func<TWriter, CancellationToken, ValueTask> written,
+        CancellationToken cancellationToken)
+        => reader is DbDataReader dbReader
+            ? WriteAllAsync(dbReader, writer, written, cancellationToken)
+            : table.Target.WriteItemsAsync(Streams.Async(Rows(reader), cancellationToken), writer, FindRecord(reader).Write, written, cancellationToken);
+
+    /// <summary>The reader itself, on each of its remaining rows.</summary>
+    private static IEnumerable<IDataRecord> Rows(IDataReader reader)
+    {
+        while (reader.Read())
+        {
+            yield return reader;
+        }
+    }
+
+    /// <summary>As <see cref="WriteAll(DataTable, TWriter)"/>, with <paramref name="written"/> after each row.</summary>
+    public Task<long> WriteAllAsync(DataTable source, TWriter writer, Func<TWriter, CancellationToken, ValueTask> written,
+        CancellationToken cancellationToken)
+        => WriteAllAsync(source.Rows, writer, Find(source).Write, written, cancellationToken);
+
+    /// <summary>As <see cref="WriteAll(DataRowCollection, TWriter)"/>, with <paramref name="written"/> after each row.</summary>
+    public Task<long> WriteAllAsync(DataRowCollection rows, TWriter writer, Func<TWriter, CancellationToken, ValueTask> written,
+        CancellationToken cancellationToken)
+        => WriteAllAsync(rows, writer, rows.Count == 0 ? null : Find(rows[0].Table).Write, written, cancellationToken);
+
+    private Task<long> WriteAllAsync(DataRowCollection rows, TWriter writer, Action<DataRow, TWriter, int>? write,
+        Func<TWriter, CancellationToken, ValueTask> written, CancellationToken cancellationToken)
+        => table.Target.WriteItemsAsync(Streams.Async(rows.Cast<DataRow>(), cancellationToken), writer, write, written, cancellationToken);
+
     /// <summary>
     /// The method that writes rows, remembering the table of the last one: rows
     /// in a sequence mostly come from one table.

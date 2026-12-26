@@ -49,6 +49,7 @@ internal static class Conversions
     public static void Add<TFrom, TTo>(Func<TFrom, TTo> convert)
     {
         CustomConversion<TFrom, TTo>.Function = convert;
+        TextTypes.Note(typeof(TFrom), typeof(TTo));
         Custom[(typeof(TFrom), typeof(TTo))] = typeof(CustomConversion<TFrom, TTo>).GetMethod(nameof(CustomConversion<TFrom, TTo>.Convert))!;
     }
 
@@ -59,6 +60,7 @@ internal static class Conversions
     public static void Add<TFrom, TContext, TTo>(Func<TFrom, TContext, TTo> convert)
     {
         CustomConversion<TFrom, TContext, TTo>.Function = convert;
+        TextTypes.Note(typeof(TFrom), typeof(TTo));
         Custom[(typeof(TFrom), typeof(TTo))] = typeof(CustomConversion<TFrom, TContext, TTo>).GetMethod(nameof(CustomConversion<TFrom, TContext, TTo>.Convert))!;
     }
 
@@ -118,6 +120,11 @@ internal static class Conversions
             return method;
         }
 
+        if (from == typeof(string) && TextTypes.Reader(to) is { } reader)
+        {
+            return reader;
+        }
+
         if (from == typeof(string) && IsParsable(to))
         {
             return ParseMethod.MakeGenericMethod(to);
@@ -139,6 +146,55 @@ internal static class Conversions
         => value is TTarget typed ? typed
             : RuntimeMaps<TTarget>.For(value.GetType()) is { } map ? map(value)
             : (TTarget)Change(value, typeof(TTarget));
+
+    /// <summary>As <see cref="Unbox"/>, for a value with the name of what a constructor of the type takes on its own.</summary>
+    public static TTarget UnboxNamed<TTarget>(object value)
+    {
+        Type type = Nullable.GetUnderlyingType(typeof(TTarget)) ?? typeof(TTarget);
+        Type from = value.GetType();
+
+        if (value is TTarget || HasCustom(from, type))
+        {
+            return Unbox<TTarget>(value);
+        }
+
+        if (from == typeof(string))
+        {
+            return TextTypes.NumberReader(type) is { } reader ? (TTarget)Invoke(() => reader.Invoke(null, [value])!) : Unbox<TTarget>(value);
+        }
+
+        return type.GetConstructor([from]) is { } constructor ? (TTarget)Invoke(() => constructor.Invoke([value])) : Unbox<TTarget>(value);
+    }
+
+    /// <summary>
+    /// Whether <see cref="Unbox"/> has a conversion for the class of <paramref name="value"/>. One that has can fail for the
+    /// value all the same.
+    /// </summary>
+    public static bool Fits<TTarget>(object value)
+    {
+        Type type = Nullable.GetUnderlyingType(typeof(TTarget)) ?? typeof(TTarget);
+        Type from = value.GetType();
+
+        return value is TTarget
+            || (type.IsEnum && from == Enum.GetUnderlyingType(type))
+            || RuntimeMaps<TTarget>.For(from) != null
+            || Find(from, type) != null
+            || (value is IConvertible && !from.IsEnum && from.Assembly != typeof(object).Assembly && Type.GetTypeCode(type) != TypeCode.Object);
+    }
+
+    /// <summary>What a call by reflection gives, with the exception it throws as it was thrown.</summary>
+    private static object Invoke(Func<object> call)
+    {
+        try
+        {
+            return call();
+        }
+        catch (TargetInvocationException exception) when (exception.InnerException != null)
+        {
+            ExceptionDispatchInfo.Capture(exception.InnerException).Throw();
+            throw;
+        }
+    }
 
     /// <summary>
     /// For a target that is a collection or an object: the mapping from each
@@ -185,16 +241,19 @@ internal static class Conversions
 
         if (Find(from, type) is MethodInfo conversion)
         {
-            try
-            {
-                object converted = conversion.Invoke(null, [value])!;
-                return type.IsEnum ? Enum.ToObject(type, converted) : converted;
-            }
-            catch (TargetInvocationException exception) when (exception.InnerException != null)
-            {
-                ExceptionDispatchInfo.Capture(exception.InnerException).Throw();
-                throw;
-            }
+            object converted = Invoke(() => conversion.Invoke(null, [value])!);
+            return type.IsEnum ? Enum.ToObject(type, converted) : converted;
+        }
+
+        // An array that is no sequence says so where a sequence is wanted, as it does for a member that is declared as one.
+        if (CollectionMaps.ElementType(type) != null && Routes.NoSequence(from) is { } refusal)
+        {
+            throw refusal;
+        }
+
+        if (from == typeof(string) && TextTypes.LacksReader(type))
+        {
+            throw new InvalidCastException(TextTypes.Advice(type));
         }
 
         return Convert.ChangeType(value, type, CultureInfo.InvariantCulture);
@@ -242,8 +301,43 @@ internal static class Conversions
     public static TEnum ParseEnum<TEnum>(string name) where TEnum : struct, Enum
         => Enum.Parse<TEnum>(name, ignoreCase: true);
 
-    public static string EnumName<TEnum>(TEnum value) where TEnum : struct, Enum
-        => value.ToString();
+    /// <summary>The name of an enum's value: the names of flags with a comma between them, the number of a value without a name.</summary>
+    public static string EnumName<TEnum>(TEnum value) where TEnum : struct, Enum => EnumNames<TEnum>.Of(value);
+
+    /// <summary>The names of an enum's values that have been asked for: the framework makes an object, and often the text, each time.</summary>
+    private static class EnumNames<TEnum> where TEnum : struct, Enum
+    {
+        /// <summary>The most names that are kept: numbers without a name, and flags, can be as many as the data has.</summary>
+        private const int MaxNames = 1024;
+
+        private static readonly ConcurrentDictionary<TEnum, string> Known = new();
+        private static int s_count;
+
+        public static string Of(TEnum value)
+        {
+            if (Known.TryGetValue(value, out string? name))
+            {
+                return name;
+            }
+
+            name = value.ToString();
+
+            // The framework writes the number of a value without a name in the culture of the thread, and what is kept is for every thread.
+            if (Convert.ChangeType(value, typeof(TEnum).GetEnumUnderlyingType(), CultureInfo.InvariantCulture) is IFormattable number
+                && name == number.ToString(null, CultureInfo.CurrentCulture))
+            {
+                name = number.ToString(null, CultureInfo.InvariantCulture);
+            }
+
+            // Threads that add at the same time can go past the limit by as many as they are.
+            if (Volatile.Read(ref s_count) < MaxNames && Known.TryAdd(value, name))
+            {
+                Interlocked.Increment(ref s_count);
+            }
+
+            return name;
+        }
+    }
 
     /// <summary>
     /// A value as text, in the invariant culture. Dates and times are written
@@ -289,8 +383,37 @@ internal static class Conversions
 #endif
 
         return value is IFormattable formattable
-            ? formattable.ToString(null, CultureInfo.InvariantCulture)
+            ? formattable.ToString(TextFormat<T>.Value, CultureInfo.InvariantCulture)
             : value.ToString()!;
+    }
+
+    /// <summary>The format a type that has no case of its own in <see cref="ToText"/> is written in; null for the type's default.</summary>
+    internal static class TextFormat<T>
+    {
+#if NETSTANDARD2_0
+        // This build has no DateOnly and TimeOnly, but the runtime it is loaded in can have them: they are known by name.
+        public static readonly string? Value = typeof(T).FullName switch
+        {
+            "System.DateOnly" => Taken("yyyy-MM-dd"),
+            "System.TimeOnly" => Taken("HH:mm:ss.FFFFFFF"),
+            _ => null,
+        };
+
+        /// <summary>The format, or null where the type does not take it: one of the caller's own can have the name.</summary>
+        private static string? Taken(string format)
+        {
+            try
+            {
+                return default(T) is IFormattable value && value.ToString(format, CultureInfo.InvariantCulture) is not null ? format : null;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+#else
+        public static readonly string? Value = null;
+#endif
     }
 
     public static Guid GuidFromBytes(byte[] bytes) => new(bytes);

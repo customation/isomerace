@@ -1,12 +1,13 @@
 namespace IsomerAce.Data;
 
 /// <summary>
-/// Reads the common ISO 8601 forms of a date and time straight from UTF-8
-/// bytes: <c>yyyy-MM-dd</c>, then optionally <c>T</c> or a space and
+/// Reads and writes the common ISO 8601 forms of a date and time straight from
+/// and to UTF-8 bytes: <c>yyyy-MM-dd</c>, then optionally <c>T</c> or a space and
 /// <c>HH:mm</c>, optionally <c>:ss</c>, optionally a fraction of one to seven
 /// digits, optionally <c>Z</c> or an offset <c>±HH:mm</c>. It is what files
 /// mostly hold, and reading it takes a fraction of the time the general
-/// parsers take. Whatever it does not take is left to those.
+/// parsers take. Whatever it does not take is left to those. What it writes has
+/// a <c>T</c>, the seconds, and the fraction as far as it is not zero.
 /// </summary>
 internal static class IsoDate
 {
@@ -116,6 +117,111 @@ internal static class IsoDate
         ticks = new DateTime(year, month, day, hour, minute, second).Ticks + fraction;
         return true;
     }
+
+    /// <summary>Writes the date alone.</summary>
+    /// <returns>How many bytes were written.</returns>
+    public static int WriteDate(Span<byte> target, int year, int month, int day)
+    {
+        // The last index first, so that the length is checked once.
+        target[9] = Digit(day % 10);
+        WriteTwo(target, 0, year / 100);
+        WriteTwo(target, 2, year % 100);
+        target[4] = (byte)'-';
+        WriteTwo(target, 5, month);
+        target[7] = (byte)'-';
+        target[8] = Digit(day / 10);
+        return 10;
+    }
+
+    /// <summary>Writes a time of day, given in ticks.</summary>
+    /// <returns>How many bytes were written.</returns>
+    public static int WriteTime(Span<byte> target, long ticks)
+    {
+        int seconds = (int)(ticks / TimeSpan.TicksPerSecond);
+        int fraction = (int)(ticks % TimeSpan.TicksPerSecond);
+        int minutes = seconds / 60;
+
+        WriteTwo(target, 0, minutes / 60);
+        target[2] = (byte)':';
+        WriteTwo(target, 3, minutes % 60);
+        target[5] = (byte)':';
+        WriteTwo(target, 6, seconds % 60);
+
+        if (fraction == 0)
+        {
+            return 8;
+        }
+
+        target[8] = (byte)'.';
+        int digits = 7;
+
+        for (; fraction % 10 == 0; fraction /= 10)
+        {
+            digits--;
+        }
+
+        for (int i = 8 + digits; i > 8; i--)
+        {
+            target[i] = Digit(fraction % 10);
+            fraction /= 10;
+        }
+
+        return 9 + digits;
+    }
+
+    /// <summary>Writes a date and time: with a <c>Z</c> where it is UTC, its offset where it is local time, and nothing after it where it is neither.</summary>
+    /// <returns>How many bytes were written.</returns>
+    public static int Write(Span<byte> target, DateTime value)
+    {
+        int length = WriteClock(target, value);
+
+        switch (value.Kind)
+        {
+            case DateTimeKind.Utc:
+                target[length] = (byte)'Z';
+                return length + 1;
+
+            case DateTimeKind.Local:
+                return length + WriteOffset(target[length..], TimeZoneInfo.Local.GetUtcOffset(value));
+
+            default:
+                return length;
+        }
+    }
+
+    /// <summary>Writes a date and time with its offset.</summary>
+    /// <returns>How many bytes were written.</returns>
+    public static int Write(Span<byte> target, DateTimeOffset value)
+    {
+        int length = WriteClock(target, value.DateTime);
+        return length + WriteOffset(target[length..], value.Offset);
+    }
+
+    private static int WriteClock(Span<byte> target, DateTime value)
+    {
+        int length = WriteDate(target, value.Year, value.Month, value.Day);
+        target[length++] = (byte)'T';
+        return length + WriteTime(target[length..], value.TimeOfDay.Ticks);
+    }
+
+    private static int WriteOffset(Span<byte> target, TimeSpan offset)
+    {
+        int minutes = (int)(offset.Ticks / TimeSpan.TicksPerMinute);
+        target[0] = minutes < 0 ? (byte)'-' : (byte)'+';
+        minutes = Math.Abs(minutes);
+        WriteTwo(target, 1, minutes / 60);
+        target[3] = (byte)':';
+        WriteTwo(target, 4, minutes % 60);
+        return 6;
+    }
+
+    private static void WriteTwo(Span<byte> target, int index, int value)
+    {
+        target[index + 1] = Digit(value % 10);
+        target[index] = Digit(value / 10);
+    }
+
+    private static byte Digit(int value) => (byte)('0' + value);
 
     /// <summary>The two digits at <paramref name="index"/> as a number.</summary>
     private static bool Two(ReadOnlySpan<byte> text, int index, out int value)

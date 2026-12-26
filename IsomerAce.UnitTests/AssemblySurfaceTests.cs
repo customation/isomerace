@@ -3,8 +3,8 @@ using System.Reflection;
 namespace IsomerAce.UnitTests;
 
 /// <summary>
-/// What the library's assembly shows: no type is public inside a type that is not, and the limit on how deep a
-/// target writes is an argument of two constructors and nothing else.
+/// What the library's assembly shows: no type is public inside a type that is not, writing CSV is five members of
+/// one class, and the limit on how deep a target writes is an argument of two constructors and nothing else.
 /// </summary>
 public sealed class AssemblySurfaceTests
 {
@@ -22,6 +22,40 @@ public sealed class AssemblySurfaceTests
             .Select(type => type.FullName!);
 
         Assert.Empty(hidden);
+    }
+
+    [Fact]
+    public void WritingCsvIsFiveMembersOfCsvAndNoTypeOfItsOwn()
+    {
+        string[] members = [.. typeof(IsomerAce.Data.Csv).GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
+            .Select(method => $"{Name(method.ReturnType)} {method.Name}({string.Join(", ", method.GetParameters().Select(parameter => $"{Name(parameter.ParameterType)} {parameter.Name}"))})")
+            .OrderBy(text => text, StringComparer.Ordinal)];
+
+        Assert.Equal(
+            new[]
+            {
+                "CsvInput File(String path, CsvOptions options)",
+                "CsvInput From(Stream stream, CsvOptions options, Boolean leaveOpen)",
+                "Output<Byte[]> ToUtf8(CsvOptions options)",
+                "Output<Int64> To(IBufferWriter<Byte> utf8, CsvOptions options)",
+                "Output<Int64> To(Stream stream, CsvOptions options)",
+                "Output<Int64> ToFile(String path, CsvOptions options)",
+                "Output<String> ToText(CsvOptions options)",
+            },
+            members);
+
+        // The types that are seen of CSV, and what the options have.
+        Assert.Equal(
+            new[] { "Csv", "CsvInput", "CsvOptions", "CsvReader" },
+            typeof(Mapper).Assembly.GetExportedTypes().Where(type => type.Name.StartsWith("Csv", StringComparison.Ordinal)).Select(type => type.Name).OrderBy(name => name, StringComparer.Ordinal));
+        Assert.Equal(
+            new[] { "Columns", "Delimiter", "Encoding", "HasHeader" },
+            typeof(IsomerAce.Data.CsvOptions).GetProperties().Select(property => property.Name).OrderBy(name => name, StringComparer.Ordinal));
+
+        static string Name(Type type)
+            => type.IsGenericType
+                ? $"{type.Name.Substring(0, type.Name.IndexOf('`'))}<{string.Join(", ", type.GetGenericArguments().Select(Name))}>"
+                : type.Name;
     }
 
     [Fact]

@@ -11,7 +11,8 @@ namespace IsomerAce;
 /// A value is written by the first rule that applies: a put for exactly its
 /// type; a registered conversion to a type there is a put for; an object, by
 /// the class it turns out to have; a dictionary; a sequence; a single value,
-/// by the first put that takes it without loss; anything else is an object.
+/// by the first put that takes it without loss; one that has members and is one value all the same
+/// (<see cref="TextTypes.IsWhole"/>), by the first put that takes it or its text; anything else is an object.
 /// An object that has no scope of its own to be written in (the target has no
 /// <c>Nested</c>) is written in the place of the member that holds it, up to
 /// <see cref="MaxDepth"/> objects deep.
@@ -86,7 +87,10 @@ internal sealed class WritePlanner<TWriter, TName>(WriteTable<TWriter, TName> ta
                 + "Give the source its Names.");
         }
 
-        return new ObjectWrite(type, named, source, Values(source, values, string.Empty, 1, type, type))
+        WriteValue[] written = Values(source, values, string.Empty, 1, type, type);
+        RefuseRepeatedNames(type, written);
+
+        return new ObjectWrite(type, named, source, written)
         {
             Begin = named ? Writes.Nested?.Begin : Writes.Item?.Begin,
             End = named ? Writes.Nested?.End : Writes.Item?.End,
@@ -94,6 +98,35 @@ internal sealed class WritePlanner<TWriter, TName>(WriteTable<TWriter, TName> ta
             NullValue = Writes.PutNull,
             NullMember = Writes.NullMembers ? Writes.PutNull : null,
         };
+    }
+
+    /// <summary>
+    /// Refuses an object with a member written in the place of its object under the name of another member:
+    /// <c>Address.City</c> beside <c>AddressCity</c>. Names a source has twice itself, as a reader can, are its own.
+    /// </summary>
+    private void RefuseRepeatedNames(Type type, WriteValue[] values)
+    {
+        if (table.Target.RepeatedNames is not { } advice || !Array.Exists(values, value => value.How is FlatHow))
+        {
+            return;
+        }
+
+        IEqualityComparer<TName> same = table.Target.SameName;
+
+        // Those of the item itself are no fault among themselves.
+        List<WriteValue> known = [.. values.Where(value => value.How is not (FlatHow or LeftOutHow))];
+
+        foreach (WriteValue value in values.SelectMany(value => value.How is FlatHow flat ? flat.Leaves : []))
+        {
+            if (value.Name is TName name && known.Find(other => other.Name is TName taken && same.Equals(taken, name)) is { } other)
+            {
+                throw new InvalidOperationException(
+                    $"{type.Name} cannot be written by {table.Target.GetType().Name}: {other.Value.Description} and {value.Value.Description} "
+                    + $"are both written as '{value.Text}', and one of them would be lost. {advice}");
+            }
+
+            known.Add(value);
+        }
     }
 
     private CollectionWrite PlanCollection(Type type, bool named)
@@ -112,17 +145,32 @@ internal sealed class WritePlanner<TWriter, TName>(WriteTable<TWriter, TName> ta
 
     private DictionaryWrite PlanDictionary(Type type, bool named)
     {
-        Type value = DictionarySource.Lookup(type)!.GetParameters()[1].ParameterType.GetElementType()!;
+        (Type key, Type value) = DictionarySource.Lookup(type) is { } lookup
+            ? (typeof(string), lookup.GetParameters()[1].ParameterType.GetElementType()!)
+            : KeyTexts.Of(type)!.Value;
         Around? around = named ? Writes.Nested : Writes.Item;
 
-        return new DictionaryWrite(type, named, new ObjectSource(type), value, table.Method(value, true, scope))
+        return new DictionaryWrite(type, named, new ObjectSource(type), key, value, table.Method(value, true, scope))
         {
+            IsConverted = key != typeof(string) && PutOf(key) is not { } && Writes.Converted(key, named: true) != null,
             Begin = around?.Begin,
             End = around?.End,
             NullItem = Writes.PutNullElement,
             NullValue = Writes.PutNull,
         };
     }
+
+    /// <summary>The put for a key as a value: the one for exactly its type, else what an open one gives.</summary>
+    private PutFunction? PutOf(Type key) => Writes.Exact(key, named: true) ?? Writes.Open(key, named: true);
+
+    /// <summary>
+    /// Whether keys of a type that has a text are names, as the caller has said nothing else about them: a target of the caller's
+    /// that has a put of its own for the type writes such a key as a value, and so is one that the caller converts to something else than text.
+    /// </summary>
+    private bool AreNames(Type key)
+        => PutOf(key) is { } put
+            ? put.Function.Method.Module == typeof(KeyTexts).Module
+            : Writes.Converted(key, named: true) is not { } converted || converted.Type == typeof(string);
 
     /// <summary>How each of <paramref name="values"/> is written, as a member of an object of <paramref name="owner"/>.</summary>
     /// <param name="source">The source the values are of.</param>
@@ -178,7 +226,11 @@ internal sealed class WritePlanner<TWriter, TName>(WriteTable<TWriter, TName> ta
         switch (way)
         {
             case Way.Put:
-                return new PutHow(Planner.Read(source, value, put!.Type, value.Description, item), put);
+                return new PutHow(
+                    put!.Type == typeof(string) && !core.IsValueType && TextTypes.IsWhole(core) && !Conversions.HasCustom(core, typeof(string))
+                        ? Planner.ReadText(source, value, core, value.Description, item)
+                        : Planner.Read(source, value, put.Type, value.Description, item),
+                    put);
 
             case Way.Runtime:
                 return new RuntimeHow(Planner.Read(source, value, typeof(object), value.Description, item));
@@ -244,26 +296,38 @@ internal sealed class WritePlanner<TWriter, TName>(WriteTable<TWriter, TName> ta
             return (Way.Object, null);
         }
 
-        if (!own && DictionarySource.Lookup(core) != null)
+        if (!own && (DictionarySource.Lookup(core) != null || (table.Target.HasTextKeys && KeyTexts.Of(core) is { } entry && AreNames(entry.Key))))
         {
             return (Way.Dictionary, null);
         }
 
         // A sequence that does not say what it holds has objects for elements.
-        if (!own && (CollectionMaps.ElementType(core) != null ? !core.IsArray || core.GetArrayRank() == 1 : !core.IsArray && Routes.IsSequence(core)))
+        if (!own && (CollectionMaps.ElementType(core) != null || Routes.IsSequence(core)))
         {
             return (Way.Collection, null);
         }
 
         if (!own && TargetBinding.IsScalar(core))
         {
-            PutFunction? put = Writes.Lossless(core, named) ?? Writes.Boxed(named);
+            if ((Writes.Lossless(core, named) ?? Writes.Boxed(named)) is { } put)
+            {
+                return (Way.Put, put);
+            }
 
-            return put != null
-                ? (Way.Put, put)
-                : throw new InvalidOperationException(
-                    $"{description} cannot be written by {table.Target.GetType().Name}: it has no {(named ? "Put" : "PutElement")} for {core.Name}, "
-                    + "and none that takes one without loss.");
+            if (TextTypes.HasParts(core))
+            {
+                return (Way.Object, null);
+            }
+
+            throw new InvalidOperationException(
+                $"{description} cannot be written by {table.Target.GetType().Name}: it has no {(named ? "Put" : "PutElement")} for {core.Name}, "
+                + "and none that takes one without loss.");
+        }
+
+        // Its members do not say what it is: they are written only where the target has nothing for the value itself.
+        if (!own && TextTypes.IsWhole(core) && Writes.Whole(core, named) is { } whole)
+        {
+            return (Way.Put, whole);
         }
 
         return (Way.Object, null);

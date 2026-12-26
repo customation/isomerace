@@ -186,6 +186,9 @@ public sealed class DeepCopyRetentionTests
         {
             Thread thread = new(() =>
             {
+                // The first touch of a thread-static field on a thread makes the thread's storage for such fields, which
+                // is as long as the process has given out places before this one. That is not the table: it is made here.
+                Assert.Null(Spare.GetValue(null));
                 long before = GC.GetAllocatedBytesForCurrentThread();
                 Mapper<object[]>.DeepCopy(graph);
                 allocated = Math.Min(allocated, GC.GetAllocatedBytesForCurrentThread() - before);
@@ -194,11 +197,11 @@ public sealed class DeepCopyRetentionTests
             thread.Join();
         }
 
-        // The copy itself is an array of references and an object of 24 bytes for each. The rest is the table; the
-        // two kilobytes leave room for the headers of its arrays and what the runtime allocates for a new thread,
-        // and half a byte for each entry for a large copy that no measurement is free of a collection in.
+        // The copy itself is an array of references and an object of 24 bytes for each. The rest is the table. Beside
+        // its entries it is 56 bytes, and 72 for the headers of its arrays each time it is made: 256 bytes and half a
+        // byte for each entry leave room for those, and for a collection in a large copy, but not for a byte an entry more.
         long copy = 24 + (8L * count) + (24L * count);
-        Assert.InRange(allocated - copy, 37L * 64, (37L * room) + (room / 2) + 2048);
+        Assert.InRange(allocated - copy, 37L * room, (37L * room) + (room / 2) + 256);
     }
 
     /// <summary>A key whose hash code makes a copy of its own while the outer copy fills a set.</summary>

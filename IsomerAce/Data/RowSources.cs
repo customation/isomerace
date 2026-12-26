@@ -36,7 +36,8 @@ internal abstract class ColumnsSource : MapSource
     public override IReadOnlyList<(string Name, SourceValue Value)> Named
         => [.. _columns.Select((column, index) => (column.Name, _values[index]))];
 
-    public override bool IsSingle(Type target) => TargetBinding.IsScalar(target);
+    public override bool IsSingle(Type target)
+        => IsOneValue(target, () => _columns.Length == 0 || ValueConversion.IsKnown(_values[0].As(target).Type, target));
 
     /// <summary>A single value is the first column.</summary>
     public override SourceValue Single(Type target)

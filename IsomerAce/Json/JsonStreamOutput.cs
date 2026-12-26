@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Runtime.ExceptionServices;
 
 namespace IsomerAce.Json;
 
@@ -13,7 +12,7 @@ internal sealed class JsonStreamOutput(Stream stream) : IBufferWriter<byte>, IDi
     private const int BufferSize = 16 * 1024;
     private byte[] _buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
     private int _count;
-    private ExceptionDispatchInfo? _failure;
+    private WriteFailure _failure;
 
     public void Advance(int count)
     {
@@ -74,31 +73,14 @@ internal sealed class JsonStreamOutput(Stream stream) : IBufferWriter<byte>, IDi
             }
             catch (Exception error)
             {
-                _failure = ExceptionDispatchInfo.Capture(error);
+                _failure.Keep(error);
                 throw;
             }
         }
     }
 
-    /// <summary>
-    /// A source's reporter can wrap an I/O failure as a column/member failure.
-    /// Restore that I/O exception, but not an unrelated failure of cleanup.
-    /// </summary>
-    public void RethrowIfWrapped(Exception error)
-    {
-        if (_failure == null)
-        {
-            return;
-        }
-
-        for (Exception? inner = error.InnerException; inner != null; inner = inner.InnerException)
-        {
-            if (ReferenceEquals(inner, _failure.SourceException))
-            {
-                _failure.Throw();
-            }
-        }
-    }
+    /// <summary>Throws the failure of the stream where <paramref name="error"/> wraps it.</summary>
+    public void RethrowIfWrapped(Exception error) => _failure.RethrowIfWrapped(error);
 
     public void Flush()
     {

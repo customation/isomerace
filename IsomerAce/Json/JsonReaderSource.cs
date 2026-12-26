@@ -69,8 +69,6 @@ internal sealed class JsonReaderSource : ReaderSource
         Value(new JsonRead<DateTimeOffset>(JsonReaderReads.DateTimeOffset));
         Value(new JsonRead<TimeSpan>(JsonReaderReads.Duration));
         Value(new JsonRead<byte[]>(JsonReaderReads.Bytes));
-        Value(new JsonRead<Uri>(JsonReaderReads.Address));
-        Value(new JsonRead<Version>(JsonReaderReads.Release));
 #if NET
         Value(new JsonRead<DateOnly>(JsonReaderReads.Date));
         Value(new JsonRead<TimeOnly>(JsonReaderReads.Time));
@@ -241,6 +239,6 @@ internal sealed class JsonReaderSource : ReaderSource
 
         return wanted.IsEnum
             ? EnumerationMethod.MakeGenericMethod(wanted).CreateDelegate(typeof(JsonRead<>).MakeGenericType(wanted))
-            : null;
+            : JsonTexts.Reader(wanted);
     }
 }

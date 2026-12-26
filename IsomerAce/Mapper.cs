@@ -332,10 +332,9 @@ public static class Mapper
     /// asynchronous sequence is looked up with the first item (for a type that says
     /// what it holds, before it), so an empty sequence is an empty collection
     /// whatever its type. The output may send what is written on between items:
-    /// <c>Json.To(stream)</c> does whenever it has grown to about 16 KB. The elements
-    /// of a sequence in memory are written one at a time in the same way; a table or
-    /// the items of a source are written whole first, as <see cref="WriteAll{TSource, TResult}"/>
-    /// writes them.
+    /// <c>Json.To(stream)</c> and <c>Csv.To(stream)</c> do whenever it has grown to about 16 KB. The elements
+    /// of a sequence in memory, the rows of a table and the items of a source are written one at
+    /// a time in the same way.
     /// </summary>
     /// <param name="items">The reader, on its result before the first row, or the items.</param>
     /// <param name="output">Where they go, and what the call gives back.</param>

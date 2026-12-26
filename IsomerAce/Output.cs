@@ -142,6 +142,12 @@ public abstract class Writable<TWriter>
     {
     }
 
+    /// <summary>
+    /// The names of the rows that are written, as the source has them, for an output that writes a header:
+    /// null where they are only known when an item is read (dictionaries, items declared as objects).
+    /// </summary>
+    internal abstract IReadOnlyList<string>? RowNames { get; }
+
     /// <summary>Writes the item, or every item as a collection without a name, to <paramref name="writer"/>.</summary>
     /// <param name="writer">What to write to.</param>
     /// <returns>How many items were written: 1 for one item.</returns>
@@ -150,8 +156,7 @@ public abstract class Writable<TWriter>
     /// <summary>
     /// As <see cref="WriteTo"/>, reading a reader or an asynchronous sequence without blocking,
     /// with a call of the output's <c>Written</c> after each item; the elements of a sequence in
-    /// memory get the same call. A table or the items of a source are written as
-    /// <see cref="WriteTo"/> writes them.
+    /// memory, the rows of a table and the items of a source get the same call.
     /// </summary>
     /// <param name="writer">What to write to.</param>
     /// <param name="cancellationToken">Stops the writing between items.</param>
@@ -248,6 +253,8 @@ internal sealed class OneWritable<TSource, TWriter, TName> : KeptWritable<OneWri
         return items;
     }
 
+    internal override IReadOnlyList<string>? RowNames => _target!.RowNames(_item);
+
     public override long WriteTo(TWriter writer)
     {
         if (!ReferenceEquals(_known, _target))
@@ -306,6 +313,8 @@ internal sealed class ManyWritable<TSource, TWriter, TName> : KeptWritable<ManyW
         kept._items = items;
         return kept;
     }
+
+    internal override IReadOnlyList<string>? RowNames => _target!.RowNamesOfMany(_items);
 
     public override long WriteTo(TWriter writer) => _target!.WriteMany(_items, writer);
 

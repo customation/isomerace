@@ -33,10 +33,6 @@ internal static class JsonReads
             : TimeSpan.ParseExact(text, "c", CultureInfo.InvariantCulture);
     }
 
-    public static Uri Address(JsonElement element) => new(element.GetString()!, UriKind.RelativeOrAbsolute);
-
-    public static Version Release(JsonElement element) => Version.Parse(element.GetString()!);
-
 #if NET
     private static readonly string[] TimeFormats =
     [
@@ -49,6 +45,56 @@ internal static class JsonReads
     /// <summary>A time of day as <c>HH:mm:ss</c> with a fraction of up to seven digits; the seconds, and the zero in front of a number, may be left out.</summary>
     public static TimeOnly Time(JsonElement element)
         => TimeOnly.ParseExact(element.GetString()!, TimeFormats, CultureInfo.InvariantCulture, DateTimeStyles.None);
+#endif
+
+#if NETSTANDARD2_0
+    /// <summary>The double nearest to the digits of a JSON number: see <see cref="JsonReaderReads.Double"/>.</summary>
+    public static double Double(JsonElement element)
+        => element.ValueKind == JsonValueKind.Number && FloatingPointParsing.Parse(element.GetRawText(), NumberStyles.Float) is double number
+            ? InRange(number, element, static element => element.GetDouble())
+            : element.GetDouble();
+
+    /// <summary>As <see cref="Double"/>, for a float.</summary>
+    public static float Single(JsonElement element)
+        => element.ValueKind == JsonValueKind.Number && FloatingPointParsing.ParseSingle(element.GetRawText(), NumberStyles.Float) is float number
+            ? (float)InRange(number, element, static element => element.GetSingle())
+            : element.GetSingle();
+
+    /// <summary>The number, unless it is too large: then the failure of System.Text.Json, or one of its own where that reads the largest number for one just beyond it.</summary>
+    private static double InRange(double number, JsonElement element, Func<JsonElement, double> read)
+    {
+        if (!double.IsInfinity(number))
+        {
+            return number;
+        }
+
+        // An infinity on a runtime that has one for such a number.
+        double given = read(element);
+        return double.IsInfinity(given) ? given : throw OutOfRange(element.GetRawText());
+    }
+
+    /// <summary>The failure for a number that is too large for the type it is read as.</summary>
+    public static FormatException OutOfRange(string digits) => new($"{digits} is out of the range of the number it is read as.");
+#else
+    /// <summary>A double from a JSON number: the nearest one, see <see cref="JsonReaderReads.Double"/>.</summary>
+    public static double Double(JsonElement element)
+#if NET9_0_OR_GREATER
+        => element.ValueKind == JsonValueKind.Number && System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(element) is { Length: > JsonReaderReads.ExactDouble } digits
+#else
+        => element.ValueKind == JsonValueKind.Number && element.GetRawText() is { Length: > JsonReaderReads.ExactDouble } digits
+#endif
+            ? double.Parse(digits, NumberStyles.Float, CultureInfo.InvariantCulture)
+            : element.GetDouble();
+
+    /// <summary>A float from a JSON number: the nearest one.</summary>
+    public static float Single(JsonElement element)
+#if NET9_0_OR_GREATER
+        => element.ValueKind == JsonValueKind.Number && System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(element) is { Length: > JsonReaderReads.ExactSingle } digits
+#else
+        => element.ValueKind == JsonValueKind.Number && element.GetRawText() is { Length: > JsonReaderReads.ExactSingle } digits
+#endif
+            ? float.Parse(digits, NumberStyles.Float, CultureInfo.InvariantCulture)
+            : element.GetSingle();
 #endif
 
     /// <summary>A pointer-sized integer from a JSON number.</summary>
@@ -85,7 +131,7 @@ internal static class JsonReads
     }
 #endif
 
-    private static string Digits(JsonElement element)
+    public static string Digits(JsonElement element)
         => element.ValueKind == JsonValueKind.Number
             ? element.GetRawText()
             : throw new InvalidOperationException($"The requested operation requires an element of type 'Number', but the target element has type '{element.ValueKind}'.");

@@ -43,10 +43,11 @@ namespace IsomerAce
 {
     /// <summary>
     /// Parsing and decoding straight from UTF-8 bytes, which this runtime can
-    /// only do through strings. A plain whole number is read from the bytes;
-    /// anything else is turned into a string and goes to the parser with the
-    /// same number styles and culture, so the result is the one the string
-    /// gives. Text with a byte above 127 is no number in any style.
+    /// only do through strings. A plain whole number is read from the bytes, and
+    /// so is a float or double, which are read in the invariant culture alone
+    /// (<see cref="FloatingPointParsing"/>); anything else is turned into a string
+    /// and goes to the parser with the same number styles and culture, so the
+    /// result is the one the string gives. Text with a byte above 127 is no number in any style.
     /// </summary>
     internal static class Utf8Text
     {
@@ -122,9 +123,8 @@ namespace IsomerAce
         {
             public static bool TryParse(ReadOnlySpan<byte> utf8Text, NumberStyles style, IFormatProvider? provider, out float result)
             {
-                string? text = AsciiString(utf8Text);
                 result = default;
-                return text != null && FloatingPointParsing.TryParse(text, style, provider, out result);
+                return IsAscii(utf8Text) && FloatingPointParsing.TryParse(utf8Text, style, out result);
             }
         }
 
@@ -132,9 +132,8 @@ namespace IsomerAce
         {
             public static bool TryParse(ReadOnlySpan<byte> utf8Text, NumberStyles style, IFormatProvider? provider, out double result)
             {
-                string? text = AsciiString(utf8Text);
                 result = default;
-                return text != null && FloatingPointParsing.TryParse(text, style, provider, out result);
+                return IsAscii(utf8Text) && FloatingPointParsing.TryParse(utf8Text, style, out result);
             }
         }
 
@@ -277,6 +276,33 @@ namespace IsomerAce
                     return encoding.GetChars(source, bytes.Length, target, chars.Length);
                 }
             }
+
+            public unsafe int GetByteCount(ReadOnlySpan<char> chars)
+            {
+                if (chars.IsEmpty)
+                {
+                    return 0;
+                }
+
+                fixed (char* pointer = chars)
+                {
+                    return encoding.GetByteCount(pointer, chars.Length);
+                }
+            }
+
+            public unsafe int GetBytes(ReadOnlySpan<char> chars, Span<byte> bytes)
+            {
+                if (chars.IsEmpty)
+                {
+                    return 0;
+                }
+
+                fixed (char* source = chars)
+                fixed (byte* target = bytes)
+                {
+                    return encoding.GetBytes(source, chars.Length, target, bytes.Length);
+                }
+            }
         }
 
         /// <summary>
@@ -317,6 +343,19 @@ namespace IsomerAce
             return true;
         }
 
+        private static bool IsAscii(ReadOnlySpan<byte> text)
+        {
+            foreach (byte b in text)
+            {
+                if (b >= 0x80)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         private static unsafe string? AsciiString(ReadOnlySpan<byte> text)
         {
             if (text.IsEmpty)
@@ -324,12 +363,9 @@ namespace IsomerAce
                 return "";
             }
 
-            foreach (byte b in text)
+            if (!IsAscii(text))
             {
-                if (b >= 0x80)
-                {
-                    return null;
-                }
+                return null;
             }
 
             fixed (byte* pointer = text)

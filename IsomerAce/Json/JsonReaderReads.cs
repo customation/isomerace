@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -56,7 +57,46 @@ internal static class JsonReaderReads
 
     public static long Int64(ref Utf8JsonReader reader) => reader.GetInt64();
 
-    public static double Double(ref Utf8JsonReader reader) => reader.GetDouble();
+#if NETSTANDARD2_0
+    /// <summary>
+    /// The double nearest to the digits. System.Text.Json can be one step off on .NET Framework, and reads "-0" as a
+    /// positive zero there; what it has no number for (a number too large, a token that is none) is still its to say.
+    /// </summary>
+    public static double Double(ref Utf8JsonReader reader)
+        => reader.TokenType == JsonTokenType.Number && FloatingPointParsing.TryParse(NumberBytes(ref reader), NumberStyles.Float, out double number)
+            ? !double.IsInfinity(number) ? number : TooLarge(ref reader, reader.GetDouble())
+            : reader.GetDouble();
+
+    /// <summary>As <see cref="Double"/>, for a float.</summary>
+    public static float Single(ref Utf8JsonReader reader)
+        => reader.TokenType == JsonTokenType.Number && FloatingPointParsing.TryParse(NumberBytes(ref reader), NumberStyles.Float, out float number)
+            ? !float.IsInfinity(number) ? number : (float)TooLarge(ref reader, reader.GetSingle())
+            : reader.GetSingle();
+
+    /// <summary>
+    /// What System.Text.Json gives for a number that is too large: an infinity, or a failure of its own, depending on the
+    /// runtime. Where that reads the largest number for one just beyond it, this fails.
+    /// </summary>
+    private static double TooLarge(ref Utf8JsonReader reader, double read)
+        => double.IsInfinity(read) ? read : throw JsonReads.OutOfRange(Digits(ref reader));
+
+    private static ReadOnlySpan<byte> NumberBytes(ref Utf8JsonReader reader) => reader.HasValueSequence ? BuffersExtensions.ToArray(reader.ValueSequence) : reader.ValueSpan;
+#else
+    /// <summary>How many characters a number may have for System.Text.Json to be asked for it: of one with more it reads some a step beside the nearest.</summary>
+    public const int ExactDouble = 17, ExactSingle = 9;
+
+    /// <summary>The double nearest to the digits.</summary>
+    public static double Double(ref Utf8JsonReader reader)
+        => reader.TokenType == JsonTokenType.Number && !reader.HasValueSequence && reader.ValueSpan.Length > ExactDouble
+            ? double.Parse(reader.ValueSpan, NumberStyles.Float, CultureInfo.InvariantCulture)
+            : reader.GetDouble();
+
+    /// <summary>The float nearest to the digits.</summary>
+    public static float Single(ref Utf8JsonReader reader)
+        => reader.TokenType == JsonTokenType.Number && !reader.HasValueSequence && reader.ValueSpan.Length > ExactSingle
+            ? float.Parse(reader.ValueSpan, NumberStyles.Float, CultureInfo.InvariantCulture)
+            : reader.GetSingle();
+#endif
 
     public static decimal Decimal(ref Utf8JsonReader reader) => reader.GetDecimal();
 
@@ -71,8 +111,6 @@ internal static class JsonReaderReads
     public static byte Byte(ref Utf8JsonReader reader) => reader.GetByte();
 
     public static sbyte SByte(ref Utf8JsonReader reader) => reader.GetSByte();
-
-    public static float Single(ref Utf8JsonReader reader) => reader.GetSingle();
 
     public static string String(ref Utf8JsonReader reader) => reader.GetString()!;
 
@@ -101,10 +139,6 @@ internal static class JsonReaderReads
             ? throw new FormatException($"'{text}' has white space around it, which a duration does not have.")
             : TimeSpan.ParseExact(text, "c", CultureInfo.InvariantCulture);
     }
-
-    public static Uri Address(ref Utf8JsonReader reader) => new(reader.GetString()!, UriKind.RelativeOrAbsolute);
-
-    public static Version Release(ref Utf8JsonReader reader) => Version.Parse(reader.GetString()!);
 
 #if NET
     public static DateOnly Date(ref Utf8JsonReader reader) => DateOnly.ParseExact(reader.GetString()!, "yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -171,7 +205,7 @@ internal static class JsonReaderReads
     };
 
     /// <summary>The number the reader is on, as written; the reader says what is wrong with any other token.</summary>
-    private static string Digits(ref Utf8JsonReader reader)
+    public static string Digits(ref Utf8JsonReader reader)
     {
         if (reader.TokenType != JsonTokenType.Number)
         {

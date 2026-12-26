@@ -35,6 +35,7 @@ internal sealed class WriteTable<TWriter, TName>
     private readonly ConcurrentDictionary<string, TName> _keys = new();
     private int _keyCount;
     private readonly ConcurrentDictionary<Type, Delegate> _many = new();
+    private readonly ConcurrentDictionary<Type, Delegate?> _manyAwaited = new();
     private readonly ConcurrentDictionary<Type, object> _states = new();
 
     /// <param name="target">The target the methods are for.</param>
@@ -256,19 +257,40 @@ internal sealed class WriteTable<TWriter, TName>
         }
     }
 
+    /// <summary>
+    /// For a source of a kind that holds many (a reader, a table, the items of a source), the method of the kind
+    /// that writes its items with a call after each: made once, and kept. Null for any other type.
+    /// </summary>
+    public WriteAwaited<TSource, TWriter>? KindAwaited<TSource>()
+    {
+        if (!_manyAwaited.TryGetValue(typeof(TSource), out Delegate? made))
+        {
+            Writes.Fix();
+            made = !IsSource(typeof(TSource)) && SourceKinds.Find(typeof(TSource)) is { } kind ? kind.WriteManyAsync<TSource, TWriter, TName>(this) : null;
+            made = _manyAwaited.GetOrAdd(typeof(TSource), made);
+        }
+
+        return (WriteAwaited<TSource, TWriter>?)made;
+    }
+
     private Func<TSource, TWriter, long> MakeMany<TSource>()
     {
         Type type = typeof(TSource);
 
         if (type == typeof(object))
         {
-            Func<object, TWriter, long> byClass = (value, writer) => Runtime(ClassOf(value)).All(value, writer);
+            Func<object, TWriter, long> byClass = (value, writer) => RuntimeOf(value).All(value, writer);
             return (Func<TSource, TWriter, long>)(object)byClass;
         }
 
         if (!IsSource(type) && SourceKinds.Find(type) is { } kind)
         {
             return kind.WriteMany<TSource, TWriter, TName>(this) ?? throw WriteKinds.OneItem(kind.Name);
+        }
+
+        if (Routes.NoSequence(type) is { } refused)
+        {
+            throw refused;
         }
 
         if (!Routes.IsSequence(type))
@@ -405,7 +427,7 @@ internal sealed class WriteTable<TWriter, TName>
         if (type == typeof(object))
         {
             ArgumentNullException.ThrowIfNull(sample);
-            return (WriteStart<TSource, TWriter>)(object)new WriteStart<object, TWriter>(Runtime(ClassOf(sample)).For(sample));
+            return (WriteStart<TSource, TWriter>)(object)new WriteStart<object, TWriter>(RuntimeOf(sample).For(sample));
         }
 
         if (!IsSource(type) && SourceKinds.Find(type) is { } kind)
@@ -426,7 +448,7 @@ internal sealed class WriteTable<TWriter, TName>
         if (type == typeof(object))
         {
             ArgumentNullException.ThrowIfNull(sample);
-            return Runtime(ClassOf(sample)).Plan(sample);
+            return RuntimeOf(sample).Plan(sample);
         }
 
         if (!IsSource(type) && SourceKinds.Find(type) is { } kind)
@@ -439,12 +461,26 @@ internal sealed class WriteTable<TWriter, TName>
         return Method(type, named: false).Plan!;
     }
 
+    /// <summary>
+    /// The names of the rows <paramref name="source"/> gives, as the source has them, where they are known
+    /// before a row is read; null where they are not.
+    /// </summary>
+    public IReadOnlyList<string>? RowNames<TSource>(TSource source)
+        => SourceKinds.Find(source!.GetType()) is { } kind && !kind.HasShape(source) ? null : PlanOf(source).RowNames;
+
+    /// <summary>As <see cref="RowNames{TSource}(TSource)"/>, for items declared as <paramref name="type"/> that come later.</summary>
+    public IReadOnlyList<string>? RowNames(Type type) => NeedsSample(type) ? null : Method(type, named: false).Plan?.RowNames;
+
     /// <summary>The writer for values of <paramref name="type"/>, a class that is only known when a value is met.</summary>
     public RuntimeWriter<TWriter, TName> Runtime(Type type)
         => _runtime.TryGetValue(type, out RuntimeWriter<TWriter, TName>? writer)
             ? writer
             : _runtime.GetOrAdd(type, made => (RuntimeWriter<TWriter, TName>)Activator.CreateInstance(
                 typeof(RuntimeWriter<,,>).MakeGenericType(typeof(TWriter), typeof(TName), made), this)!);
+
+    /// <summary>The writer for the class of an item declared as an object.</summary>
+    /// <exception cref="InvalidOperationException">The item is a plain object.</exception>
+    public RuntimeWriter<TWriter, TName> RuntimeOf(object item) => Runtime(ClassOf(item));
 
     /// <summary>Writes a value that is declared as an object, under a name, as the class it is, at <paramref name="depth"/>.</summary>
     public void WriteNamed(object? value, TWriter writer, TName name, int depth)

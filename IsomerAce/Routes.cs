@@ -209,12 +209,22 @@ internal static class Routes
 
     /// <summary>
     /// What a source that is not a sequence is told when many items are asked of it: an
-    /// asynchronous sequence is read by <c>StreamAsync</c>; anything else is one item.
+    /// asynchronous sequence is read by <c>StreamAsync</c>; an array may be of more than one dimension;
+    /// anything else is one item.
     /// </summary>
     private static InvalidOperationException NotMany(Type type, SourceKind? kind)
-        => AsyncElementType(type) is not null
+        => NoSequence(type) ?? (AsyncElementType(type) is not null
             ? new($"{Capitalized(Name(type))} is read without blocking. Use StreamAsync.")
-            : new($"{Capitalized(kind?.Name ?? Name(type))} is one item. Use Map.");
+            : new($"{Capitalized(kind?.Name ?? Name(type))} is one item. Use Map."));
+
+    /// <summary>The refusal of an array that is no sequence of its elements, as items to read or to write; null for any other type.</summary>
+    public static InvalidOperationException? NoSequence(Type type)
+        => IsArrayOnly(type)
+            ? new($"{Name(type)} is an array {(type.GetArrayRank() > 1 ? "of more than one dimension" : "whose first index is not 0")}, "
+                + "which is not a sequence of items. Give its items as a list.")
+            : null;
+
+    private static bool IsArrayOnly(Type type) => type.IsArray && CollectionMaps.ElementType(type) is null;
 
     /// <summary>
     /// As <see cref="Stream"/>, reading without blocking: a reader, an input, an asynchronous sequence.
@@ -324,10 +334,13 @@ internal static class Routes
         }
     }
 
-    /// <summary>A sequence of items, as opposed to one item: not text, not a dictionary read by key, not a type with a source registered.</summary>
+    /// <summary>
+    /// A sequence of items, as opposed to one item: not text, not a dictionary read by key, not an array of
+    /// more than one dimension, not a type with a source registered.
+    /// </summary>
     public static bool IsSequence(Type type)
         => type != typeof(string) && typeof(IEnumerable).IsAssignableFrom(type) && DictionarySource.Lookup(type) == null
-            && !MapSources.IsRegistered(type);
+            && !IsArrayOnly(type) && !MapSources.IsRegistered(type);
 
     private static Func<TSource, List<TTarget>> Each<TSource, TElement, TTarget>() where TSource : IEnumerable<TElement>
     {
@@ -410,7 +423,15 @@ internal static class Routes
     {
         if (type.IsArray)
         {
-            return Name(type.GetElementType()!) + "[]";
+            // The brackets of the outer array come first: an array of int[,] is an int[][,].
+            string brackets = "";
+
+            for (; type.IsArray; type = type.GetElementType()!)
+            {
+                brackets += $"[{new string(',', type.GetArrayRank() - 1)}]";
+            }
+
+            return Name(type) + brackets;
         }
 
         if (!type.IsGenericType)

@@ -157,6 +157,27 @@ public sealed class JsonWritingFailureTests
         await Assert.ThrowsAsync<DataException>(() => Mapper.WriteAllAsync(reader, Json.To(new DeadStream())));
     }
 
+    /// <summary>A stream that is only awaited, as that of a response is.</summary>
+    private sealed class AwaitedStream : MemoryStream
+    {
+        public int Synchronous { get; private set; }
+
+        public override void Flush() => Synchronous++;
+
+        public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task AnAwaitedWriteThatFailsDoesNotFlushTheStreamWithoutAwaiting()
+    {
+        using AwaitedStream stream = new();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Mapper.WriteAllAsync(Items([1, 2], new InvalidOperationException("source broke")), Json.To(stream)));
+
+        Assert.Equal(0, stream.Synchronous);
+    }
+
     [Fact]
     public async Task ACancelledWriteSendsNothingMoreToTheStream()
     {
@@ -245,17 +266,19 @@ public sealed class JsonWritingFailureTests
         Assert.Equal("""[{"X":1,"Label":null},{"X":2,"Label":null}]""", Encoding.UTF8.GetString(stream.ToArray()));
     }
 
+    /// <summary>The keys are given as the numbers of their UTF-16 units: a test runner takes one half of a pair for another.</summary>
     [Theory]
-    [InlineData("a\ud800b")]
-    [InlineData("a\udc00b")]
-    [InlineData("\ud800")]
-    [InlineData("\udc00\ud800")]
-    [InlineData("a😀b")]
-    [InlineData("\ud83d😀")]
-    [InlineData("\ude00😀\ud83d")]
-    [InlineData("plain")]
-    public void ADictionaryKeyThatIsNotValidTextIsWrittenAsTheSerializerWritesIt(string key)
+    [InlineData("0061 D800 0062")]
+    [InlineData("0061 DC00 0062")]
+    [InlineData("D800")]
+    [InlineData("DC00 D800")]
+    [InlineData("0061 D83D DE00 0062")]
+    [InlineData("D83D D83D DE00")]
+    [InlineData("DE00 D83D DE00 D83D")]
+    [InlineData("0070 006C 0061 0069 006E")]
+    public void ADictionaryKeyThatIsNotValidTextIsWrittenAsTheSerializerWritesIt(string units)
     {
+        string key = new([.. units.Split(' ').Select(unit => (char)Convert.ToInt32(unit, 16))]);
         Dictionary<string, int> dictionary = new() { [key] = 1 };
 
         Assert.Equal(JsonSerializer.Serialize(dictionary), Mapper.Write(dictionary, Json.ToText(Writing.Default)));

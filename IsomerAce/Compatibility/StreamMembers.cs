@@ -91,6 +91,17 @@ internal static class StreamMembers
             return ReadThroughArray(stream, buffer, cancellationToken);
         }
 
+        /// <summary>Writes from memory. Memory that is part of an array is written from the array itself.</summary>
+        public ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (!MemoryMarshal.TryGetArray(buffer, out ArraySegment<byte> segment))
+            {
+                segment = new ArraySegment<byte>(buffer.ToArray());
+            }
+
+            return new ValueTask(stream.WriteAsync(segment.Array!, segment.Offset, segment.Count, cancellationToken));
+        }
+
         /// <summary>Disposes the stream. This runtime has no asynchronous disposal, so it blocks.</summary>
         public ValueTask DisposeAsync()
         {

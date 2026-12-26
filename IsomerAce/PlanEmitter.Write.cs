@@ -439,7 +439,13 @@ internal static partial class PlanEmitter
             EmitMethodOf(dictionary.ValueMethod);
             _context.EmitConstant(_table, _table.GetType());
             EmitDepthInside();
-            _il.Emit(OpCodes.Call, Helper(helper, dictionary.Value));
+            _il.Emit(
+                OpCodes.Call,
+                dictionary.Key == typeof(string)
+                    ? Helper(helper, dictionary.Value)
+                    : typeof(WriteHelpers<,>).MakeGenericType(_writerType, _nameType).GetMethod(
+                        dictionary.IsConverted ? nameof(WriteHelpers<int, int>.ConvertedKeyEntries) : nameof(WriteHelpers<int, int>.TextKeyEntries))!
+                        .MakeGenericMethod(dictionary.Key, dictionary.Value));
         }
 
         /// <summary>Pushes the method a holder has, as the delegate it is.</summary>

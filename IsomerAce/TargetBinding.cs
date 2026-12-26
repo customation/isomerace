@@ -129,11 +129,27 @@ internal static class TargetBinding
     /// with members to fill.
     /// </summary>
     public static bool IsScalar(Type type)
+        => IsSingleValue(type) || Conversions.HasCustomTarget(Nullable.GetUnderlyingType(type) ?? type);
+
+    /// <summary>
+    /// As <see cref="IsScalar"/>, for the type itself: one that only a registered conversion makes a single value
+    /// has members, and can also be put together from values of its own.
+    /// </summary>
+    public static bool IsSingleValue(Type type)
     {
         type = Nullable.GetUnderlyingType(type) ?? type;
-        return type.IsPrimitive || type.IsEnum || type.IsArray
-            || ScalarTypes.Contains(type) || Conversions.HasCustomTarget(type);
+        return type.IsPrimitive || type.IsEnum || type.IsArray || ScalarTypes.Contains(type)
+#if NETSTANDARD2_0
+            || TextTypes.IsDateOrTime(type)
+#endif
+            ;
     }
+
+    /// <summary>
+    /// Whether <paramref name="type"/> is made from one value where it is read: a single value, or a type that
+    /// is its text, or a number, and has properties beside it (<see cref="TextTypes"/>).
+    /// </summary>
+    public static bool IsOneValue(Type type) => IsScalar(type) || TextTypes.IsKnown(Nullable.GetUnderlyingType(type) ?? type);
 
     /// <summary>
     /// The assignable members of <paramref name="type"/>: public properties
@@ -186,9 +202,10 @@ internal static class TargetBinding
     /// what a constructor parameter of the same name stands for.
     /// </summary>
     /// <remarks>
-    /// Only those that a constructor parameter has the name of. Only a source that says which members it
-    /// reads, and under which names, asks for them.
+    /// Only those that a constructor parameter has the name of. Asked for where a source says which members it
+    /// reads, and under which names, and to tell whether a struct has a property that only a constructor sets.
     /// </remarks>
+    /// <param name="type">The type.</param>
     public static List<TargetMember> ConstructorOnlyMembers(Type type)
     {
         List<TargetMember> members = [];
@@ -265,9 +282,11 @@ internal static class TargetBinding
     {
         if (type.IsArray
             || CollectionMaps.ElementType(type) is not Type element
-            || element.IsValueType || element.IsAbstract || element.IsInterface
-            || !SourceBinding.IsObject(element))
+            || element.IsAbstract || element.IsInterface
+            || !SourceBinding.IsObject(element)
+            || (element.IsValueType && Key(element) == null))
         {
+            // Without a key a struct is an entry, a pair or a tuple.
             return null;
         }
 
@@ -351,22 +370,75 @@ internal static class TargetBinding
     /// parameters whose every parameter has a source or a default value.
     /// Returns null for a value type that is simply zero-initialised.
     /// </summary>
+    /// <remarks>
+    /// A parameter that is an object built from prefixed values counts only where no constructor can do
+    /// without one, for a type that a constructor has to make: a class, or a struct with a property that only
+    /// a constructor sets.
+    /// </remarks>
     /// <param name="type">The type to construct.</param>
     /// <param name="members">The type's assignable members.</param>
     /// <param name="findSource">Index of the first named source that exists, or -1.</param>
+    /// <param name="findObject">Index of the object a parameter can be built as, or -1.</param>
     /// <param name="sourceDescription">What the sources are, for the error message.</param>
+    /// <param name="byMembers">As that of <see cref="UsableConstructor"/>.</param>
     /// <param name="left">Members that a source leaves out, by name; a parameter that matches one has no source. Null for none.</param>
+    /// <param name="fits">As that of <see cref="UsableConstructor"/>, for a type that is its text.</param>
     public static TargetConstructor? ChooseConstructor(
-        Type type, List<TargetMember> members, Func<IEnumerable<string>, int> findSource, string sourceDescription,
-        HashSet<string>? left = null)
+        Type type, List<TargetMember> members, Func<IEnumerable<string>, int> findSource, Func<ParameterInfo, int> findObject,
+        string sourceDescription, bool byMembers, HashSet<string>? left = null, Func<ParameterInfo, int, int>? fits = null)
     {
         if (type.IsAbstract || type.IsInterface)
         {
             throw new InvalidOperationException($"{type} cannot be built: it is abstract.");
         }
 
+        if (UsableConstructor(type, members, findSource, null, byMembers, left, TextTypes.IsKnown(type) ? fits : null) is { } usable)
+        {
+            return usable;
+        }
+
+        if ((!type.IsValueType || ConstructorOnlyMembers(type).Count > 0)
+            && UsableConstructor(type, members, findSource, findObject, byMembers: true, left) is { } withObjects)
+        {
+            return withObjects;
+        }
+
+        if (type.IsValueType)
+        {
+            return null;
+        }
+
+        throw new InvalidOperationException(
+            $"{type} cannot be built: it has no parameterless constructor, and no constructor "
+            + $"whose parameters can all be filled from {sourceDescription}."
+            + (TextTypes.LacksReader(type) ? " " + TextTypes.Advice(type) : string.Empty));
+    }
+
+    /// <summary>
+    /// The constructor <see cref="ChooseConstructor"/> picks, or null when there is none whose every
+    /// parameter has a source or a default value.
+    /// </summary>
+    /// <param name="type">The type to construct.</param>
+    /// <param name="members">The type's assignable members.</param>
+    /// <param name="findSource">Index of the first named source that exists, or -1.</param>
+    /// <param name="findObject">Index of the object a parameter without a source can be built as, or -1; null to build none.</param>
+    /// <param name="byMembers">
+    /// Whether, of two constructors that take as many parameters, the one that takes what the type's members hold is
+    /// tried first: where the values are those of the members. Else they are tried as they are declared.
+    /// </param>
+    /// <param name="left">Members that a source leaves out, by name; a parameter that matches one has no source. Null for none.</param>
+    /// <param name="fits">
+    /// How well the source of an index can be read as a parameter: 0 for not at all, 1 by a conversion, 2 as it is. A
+    /// constructor whose every source can be read is taken before one that takes a value it cannot be given, and of
+    /// those with as many parameters one that takes every value as it is. Null to take the first.
+    /// </param>
+    public static TargetConstructor? UsableConstructor(
+        Type type, List<TargetMember> members, Func<IEnumerable<string>, int> findSource, Func<ParameterInfo, int>? findObject,
+        bool byMembers, HashSet<string>? left, Func<ParameterInfo, int, int>? fits = null)
+    {
+        // A type that is its text has nothing to set afterwards: what it is made of are a constructor's parameters.
         ConstructorInfo? parameterless = type.GetConstructor(Type.EmptyTypes);
-        if (parameterless != null)
+        if (parameterless != null && !TextTypes.IsRead(type))
         {
             return new TargetConstructor(parameterless, []);
         }
@@ -382,37 +454,108 @@ internal static class TargetBinding
             constructors = type.GetConstructors(AllInstance);
         }
 
-        foreach (ConstructorInfo constructor in constructors.OrderByDescending(c => c.GetParameters().Length))
+        TargetConstructor? first = null;
+        TargetConstructor? fitting = null;
+
+        foreach (ConstructorInfo constructor in constructors
+            .Where(c => !Array.Exists(c.GetParameters(), parameter => IsOnStackOnly(parameter.ParameterType)))
+            .OrderByDescending(c => c.GetParameters().Length)
+            .ThenByDescending(c => !byMembers ? 0 : c.GetParameters().Count(p => HoldsParameter(members, p))))
         {
             ParameterInfo[] parameters = constructor.GetParameters();
+
+            if (fitting != null && fitting.Parameters.Length > parameters.Length)
+            {
+                break;
+            }
+
             int[] sourceIndexes = new int[parameters.Length];
             bool usable = true;
 
             for (int i = 0; i < parameters.Length && usable; i++)
             {
                 sourceIndexes[i] = findSource(SourceNames(parameters[i], members, left));
+
+                if (sourceIndexes[i] == -1 && findObject != null)
+                {
+                    sourceIndexes[i] = findObject(parameters[i]);
+                }
+
                 usable = sourceIndexes[i] != -1 || HasDefault(parameters[i]);
             }
 
             if (usable)
             {
-                return new TargetConstructor(constructor, sourceIndexes);
+                TargetConstructor found = new(constructor, sourceIndexes);
+                first ??= found;
+
+                switch (fits == null ? 2 : parameters.Zip(sourceIndexes, (parameter, index) => index < 0 ? 2 : fits(parameter, index)).DefaultIfEmpty(2).Min())
+                {
+                    case 2:
+                        return found;
+
+                    case 1:
+                        fitting ??= found;
+                        break;
+                }
             }
         }
 
-        if (type.IsValueType)
-        {
-            return null;
-        }
-
-        throw new InvalidOperationException(
-            $"{type} cannot be built: it has no parameterless constructor, and no constructor "
-            + $"whose parameters can all be filled from {sourceDescription}.");
+        return fitting ?? first;
     }
 
     /// <summary>
+    /// For a type that has no usable constructor (<see cref="UsableConstructor"/>): the public constructor whose
+    /// every parameter stands for a member of the type, as those of a record do, and that has the most of them
+    /// filled. The others are passed their type's default. Null when there is none with a source at all.
+    /// </summary>
+    /// <param name="type">The type to construct.</param>
+    /// <param name="members">The type's assignable members.</param>
+    /// <param name="findSource">Index of the first named source that exists, or -1.</param>
+    /// <param name="findObject">Index of the object a parameter without a source can be built as, or -1.</param>
+    /// <param name="left">Members that a source leaves out, by name; a parameter that matches one has no source.</param>
+    public static TargetConstructor? PartlyFilled(
+        Type type, List<TargetMember> members, Func<IEnumerable<string>, int> findSource, Func<ParameterInfo, int> findObject, HashSet<string> left)
+    {
+        TargetConstructor? best = null;
+        int most = 0;
+
+        foreach (ConstructorInfo constructor in type.GetConstructors().Where(c => IsOfMembers(type, c)))
+        {
+            int[] sourceIndexes = [.. constructor.GetParameters().Select(parameter
+                => findSource(SourceNames(parameter, members, left)) is >= 0 and int index ? index : findObject(parameter))];
+            int filled = sourceIndexes.Count(index => index >= 0);
+
+            if (filled > most)
+            {
+                best = new TargetConstructor(constructor, sourceIndexes);
+                most = filled;
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>Whether each parameter of <paramref name="constructor"/> has the name of a member of <paramref name="type"/> that can be read: what it is given is what the object shows.</summary>
+    private static bool IsOfMembers(Type type, ConstructorInfo constructor)
+    {
+        List<MemberInfo> readable = SourceBinding.Readable(type);
+        return Array.TrueForAll(constructor.GetParameters(), parameter
+            => readable.Exists(member => string.Equals(member.Name, parameter.Name, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    /// <summary>Whether no source has a value of <paramref name="type"/>: a span, a pointer or a reference.</summary>
+    private static bool IsOnStackOnly(Type type)
+        => type.IsByRef || type.IsPointer
+            || (type.IsValueType && type.GetCustomAttributesData().Any(attribute => attribute.AttributeType.FullName == "System.Runtime.CompilerServices.IsByRefLikeAttribute"));
+
+    private static bool HoldsParameter(List<TargetMember> members, ParameterInfo parameter)
+        => members.Exists(m => m.Type == parameter.ParameterType && string.Equals(m.Name, parameter.Name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
     /// Source names for a constructor parameter: those of the member with the
-    /// parameter's name (a record's property, with its attributes), then the name itself.
+    /// parameter's name (a record's property, with its attributes), then the name itself. Where no member can be set,
+    /// the property that shows the parameter has its name as the caller writes it: a dictionary can have the key Id for id.
     /// None for a parameter that matches a member the source leaves out.
     /// </summary>
     private static IEnumerable<string> SourceNames(ParameterInfo parameter, List<TargetMember> members, HashSet<string>? left)
@@ -425,7 +568,8 @@ internal static class TargetBinding
         TargetMember? member = members.Find(m => string.Equals(m.Name, parameter.Name, StringComparison.OrdinalIgnoreCase));
 
         // A source that gave the member other names means them: the parameter's own name is not tried.
-        return member == null ? [parameter.Name!]
+        return member == null ? [parameter.Name!, .. SourceBinding.Readable(parameter.Member.DeclaringType!)
+                .Select(shown => shown.Name).Where(name => name != parameter.Name && string.Equals(name, parameter.Name, StringComparison.OrdinalIgnoreCase))]
             : member.Renamed ? [.. member.SourceNames]
             : [.. member.SourceNames, parameter.Name!];
     }

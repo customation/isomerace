@@ -237,6 +237,8 @@ public sealed class CsvReader : DbDataReader
 #if !NETSTANDARD2_0
             || type == typeof(DateOnly)
             || type == typeof(TimeOnly)
+#else
+            || TextTypes.IsDateOrTime(type)
 #endif
             || type == typeof(TimeSpan);
 
@@ -693,6 +695,11 @@ public sealed class CsvReader : DbDataReader
             TimeOnly value = GetTimeOnly(ordinal);
             return Unsafe.As<TimeOnly, T>(ref value);
         }
+#else
+        if (TextTypes.IsDateOrTime(typeof(T)))
+        {
+            return GetDateOrTime<T>(ordinal);
+        }
 #endif
 
         if (typeof(T) == typeof(TimeSpan))
@@ -790,6 +797,21 @@ public sealed class CsvReader : DbDataReader
             DateTimeStyles.None, out TimeOnly value)
             ? value
             : throw NotValid(ordinal, nameof(TimeOnly));
+    }
+#else
+    /// <summary>The date or the time of day of the runtime, which this build knows by its name.</summary>
+    private T GetDateOrTime<T>(int ordinal)
+    {
+        string text = Decode(Typed(ordinal, typeof(T).Name), ordinal);
+
+        try
+        {
+            return Conversions.Parse<T>(text);
+        }
+        catch (FormatException)
+        {
+            throw NotValid(ordinal, typeof(T).Name);
+        }
     }
 #endif
 
@@ -1126,8 +1148,8 @@ public sealed class CsvReader : DbDataReader
         return new CsvParser(utf8, true, delimiter, []);
     }
 
-    /// <summary>The checks of the options that do not need the stream: the delimiter as a byte, and the column names.</summary>
-    private static (byte Delimiter, IReadOnlyList<string>? Columns) Check(CsvOptions options)
+    /// <summary>The checks of the options that need no data, the same for reading and writing: the delimiter as a byte, and the column names.</summary>
+    internal static (byte Delimiter, IReadOnlyList<string>? Columns) Check(CsvOptions options)
     {
         char delimiter = options.Delimiter;
         if (delimiter is not (> '\0' and < (char)128) or '"' or '\r' or '\n')

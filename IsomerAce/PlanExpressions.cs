@@ -24,6 +24,9 @@ namespace IsomerAce;
 /// already being built further out is left unset (a tree cannot recurse),
 /// derived pairs and preserved references do not apply, and a value that
 /// cannot be written as an expression, such as a plain function, is an error.
+/// As in the compiled mapper, an object that only its constructor makes and a
+/// struct for a member that can be null are made only when one of their values is there, and one whose
+/// constructor refuses a value that is null or an empty text is left out (<see cref="GuardedConstruction{TConstructor, TTarget, TMember}"/>).
 /// Conversions are written the way providers translate: a cast between
 /// numbers, <c>ToString()</c> for text.
 /// </remarks>
@@ -61,6 +64,9 @@ internal static class PlanExpressions
             }
         }
 
+        /// <summary>Whether what is built is an object that takes the default of a member's type for a null.</summary>
+        private bool _takesDefaults;
+
         private MemberInitExpression Object(ObjectPlan plan, Expression source)
         {
             if (plan.Collections.Length > 0)
@@ -81,7 +87,9 @@ internal static class PlanExpressions
             {
                 ParameterInfo[] parameters = plan.Constructor.GetParameters();
                 create = Expression.New(plan.Constructor, parameters.Select((parameter, i) =>
-                    Value(plan.Arguments[i], source) ?? Expression.Default(parameter.ParameterType)));
+                    Value(plan.Arguments[i], source) is Expression value
+                        ? Placed(value, plan.Arguments[i], parameter.ParameterType, source)
+                        : Expression.Default(parameter.ParameterType)));
             }
 
             List<MemberBinding> bindings = [];
@@ -90,11 +98,97 @@ internal static class PlanExpressions
             {
                 if (Value(member.Value, source) is Expression value)
                 {
-                    bindings.Add(Expression.Bind(member.Member.Member, value));
+                    bindings.Add(Expression.Bind(member.Member.Member, Placed(value, member.Value, member.Member.Type, source)));
                 }
             }
 
             return Expression.MemberInit(create, bindings);
+        }
+
+        /// <summary>
+        /// An object that is built, as the type of its member: null (or the default) where nothing for it is there,
+        /// for one that a constructor makes and for a struct whose member can be null. Any other value has the type.
+        /// </summary>
+        private static Expression Placed(Expression value, ValuePlan? plan, Type type, Expression source)
+        {
+            if (plan is not BuildPlan { Object: var obj })
+            {
+                return value;
+            }
+
+            Expression made = obj.Arguments.Length > 0 && MayLack(obj) ? Guarded(obj, (MemberInitExpression)value, type, source) : Coerce(value, type);
+
+            return (obj.Arguments.Length > 0 || Nullable.GetUnderlyingType(type) != null) && NothingThere(obj, source) is { } nothing
+                ? Expression.Condition(nothing, Expression.Default(type), made)
+                : made;
+        }
+
+        /// <summary>Whether one of the constructor's arguments has no value, or can be null or an empty text.</summary>
+        private static bool MayLack(ObjectPlan plan)
+            => Array.Exists(plan.Arguments, argument => argument is not ReadPlan read || !read.Value.Type.IsValueType || Nullable.GetUnderlyingType(read.Value.Type) != null);
+
+        /// <summary>The object made by a call, which gives the default where its constructor refuses a null or an empty text.</summary>
+        private static MethodCallExpression Guarded(ObjectPlan plan, MemberInitExpression made, Type type, Expression source)
+        {
+            // A value that is missing is a null, also for a parameter that cannot be one: it is passed the default, and is known as missing.
+            Expression Argument(Expression argument, ValuePlan? value)
+            {
+                Expression none = Expression.Constant(null, typeof(object));
+                Expression boxed = Expression.Convert(argument, typeof(object));
+
+                return value is null ? none
+                    : value is ReadPlan read && Nullable.GetUnderlyingType(read.Value.Type) != null && read.Value.ToExpression(source) is { } loaded
+                        ? Expression.Condition(Expression.Equal(loaded, Expression.Constant(null, loaded.Type)), none, boxed)
+                    : boxed;
+            }
+
+            static Expression Boxed(IEnumerable<Expression> values) => Expression.NewArrayInit(typeof(object), values.Select(value => Expression.Convert(value, typeof(object))));
+
+            Type constructor = Expression.GetDelegateType([.. made.NewExpression.Constructor!.GetParameters().Select(parameter => parameter.ParameterType), made.Type]);
+            MethodInfo method = typeof(GuardedConstruction<,,>).MakeGenericType(constructor, made.Type, type).GetMethod(nameof(GuardedConstruction<Action, object, object>.Make))!;
+            MemberAssignment[] members = [.. made.Bindings.Cast<MemberAssignment>()];
+
+            return Expression.Call(method,
+                Expression.NewArrayInit(typeof(object), made.NewExpression.Arguments.Zip(plan.Arguments, Argument)),
+                Expression.NewArrayInit(typeof(string), members.Select(member => Expression.Constant(member.Member.Name))),
+                Boxed(members.Select(member => member.Expression)));
+        }
+
+        /// <summary>Whether every value of an object is null, as an expression; null where one of them always is there.</summary>
+        private static Expression? NothingThere(ObjectPlan plan, Expression source)
+        {
+            Expression? all = null;
+
+            foreach (ValuePlan? value in plan.Arguments.Concat(plan.Members.Select(member => member.Value)))
+            {
+                Expression? missing;
+
+                switch (value)
+                {
+                    case ReadPlan read:
+                        Expression loaded = read.Value.ToExpression(source) ?? throw read.Value.NoExpression(read.Target);
+                        missing = loaded.Type.IsValueType && Nullable.GetUnderlyingType(loaded.Type) == null
+                            ? null
+                            : Expression.Equal(loaded, Expression.Constant(null, loaded.Type));
+                        break;
+
+                    case BuildPlan build:
+                        missing = NothingThere(build.Object, source);
+                        break;
+
+                    default:
+                        continue;
+                }
+
+                if (missing == null)
+                {
+                    return null;
+                }
+
+                all = all == null ? missing : Expression.AndAlso(all, missing);
+            }
+
+            return all;
         }
 
         /// <summary>The planned value as an expression, or null to leave it unset.</summary>
@@ -106,7 +200,11 @@ internal static class PlanExpressions
                     return Expression.Constant(constant.Value, constant.Type);
 
                 case BuildPlan build:
-                    return Object(build.Object, source);
+                    bool before = _takesDefaults;
+                    _takesDefaults = before || build.Object.Arguments.Length > 0 || build.Object.Target.IsValueType;
+                    MemberInitExpression built = Object(build.Object, source);
+                    _takesDefaults = before;
+                    return built;
 
                 case ReadPlan read:
                     Expression value = read.Value.ToExpression(source) ?? throw read.Value.NoExpression(read.Target);
@@ -138,8 +236,14 @@ internal static class PlanExpressions
             Type fromValue = Nullable.GetUnderlyingType(from) ?? from;
             Type toValue = Nullable.GetUnderlyingType(to) ?? to;
 
+            // The compiled mapper leaves such a member alone; a cast of a null fails.
+            if (_takesDefaults && fromValue != from && toValue == to && IsCast(fromValue, toValue))
+            {
+                return Expression.Convert(Expression.Coalesce(value, Expression.Default(fromValue)), to);
+            }
+
             // T and T?, and what the language converts between: numbers and enums.
-            if (fromValue == toValue || (IsNumberOrEnum(fromValue) && IsNumberOrEnum(toValue)))
+            if (IsCast(fromValue, toValue))
             {
                 return Expression.Convert(value, to);
             }
@@ -221,8 +325,55 @@ internal static class PlanExpressions
         private static Expression Coerce(Expression value, Type to)
             => value.Type == to ? value : Expression.Convert(value, to);
 
+        private static bool IsCast(Type from, Type to) => from == to || (IsNumberOrEnum(from) && IsNumberOrEnum(to));
+
         private static bool IsNumberOrEnum(Type type)
             => type.IsEnum || type == typeof(decimal)
                 || (type.IsPrimitive && type != typeof(bool) && type != typeof(IntPtr) && type != typeof(UIntPtr));
+    }
+}
+
+/// <summary>
+/// Makes, inside a query, an object from prefixed values that only a constructor with parameters makes: the default where
+/// the constructor refuses what it is given and one of the values is null or an empty text, as the compiled mapper has it.
+/// A provider that translates runs it on the values it has fetched. Everything that says what is made is a type: a query is
+/// kept by its shape, and one that holds an object of a class the provider does not know is refused.
+/// </summary>
+/// <typeparam name="TConstructor">A delegate with the parameters of the constructor.</typeparam>
+/// <typeparam name="TTarget">What is made.</typeparam>
+/// <typeparam name="TMember">The type of the member it is for: the target, or the target as a nullable.</typeparam>
+internal static class GuardedConstruction<TConstructor, TTarget, TMember>
+{
+    private static readonly ConstructorInfo Constructor
+        = typeof(TTarget).GetConstructor([.. typeof(TConstructor).GetMethod("Invoke")!.GetParameters().Select(parameter => parameter.ParameterType)])!;
+
+    public static TMember? Make(object?[] arguments, string[] names, object?[] values)
+    {
+        object made;
+
+        try
+        {
+            made = Constructor.Invoke(arguments);
+        }
+        catch (TargetInvocationException) when (Array.Exists(arguments, argument => argument is null or ""))
+        {
+            return default;
+        }
+        catch (TargetInvocationException error) when (error.InnerException != null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error.InnerException).Throw();
+            throw;
+        }
+
+        for (int i = 0; i < names.Length; i++)
+        {
+            foreach (MemberInfo member in typeof(TTarget).GetMember(names[i], BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
+            {
+                (member as PropertyInfo)?.SetValue(made, values[i]);
+                (member as FieldInfo)?.SetValue(made, values[i]);
+            }
+        }
+
+        return (TMember)made;
     }
 }

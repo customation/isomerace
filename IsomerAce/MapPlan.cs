@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations.Schema;
 using System.Reflection;
 
 namespace IsomerAce;
@@ -33,7 +34,10 @@ internal sealed record ReadPlan(SourceValue Value, Type To, string Target, bool 
             && (Nullable.GetUnderlyingType(Value.Type) != null || (!Value.Type.IsValueType && Value.CanBeNull));
 }
 
-/// <summary>An object built from the values named with its member's name in front.</summary>
+/// <summary>
+/// An object built from the values named with its member's name in front: a class, or a struct for a member
+/// that holds one, nullable or not.
+/// </summary>
 internal sealed record BuildPlan(ObjectPlan Object) : ValuePlan;
 
 /// <summary>What tells one object of a class from another: the values of its key members.</summary>
@@ -85,6 +89,12 @@ internal sealed record ObjectPlan(
 
     /// <summary>What tells this object from another; null when nothing does, or nothing needs to.</summary>
     public KeyPlan? Key { get; init; }
+
+    /// <summary>
+    /// For an object built from prefixed values: whether it is left alone, as a whole, where one of its values is of a
+    /// class that has no conversion to its member. Else that is an error.
+    /// </summary>
+    public bool Lenient { get; init; }
 }
 
 internal sealed record MemberPlan(TargetMember Member, ValuePlan Value);
@@ -99,7 +109,13 @@ internal sealed record MemberPlan(TargetMember Member, ValuePlan Value);
 /// takes the source value its names refer to. A member that is an object and
 /// has no value of its own is built from the values named with its name in
 /// front (Customer from CustomerName, CustomerId), up to
-/// <see cref="MaxDepth"/> objects deep. Members without any of these are left alone.
+/// <see cref="MaxDepth"/> objects deep, by the same rules: a class or a struct, and
+/// through its constructor where it has no parameterless one. So is a parameter of a
+/// constructor that nothing else can do for. An object whose constructor takes its members, as a
+/// record's does, is built with the defaults of those that are not there, as one with setters is.
+/// Members without any of these are left alone, and so is an object that cannot be built from the
+/// values that are there: a struct, an object that a constructor with parameters makes and any object
+/// built from the keys of one dictionary is left alone too where a value has no conversion to its member.
 /// <para>
 /// From a source that folds (<see cref="MapSource.Folds"/>), a member that is
 /// a collection of objects is collected: each source item gives one element,
@@ -126,7 +142,12 @@ internal static class Planner
 
         if (source.IsSingle(target))
         {
-            return new SinglePlan(builder.Read(source.Single(target), target, TypeName(target), target));
+            SourceValue single = source.Single(target);
+
+            return new SinglePlan(
+                source.Named is [{ } first, ..] && Equals(first.Value, single) && ValueConversion.Named(first.Name, single.Type, target) is { } named
+                    ? new ReadPlan(single, target, TypeName(target), Boxed: false, named)
+                    : builder.Read(single, target, TypeName(target), target));
         }
 
         if (source.Ordered is { } ordered && IsTuple(target))
@@ -203,6 +224,63 @@ internal static class Planner
     public static ObjectPlan Members(Type target, MapSource source, MapOptions options)
         => new Builder(source, options).Object(target, construct: false);
 
+    /// <summary>A read of a <paramref name="type"/> that is a class and is one value (<see cref="TextTypes.IsWhole"/>), as its text.</summary>
+    public static ReadPlan ReadText(MapSource source, SourceValue value, Type type, string description, Type target)
+        => Read(source, value, type, description, target) with
+        {
+            To = typeof(string),
+            Boxed = false,
+            Conversion = new ValueConversion(ConversionKind.Method, typeof(TextTypes).GetMethod(nameof(TextTypes.Text))!.MakeGenericMethod(type)),
+        };
+
+    /// <summary>
+    /// The parts of the plan for a dictionary on its own (<see cref="MapSources.ForOne"/>) that are objects built from
+    /// the keys with their name in front; null where there are none.
+    /// </summary>
+    /// <param name="target">What is made or filled.</param>
+    /// <param name="source">The source, with the keys the dictionary has.</param>
+    /// <param name="options">What the caller configured.</param>
+    /// <param name="construct">Whether the object is made, as opposed to being there already.</param>
+    public static ObjectPlan? Prefixed(Type target, MapSource source, MapOptions options, bool construct)
+    {
+        ObjectPlan plan = new Builder(source, options).Object(target, construct);
+
+        return Array.Exists(plan.Arguments, argument => argument is BuildPlan) || Array.Exists(plan.Members, member => member.Value is BuildPlan)
+            ? plan
+            : null;
+    }
+
+    /// <summary>
+    /// The members and constructor parameters of <paramref name="target"/> that can be objects built from prefixed
+    /// values: the name such values start with, and the names a value of its own is looked for under. Of a type that is
+    /// its text one with an empty name, as any value can be for it.
+    /// </summary>
+    public static (string Name, string[] Own)[] Prefixes(Type target, MapOptions options)
+        => TextTypes.IsKnown(target) ? [("", [])] : [.. TargetBinding.Members(target).Where(member => !options.Ignored.Contains(member.Name)).Select(member => (member.Name, Own: member.SourceNames, member.Type))
+            .Concat(target.GetConstructors().SelectMany(constructor => constructor.GetParameters()).Select(parameter => (Name: parameter.Name!, Own: new[] { parameter.Name! }, Type: parameter.ParameterType)))
+            .Where(member => !options.Values.ContainsKey(member.Name) && Builder.IsPutTogether(Nullable.GetUnderlyingType(member.Type) ?? member.Type))
+            .Select(member => (member.Name, member.Own))];
+
+    /// <summary>Every name that a value of a member or constructor parameter of <paramref name="target"/> is looked for under.</summary>
+    public static string[] Asked(Type target)
+        => [.. TargetBinding.Members(target).SelectMany(member => member.SourceNames)
+            .Concat(target.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                .SelectMany(constructor => constructor.GetParameters()).Select(parameter => parameter.Name!))
+            .Distinct(StringComparer.Ordinal)];
+
+    /// <summary>How well <paramref name="value"/> can be read as a constructor's <paramref name="parameter"/>: 0 for not at all, 1 by a conversion, 2 as it is.</summary>
+    public static int Fits(ParameterInfo parameter, SourceValue value)
+    {
+        Type wanted = Nullable.GetUnderlyingType(parameter.ParameterType) ?? parameter.ParameterType;
+        Type from = value.As(wanted).Type;
+        return ValueConversion.Find(Nullable.GetUnderlyingType(from) ?? from, wanted).Kind switch
+        {
+            ConversionKind.None => 0,
+            ConversionKind.Assignable when from == (Nullable.GetUnderlyingType(value.Type) ?? value.Type) => 2,
+            _ => 1,
+        };
+    }
+
     private static bool IsTuple(Type type)
         => type.IsValueType && type.FullName!.StartsWith("System.ValueTuple`", StringComparison.Ordinal);
 
@@ -220,16 +298,20 @@ internal static class Planner
             HashSet<string>? left = source.NamesMembers ? new(StringComparer.OrdinalIgnoreCase) : null;
             List<TargetMember> members = Members(target, left).FindAll(member => !options.Ignored.Contains(member.Name));
             HashSet<string> constructed = new(StringComparer.OrdinalIgnoreCase);
-            bool collects = construct && source.Folds && !target.IsValueType;
+
+            // A struct collects as an element, which is put together before it is added. On its own it is a value that nothing adds to.
+            bool collects = construct && source.Folds && (!target.IsValueType || prefix.Length > 0);
             List<CollectionMember> collectable = collects ? Collections(target, left) : [];
             ConstructorInfo? constructorInfo = null;
             ValuePlan?[] arguments = [];
 
             if (construct)
             {
-                List<SourceValue> found = [];
+                List<object> found = [];
+                List<TargetMember> named = [.. members, .. ConstructorMembers(target, left)];
+                ParameterObjects objects = new(this, named, prefix, depth, found);
 
-                TargetConstructor? constructor = TargetBinding.ChooseConstructor(target, [.. members, .. ConstructorMembers(target, left)], names =>
+                TargetConstructor? constructor = TargetBinding.ChooseConstructor(target, named, names =>
                 {
                     if (Own(names, prefix, target) is not SourceValue value)
                     {
@@ -242,29 +324,15 @@ internal static class Planner
 
                     found.Add(value);
                     return found.Count - 1;
-                }, source.Description, left);
+                }, objects.Find, source.Description, byMembers: source.NamesMembers, left, (parameter, index) => Fits(parameter, found[index]));
+
+                objects.PutBack();
 
                 if (constructor != null)
                 {
-                    ParameterInfo[] parameters = constructor.Parameters;
                     constructorInfo = constructor.Constructor;
-                    arguments = new ValuePlan?[parameters.Length];
-
-                    for (int i = 0; i < parameters.Length; i++)
-                    {
-                        if (constructor.SourceIndexes[i] >= 0)
-                        {
-                            SourceValue value = found[constructor.SourceIndexes[i]];
-                            constructed.Add(parameters[i].Name!);
-                            _taken.Add(value);
-                            arguments[i] = ReadMember(value, parameters[i].ParameterType,
-                                $"parameter '{parameters[i].Name}' of {target.Name}", target);
-                        }
-                        else if (TargetBinding.DeclaredDefault(parameters[i]) is { } constant)
-                        {
-                            arguments[i] = new ConstantPlan(constant, parameters[i].ParameterType);
-                        }
-                    }
+                    Build(constructor, found, named, prefix, depth);
+                    arguments = Arguments(constructor, found, constructed, target);
                 }
             }
 
@@ -279,7 +347,7 @@ internal static class Planner
                     continue;
                 }
 
-                if (Own(member.SourceNames, prefix, target) is SourceValue value)
+                if (Own(member.SourceNames, prefix, target) is SourceValue value && !source.Lacks(value))
                 {
                     _taken.Add(value);
                     plans.Add(new MemberPlan(member, ReadMember(value, member.Type, member.Describe(), target)));
@@ -299,6 +367,11 @@ internal static class Planner
                 if (nestedNames.Length > 0 && Nested(member.Type, prefix + nestedNames[0], depth + 1) is ObjectPlan nested)
                 {
                     plans.Add(new MemberPlan(member, new BuildPlan(nested)));
+                }
+                else if (Own(member.SourceNames, prefix, target) is SourceValue asked)
+                {
+                    // The source only finds out when it is read.
+                    plans.Add(new MemberPlan(member, ReadMember(asked, member.Type, member.Describe(), target)));
                 }
                 else
                 {
@@ -326,6 +399,136 @@ internal static class Planner
                 Collections = collections,
                 Key = key,
             };
+        }
+
+        /// <summary>
+        /// Puts an object built from prefixed values in the place of each value the source is known to lack, once the
+        /// parameters that have a value of their own have taken it.
+        /// </summary>
+        private void Build(TargetConstructor constructor, List<object> found, List<TargetMember> members, string prefix, int depth)
+        {
+            int[] lacking = [.. constructor.SourceIndexes.Where(index => index >= 0 && found[index] is SourceValue value && source.Lacks(value))];
+
+            if (lacking.Length == 0)
+            {
+                return;
+            }
+
+            _taken.UnionWith(constructor.SourceIndexes.Where(index => index >= 0 && !lacking.Contains(index)).Select(index => found[index]).OfType<SourceValue>());
+
+            foreach ((ParameterInfo parameter, int index) in constructor.Parameters.Zip(constructor.SourceIndexes, (parameter, index) => (parameter, index)))
+            {
+                TargetMember? member = members.Find(member => string.Equals(member.Name, parameter.Name, StringComparison.OrdinalIgnoreCase));
+                string[] names = member == null ? [parameter.Name!] : OwnNames(member.Member);
+
+                if (lacking.Contains(index) && names.Length > 0 && Nested(parameter.ParameterType, prefix + names[0], depth + 1) is ObjectPlan plan)
+                {
+                    found[index] = plan;
+                }
+            }
+        }
+
+        /// <summary>The values of a constructor's parameters; those that have one are listed in <paramref name="constructed"/>.</summary>
+        /// <param name="constructor">The constructor.</param>
+        /// <param name="found">What its source indexes mean: a <see cref="SourceValue"/> to read, or the <see cref="ObjectPlan"/> of an object to build.</param>
+        /// <param name="constructed">Takes the names of the parameters that have a value.</param>
+        /// <param name="target">The type that is constructed.</param>
+        private ValuePlan?[] Arguments(TargetConstructor constructor, List<object> found, HashSet<string> constructed, Type target)
+        {
+            ParameterInfo[] parameters = constructor.Parameters;
+            ValuePlan?[] arguments = new ValuePlan?[parameters.Length];
+
+            for (int i = 0; i < parameters.Length; i++)
+            {
+                if (constructor.SourceIndexes[i] >= 0)
+                {
+                    constructed.Add(parameters[i].Name!);
+
+                    if (found[constructor.SourceIndexes[i]] is ObjectPlan built)
+                    {
+                        Take(built);
+                        arguments[i] = new BuildPlan(built);
+                    }
+                    else
+                    {
+                        SourceValue value = (SourceValue)found[constructor.SourceIndexes[i]];
+                        _taken.Add(value);
+                        arguments[i] = ReadMember(value, parameters[i].ParameterType, Describe(parameters[i], target), target);
+                    }
+                }
+                else if (TargetBinding.DeclaredDefault(parameters[i]) is { } constant)
+                {
+                    arguments[i] = new ConstantPlan(constant, parameters[i].ParameterType);
+                }
+            }
+
+            return arguments;
+        }
+
+        private static string Describe(ParameterInfo parameter, Type target) => $"parameter '{parameter.Name}' of {target.Name}";
+
+        /// <summary>Marks every value <paramref name="plan"/> reads as taken.</summary>
+        private void Take(ObjectPlan plan)
+        {
+            foreach (ValuePlan? value in plan.Arguments.Concat(plan.Members.Select(member => member.Value)))
+            {
+                switch (value)
+                {
+                    case ReadPlan read:
+                        _taken.Add(read.Value);
+                        break;
+
+                    case BuildPlan build:
+                        Take(build.Object);
+                        break;
+                }
+            }
+        }
+
+        /// <summary>
+        /// The objects the parameters of a type's constructors can be built as, while one of the constructors is
+        /// picked. A constructor that is not picked takes no values: <see cref="PutBack"/> undoes what planning
+        /// its objects took.
+        /// </summary>
+        private sealed class ParameterObjects(
+            Builder builder, List<TargetMember> members, string prefix, int depth, List<object> found)
+        {
+            private readonly Dictionary<(string Name, Type Type), int> _known = [];
+            private SourceValue[]? _before;
+
+            /// <summary>Where the object for a parameter is in the list of what is found, or -1.</summary>
+            public int Find(ParameterInfo parameter)
+            {
+                (string, Type) key = (parameter.Name!.ToUpperInvariant(), parameter.ParameterType);
+
+                if (_known.TryGetValue(key, out int index))
+                {
+                    return index;
+                }
+
+                _before ??= [.. builder._taken];
+                TargetMember? member = members.Find(member => string.Equals(member.Name, parameter.Name, StringComparison.OrdinalIgnoreCase));
+                string[] names = member == null ? [parameter.Name!] : builder.OwnNames(member.Member);
+                index = -1;
+
+                if (names.Length > 0
+                    && builder.Nested(parameter.ParameterType, prefix + names[0], depth + 1) is ObjectPlan plan)
+                {
+                    found.Add(plan);
+                    index = found.Count - 1;
+                }
+
+                return _known[key] = index;
+            }
+
+            public void PutBack()
+            {
+                if (_before != null)
+                {
+                    builder._taken.Clear();
+                    builder._taken.UnionWith(_before);
+                }
+            }
         }
 
         /// <summary>How a source that says so renames and leaves out members; null for the engine's own names.</summary>
@@ -603,48 +806,158 @@ internal static class Planner
         }
 
         /// <summary>
-        /// The plan for an object of <paramref name="type"/> from the values
-        /// whose names start with <paramref name="prefix"/>, or null when
-        /// there are none or the type cannot be built that way.
+        /// The plan for an object from the values whose names start with
+        /// <paramref name="prefix"/>, or null when there are none or it is a
+        /// type that cannot be built from them.
         /// </summary>
-        private ObjectPlan? Nested(Type type, string prefix, int depth)
+        /// <param name="declared">The type of the member or parameter: a class, a struct or a nullable struct.</param>
+        /// <param name="prefix">What the names of the object's values start with.</param>
+        /// <param name="depth">How many objects deep it is.</param>
+        private ObjectPlan? Nested(Type declared, string prefix, int depth)
         {
-            if (!source.HasPrefixedValues || depth > MaxDepth
-                || !SourceBinding.IsObject(type) || type.IsValueType || type.IsAbstract
-                || type.GetConstructor(Type.EmptyTypes) is not ConstructorInfo constructor)
+            Type type = Nullable.GetUnderlyingType(declared) ?? declared;
+
+            if (!source.HasPrefixedValues || depth > MaxDepth || !IsPutTogether(type))
             {
                 return null;
             }
 
+            // The names can be there for something else: a class with setters says so, any other object is then not built.
+            if (!type.IsValueType && type.GetConstructor(Type.EmptyTypes) != null && source is not DictionarySource { IsAlone: true })
+            {
+                return NestedOf(type, prefix, depth);
+            }
+
+            SourceValue[] before = [.. _taken];
+
+            try
+            {
+                return NestedOf(type, prefix, depth) is { } plan ? plan with { Lenient = true } : null;
+            }
+            catch (InvalidOperationException)
+            {
+                _taken.Clear();
+                _taken.UnionWith(before);
+                return null;
+            }
+        }
+
+        /// <summary>As <see cref="Nested"/>, for a <paramref name="type"/> that can be built; throws where a value has no conversion to its member.</summary>
+        private ObjectPlan? NestedOf(Type type, string prefix, int depth)
+        {
+            // A class whose constructors are its own business is not built from the outside.
+            if (!type.IsValueType && type.GetConstructors().Length == 0)
+            {
+                return null;
+            }
+
+            HashSet<string> left = new(StringComparer.OrdinalIgnoreCase);
+            List<TargetMember> members = Inner(TargetBinding.Members(type), left);
+            List<TargetMember> named = [.. members, .. Rename == null ? [] : Inner(TargetBinding.ConstructorOnlyMembers(type), left)];
+            List<object> found = [];
+            ParameterObjects objects = new(this, named, prefix, depth, found);
+
+            int Find(IEnumerable<string> names)
+            {
+                if (Inside(names, prefix, type) is not SourceValue value)
+                {
+                    return -1;
+                }
+
+                found.Add(value);
+                return found.Count - 1;
+            }
+
+            TargetConstructor? constructor = TargetBinding.UsableConstructor(type, named, Find, objects.Find, byMembers: true, left, (parameter, index) => Fits(parameter, found[index]));
+            // A struct needs no constructor for values that its members can be set to.
+            if (constructor == null
+                && TargetBinding.PartlyFilled(type, named, Find, objects.Find, left) is { } part
+                && (!type.IsValueType || TakesMoreThan(members, part)))
+            {
+                constructor = part;
+            }
+
+            objects.PutBack();
+
+            if (constructor == null && !type.IsValueType)
+            {
+                return null;
+            }
+
+            HashSet<string> constructed = new(StringComparer.OrdinalIgnoreCase);
+            ValuePlan?[] arguments = constructor == null ? [] : Arguments(constructor, found, constructed, type);
             List<MemberPlan> plans = [];
 
-            foreach (TargetMember member in TargetBinding.Members(type))
+            foreach (TargetMember member in members)
             {
-                string[] names = OwnNames(member.Member);
-
-                if (names.Length == 0)
+                if (constructed.Contains(member.Name))
                 {
                     continue;
                 }
 
-                string name = prefix + names[0];
-
-                if (Lookup(Prefixed(names, prefix), type) is SourceValue value && !(source.ReadsInOrder && _taken.Contains(value)))
+                if (Inside(member.SourceNames, prefix, type) is SourceValue value)
                 {
                     _taken.Add(value);
                     plans.Add(new MemberPlan(member, ReadMember(value, member.Type, member.Describe(), type)));
                 }
-                else if (Nested(member.Type, name, depth + 1) is ObjectPlan nested)
+                else if (Nested(member.Type, prefix + member.SourceNames[0], depth + 1) is ObjectPlan nested)
                 {
                     plans.Add(new MemberPlan(member, new BuildPlan(nested)));
                 }
             }
 
-            return plans.Count == 0 ? null : new ObjectPlan(type, constructor, [], [.. plans], []);
+            return plans.Count == 0 && constructed.Count == 0
+                ? null
+                : new ObjectPlan(type, constructor?.Constructor, arguments, [.. plans], []);
         }
 
+        /// <summary>As <see cref="Planner.Fits"/>, for what was found for <paramref name="parameter"/>: a value, or an object that is built for it.</summary>
+        private static int Fits(ParameterInfo parameter, object found) => found is SourceValue value ? Planner.Fits(parameter, value) : 2;
+
+        /// <summary>Whether a constructor is given a value that none of <paramref name="members"/>, which can be set, stands for.</summary>
+        private static bool TakesMoreThan(List<TargetMember> members, TargetConstructor constructor)
+            => constructor.Parameters.Zip(constructor.SourceIndexes, (parameter, index) => (parameter.Name, index))
+                .Any(given => given.index >= 0 && !members.Exists(member => string.Equals(member.Name, given.Name, StringComparison.OrdinalIgnoreCase)));
+
+        /// <summary>
+        /// Whether a <paramref name="type"/> has members that values of their own can be given: not a single value, a
+        /// collection or a type that is its text. One that a registered conversion makes from a value is such a type
+        /// too, where there is no value for it to convert.
+        /// </summary>
+        public static bool IsPutTogether(Type type)
+            => !TargetBinding.IsSingleValue(type) && !type.IsAbstract && !TextTypes.IsKnown(type)
+                && Nullable.GetUnderlyingType(type) == null && !typeof(System.Collections.IEnumerable).IsAssignableFrom(type);
+
+        /// <summary>The members of a nested object, each under its own name only; those the source leaves out are put in <paramref name="left"/>.</summary>
+        private List<TargetMember> Inner(List<TargetMember> members, HashSet<string> left)
+        {
+            List<TargetMember> kept = [];
+
+            foreach (TargetMember member in members)
+            {
+                string[] names = OwnNames(member.Member);
+
+                if (names.Length == 0)
+                {
+                    left.Add(member.Name);
+                }
+                else
+                {
+                    kept.Add(member.With(names));
+                }
+            }
+
+            return kept;
+        }
+
+        /// <summary>The value for a member or parameter of a nested object: one that is read once goes to the first that takes it.</summary>
+        private SourceValue? Inside(IEnumerable<string> names, string prefix, Type type)
+            => names.Any() && Lookup(Prefixed(names, prefix), type, inside: true) is SourceValue value && !(source.ReadsInOrder && _taken.Contains(value))
+                ? value
+                : null;
+
         /// <summary>A value configured for one of the names, else the source's own.</summary>
-        private SourceValue? Lookup(IEnumerable<string> names, Type target)
+        private SourceValue? Lookup(IEnumerable<string> names, Type target, bool inside = false)
         {
             foreach (string name in names)
             {
@@ -656,7 +969,7 @@ internal static class Planner
                 }
             }
 
-            return source.Find(names);
+            return inside ? source.FindInside(names) : source.Find(names);
         }
 
         /// <summary>
@@ -748,7 +1061,8 @@ internal static class Planner
 
             throw new InvalidOperationException(
                 $"{target.Name} cannot be built from {source.Description}: {description} has no usable source. "
-                + $"There is no mapping from {from.Name} to {core.Name}.");
+                + $"There is no mapping from {from.Name} to {core.Name}."
+                + (from == typeof(string) && TextTypes.LacksReader(core) ? " " + TextTypes.Advice(core) : string.Empty));
         }
     }
 }

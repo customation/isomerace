@@ -78,6 +78,8 @@ internal sealed class InputKind : SourceKind
 
     public override Func<TSource, TWriter, long> WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table) => throw NotWritten();
 
+    public override WriteAwaited<TSource, TWriter> WriteManyAsync<TSource, TWriter, TName>(WriteTable<TWriter, TName> table) => throw NotWritten();
+
     public override WriteStart<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
         => throw NotWritten();
 

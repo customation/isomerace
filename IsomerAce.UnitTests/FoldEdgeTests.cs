@@ -666,7 +666,7 @@ public sealed class FoldEdgeTests : IDisposable
 
         Assert.Equal(
             "1:-1,10,11|2:-1,12|3:-1",
-            string.Join("|", orders.Select(order => $"{order.Id}:{string.Join(",", order.Lines.Select(line => line.Id))}")));
+            string.Join("|", orders.Select(order => $"{order.Id}:{string.Join(",", order.Lines.Select(line => line.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)))}")));
     }
 
     [Fact]

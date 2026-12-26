@@ -86,6 +86,26 @@ internal readonly record struct ValueConversion(ConversionKind Kind, MethodInfo?
         => new(ConversionKind.Runtime, UnboxMethod.MakeGenericMethod(to));
 
     /// <summary>
+    /// The conversion of the one value a <paramref name="to"/> is made from, which may be nullable, where the value has the name of what a
+    /// constructor of the type takes on its own: as that constructor has it, else as any other value. Null where the
+    /// name says nothing, and where the type of the value has a conversion of its own.
+    /// </summary>
+    public static ValueConversion? Named(string name, Type from, Type to)
+    {
+        Type core = Nullable.GetUnderlyingType(to) ?? to;
+
+        if (!TextTypes.IsKnown(core) || !core.GetConstructors().Any(constructor => constructor.GetParameters() is [{ } only]
+            && string.Equals(only.Name, SourceBinding.Loose(name), StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        return from == typeof(object) ? new(ConversionKind.Runtime, typeof(Conversions).GetMethod(nameof(Conversions.UnboxNamed))!.MakeGenericMethod(to))
+            : from == typeof(string) && !Conversions.HasCustom(from, core) && TextTypes.NumberReader(core) is { } reader ? new(ConversionKind.Method, reader)
+            : null;
+    }
+
+    /// <summary>
     /// Whether a <paramref name="from"/> is a <paramref name="to"/> already. A
     /// value type is never taken as its nullable form here, although
     /// <see cref="Type.IsAssignableFrom"/> says it is one.
@@ -93,6 +113,11 @@ internal readonly record struct ValueConversion(ConversionKind Kind, MethodInfo?
     public static bool IsAssignable(Type from, Type to)
         => from == to || (!to.IsValueType && to.IsAssignableFrom(from));
 
+    /// <summary>Whether a <paramref name="from"/> becomes one value of type <paramref name="to"/>: as it is, by a conversion, or as a value of any class is, when it is read.</summary>
+    public static bool IsKnown(Type from, Type to)
+        => from == typeof(object) || IsAssignable(from, to) || Conversions.Find(Nullable.GetUnderlyingType(from) ?? from, to) != null;
+
     /// <summary>Whether both are objects with members of their own.</summary>
-    public static bool IsObjectPair(Type from, Type to) => SourceBinding.IsObject(from) && SourceBinding.IsObject(to);
+    public static bool IsObjectPair(Type from, Type to)
+        => SourceBinding.IsObject(from) ? SourceBinding.IsObject(to) || TextTypes.HasParts(to) : TextTypes.HasParts(from) && SourceBinding.IsObject(to);
 }

@@ -214,7 +214,9 @@ to it:
   `double`, `decimal`, from a JSON number. `IntPtr`, `UIntPtr` and
   `BigInteger` are read from a number too, and on .NET 8 and later `Half`,
   `Int128` and `UInt128`. A number out of the range of the type, or with a
-  fraction for a whole-number type, is a failure.
+  fraction for a whole-number type, is a failure; a `float`
+  or `double` out of its range is an infinity on .NET 8 and later, and a failure on .NET Framework. A `float` or `double` is the nearest
+  one to the digits, where `JsonSerializer` reads some long numbers one step beside it.
 - `string`, from a JSON string; `char`, from a string of one character.
 - `Guid`, `DateTime` and `DateTimeOffset`, from a string in ISO 8601.
   `TimeSpan` from `[-][d.]hh:mm:ss[.fffffff]`, with no white space around it.
@@ -222,7 +224,10 @@ to it:
   `HH:mm:ss[.fffffff]`, where the seconds may be left out and a number may be
   written with one digit (`12:34`, `1:2:3`), as `JsonSerializer` reads them.
 - `byte[]`, from a string in base64.
-- `Uri` and `Version`, from a string.
+- `Uri` (absolute or relative), `Version`, `IPAddress` and `Rune` (one
+  character), from a string; and a class derived from `Uri` or `IPAddress`, by its own
+  `Parse` or its constructor that takes the text. One derived from `Uri` that has a public
+  parameterless constructor is read from a JSON object as well, as any class.
 - An array, a `List<T>`, a `HashSet<T>` or an interface they implement, from
   a JSON array. `T` is any of these types or an object. A JSON null element is
   null where `T` has a null (a class, a string, a nullable, a list), and a
@@ -231,7 +236,7 @@ to it:
   the source's own method: nested objects to any depth, and a type that
   contains itself (a tree). A value of another kind (`{"address":5}`) is a
   failure, not an object with nothing in it.
-- An enum and a `Dictionary<string, V>`, as below; a `JsonElement` and an
+- An enum and a `Dictionary<K, V>`, as below; a `JsonElement` and an
   `object`, as below that.
 
 A `Nullable<T>` member is read as `T`. A JSON string is never read as a
@@ -272,8 +277,9 @@ accepted, as `Enum` itself does: `{"status":9}` is `(Status)9`.
 
 ### Dictionaries
 
-A `Dictionary<string, V>` member (also as `IDictionary<string, V>` or
-`IReadOnlyDictionary<string, V>`) is read from a JSON object: each property is
+A `Dictionary<K, V>` member (also as `IDictionary<K, V>` or
+`IReadOnlyDictionary<K, V>`) is written and read back into the same entries. With
+`string` keys it is read from a JSON object: each property is
 an entry, under its name as it is, whatever the naming policy. `V` is read by
 the rules above, so it may be a number, a string, an enum, an object, a list,
 a dictionary again, a `JsonElement` or an `object`. A JSON null entry is null
@@ -282,10 +288,33 @@ where `V` has a null (a class, a string, a nullable), is a `JsonElement` of kind
 none (`Dictionary<string, int>`), as a null element of a `List<int>` is. Where a
 key comes twice, the last one is kept.
 
-Only a `Dictionary<string, V>` and the two interfaces above are built: a
-`Dictionary<int, V>` (any other key type), a `SortedDictionary`, a
-`ConcurrentDictionary`, a `Hashtable`, a non-generic `IDictionary` and the
-immutable collections are not read, and fail with
+Keys that have a text are property names too, as `JsonSerializer` writes them where
+it takes such a key (on .NET Framework it writes more digits of a `double`, and on .NET 8
+for an `Int128` or a `UInt128` a text that is no number): every
+number (`BigInteger`, `nint`, `Half` and `Int128` too), `bool`, `char`, `Guid`, an enum (its name),
+`DateTime`, `DateTimeOffset`, `TimeSpan`, `DateOnly`, `TimeOnly`, `Uri`, `Version`,
+`IPAddress` and `Rune`. A key that is none names itself in the error: `The key 'x'
+could not be read as Int32`. Any other key (a record, a tuple) is in an array of
+`{"Key":...,"Value":...}`, and is read back by the rules for its type. An array of that form
+is read for keys that have a text too.
+
+What you say about the type holds for a key: a conversion to text that you register with
+`Mapper.AddConversion` gives the name, and one from text reads it. With one to something
+else than text, or in a target of your own that has a put for the type, the entries are in the
+array, each key written as that says. A `Uri` and a `Version` are always their text.
+
+```csharp
+Mapper.Write(new Dictionary<int, string> { [1] = "a" }, Json.ToText());               // {"1":"a"}
+Mapper<Dictionary<int, string>>.Map(Json.From("""{"1":"a"}"""));                       // the same entries
+Mapper.Write(new Dictionary<(int, int), string> { [(1, 2)] = "a" }, Json.ToText());   // [{"Key":{"Item1":1,"Item2":2},"Value":"a"}]
+```
+
+A key of type `object` or `byte[]` is written so, and does not equal the key that is
+read back: that is a `JsonElement`, or another array.
+
+Only a `Dictionary<K, V>` and the two interfaces above are built: a
+`SortedDictionary`, a `ConcurrentDictionary`, a `Hashtable`, a non-generic
+`IDictionary` and the immutable collections are not read, and fail with
 `InvalidOperationException` ("X has no usable source"), as any type the engine
 has no rule for does.
 
@@ -483,6 +512,7 @@ Each takes a `JsonTarget` as its last argument (`Json.ToText(target)`,
 | `Mapper.WriteAll(items, output)` | A list, a table, a reader or a sequence, as an array. |
 | `Mapper.WriteAllAsync(reader, output, cancellationToken)` | Every remaining row of a reader as an array, without blocking. |
 | `Mapper.WriteAllAsync(asyncItems, output, cancellationToken)` | The items of an async sequence as an array. |
+| `Mapper.WriteAllAsync(items, output, cancellationToken)` | A list, a table, its rows or a source's items as an array, sent on without blocking. |
 
 ```csharp
 Order order = ...;   // Id 7, Customer "Ada", an address, a total of 25.5, two lines
@@ -501,7 +531,7 @@ Mapper.Write(new List<string?> { "a", null }, Json.ToText());  // ["a",null]
 ```
 
 What is written is whatever the engine can read values from: an object, a
-record, a dictionary with string keys, a list, a single value, a `DataRow`, a
+record, a dictionary, a list, a single value, a `DataRow`, a
 `DataTable`, a reader, a CSV file, or a source of your own that lists its
 `Names`. [Writing to targets](targets.md) has the rules.
 
@@ -587,6 +617,22 @@ Mapper.Write(order, Json.ToText(JsonTarget.Web)) == JsonSerializer.Serialize(ord
 
 Where it ends:
 
+- **An `IPAddress` and a `Rune` are their text** (`"10.0.0.1"`, `"x"`), where
+  `JsonSerializer` fails for the first and writes the second as the object of its
+  properties. A value of a class derived from `Uri` or `IPAddress` is the text
+  of that type, and is read back through its constructor that takes the text. For a class
+  without one, the error says to register a conversion. One derived from `Uri` that has a public
+  parameterless constructor is an object of its properties.
+- **`BigInteger`, `nint` and `nuint` are numbers**, with every digit, where
+  `JsonSerializer` writes the first as the object of its properties and fails for the
+  others. A dictionary with keys that `JsonSerializer` refuses is
+  [an array of keys and values](#dictionaries), or an object where the key has a text
+  (`BigInteger`, `nint`, `IPAddress`, `Rune`).
+- **A conversion you register comes first**, both ways: with
+  `AddConversion<IPAddress, string>` or `AddConversion<string, IPAddress>` an address is
+  what the function gives. A `Uri` and a `Version` themselves are always their text.
+- **A type of your own that formats itself is an object** of its properties, as
+  `JsonSerializer` writes it, and is read back from one.
 - **A `float` or `double` that is NaN or infinite** throws an
   `ArgumentException`, as the writer does.
 - **Attributes of System.Text.Json other than `[JsonPropertyName]` and
@@ -606,18 +652,8 @@ Where it ends:
   a virtual property of a base class is not seen through an override that has
   none: `JsonSerializer` then writes both the override's name and the base
   property's name, which a target that gives a member one name cannot do.
-- **Types with no put of their own are written as what they are, not as a
-  number.** `BigInteger` and `nint` are not among the puts above:
-  `BigInteger` is written as the object of its properties
-  (`{"IsPowerOfTwo":false,...}`), which is also what `JsonSerializer` writes
-  for it, and `nint` as a string, where `JsonSerializer` fails. The same holds
-  for a member of these types. A `Half` that is NaN or infinite throws an
-  `ArgumentException`, as a `float` does; `JsonSerializer` fails for it with
-  another exception. A dictionary whose keys
-  are not strings (`int`, `Guid`, an enum, a date) is written as an array of
-  `{"Key":...,"Value":...}`, where `JsonSerializer` writes an object with the
-  keys as text. For any of these, derive a target and register a put
-  ([below](#deriving-a-target)).
+- **A `Half` that is NaN or infinite** throws an `ArgumentException`, as a
+  `float` does; `JsonSerializer` fails for it with another exception.
 - **The options of a writer you make** are its own: with
   `Mapper.Write(item, target.To(utf8JsonWriter))` the names are encoded by the target's
   encoder and the values escaped by the writer's. The forms that make their own
@@ -798,8 +834,8 @@ where the one hook is.
 - **Writing is a `Utf8JsonWriter` driven by that method.** There is no
   converter lookup for each value and no reflection for each item; the names
   are encoded once. `JsonSerializer` does the same job with its own metadata
-  and converters. 1,000 orders with an address and lines each took 302 µs
-  here, 452 µs with `JsonSerializer` and 318 µs with its source generator, and
+  and converters. 1,000 orders with an address and lines each took 281 µs
+  here, 432 µs with `JsonSerializer` and 306 µs with its source generator, and
   nothing was allocated for the write.
 - **Reading text, bytes and streams is a `Utf8JsonReader` driven by the
   compiled method.** No document is built and no member is looked up in an
@@ -807,7 +843,7 @@ where the one hook is.
   name that followed the last one before it is found by its bytes. The
   values are read into locals and the object is built when it is over. From a
   `JsonElement` you already hold, the members are looked up in the element, which
-  is the other way round: 589 µs against 888 µs for
+  is the other way round: 553 µs against 819 µs for
   `JsonSerializer.Deserialize(element)`. For an array in a stream the bytes of
   one element at a time are kept, so memory does not grow with the length of the
   array. A property is looked up by its UTF-8 name, which is made when the

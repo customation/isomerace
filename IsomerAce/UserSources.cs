@@ -85,7 +85,16 @@ internal sealed class UserSource<TItem>(Source<TItem> source, CompileScope scope
         => _names == null ? null : [.. _names.Select((name, index) => (name, Ordered![index]))];
 
     public override bool IsSingle(Type target)
-        => _names == null ? !SourceBinding.IsObject(target) || HandedOn(target) || ConvertsTo(target) : TargetBinding.IsScalar(target);
+        // Of a source that does not say its names every part would be there, so its own read of the type comes first.
+        => (_names == null && TextTypes.HasParts(target) && Makes(target)) || IsOneValue(target, () => Makes(target)) || (_names == null && (!SourceBinding.IsObject(target) || HandedOn(target) || ConvertsTo(target)));
+
+    /// <summary>Whether the first of the values, or without names the item itself, can be read as <paramref name="target"/>.</summary>
+    private bool Makes(Type target)
+        => _names is { Count: 0 }
+            || (_names == null ? [typeof(TItem)] : ((UserValue<TItem>)Ordered![0]).Types).Any(from
+                => ValueConversion.IsKnown(from, target)
+                    || Open(from, target) != null
+                    || source.Converts.Any(convert => convert.From == from && ValueConversion.IsKnown(convert.To, target)));
 
     /// <summary>
     /// Whether the item itself is what <paramref name="target"/> asks for: an interface or an abstract

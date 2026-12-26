@@ -85,9 +85,13 @@ internal sealed class TargetWrites<TWriter, TName>
 
     public void AddElementPut(Type type, Delegate put) => Register(() => _elementPuts = Replace(_elementPuts, type, put));
 
-    public void AddOpenPut(Func<Type, Delegate?> put) => Register(() => _openPuts = [.. _openPuts, put]);
+    public void AddOpenPut(Func<Type, Delegate?> put) => Register(() => _openPuts = Added(_openPuts, put));
 
-    public void AddOpenElementPut(Func<Type, Delegate?> put) => Register(() => _openElementPuts = [.. _openElementPuts, put]);
+    public void AddOpenElementPut(Func<Type, Delegate?> put) => Register(() => _openElementPuts = Added(_openElementPuts, put));
+
+    /// <summary>In the order of registration, but one that is asked last (<see cref="AskedLastAttribute"/>) after all the others.</summary>
+    private static Func<Type, Delegate?>[] Added(Func<Type, Delegate?>[] puts, Func<Type, Delegate?> put)
+        => [.. puts.Append(put).OrderBy(static ask => ask.Method.IsDefined(typeof(AskedLastAttribute), false))];
 
     public void SetPutNull(Action<TWriter, TName> put, bool members)
         => Register(() =>
@@ -218,6 +222,14 @@ internal sealed class TargetWrites<TWriter, TName>
     /// <paramref name="type"/> without loss, or null.
     /// </summary>
     public PutFunction? Lossless(Type type, bool named) => Array.Find(Puts(named), put => Takes(type, put.Type));
+
+    /// <summary>
+    /// The first put, in the order they were registered, for a value of <paramref name="type"/> that is one value although
+    /// it has members: one that takes it without loss, or a <see cref="string"/>'s, which is given its text; else
+    /// the put for <see cref="object"/>. Null when there is none.
+    /// </summary>
+    public PutFunction? Whole(Type type, bool named)
+        => Array.Find(Puts(named), put => put.Type == typeof(string) || Takes(type, put.Type)) ?? Boxed(named);
 
     /// <summary>The put for <see cref="object"/>, which takes any value boxed; or null.</summary>
     public PutFunction? Boxed(bool named) => Exact(typeof(object), named);

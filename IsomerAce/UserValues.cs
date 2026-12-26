@@ -41,6 +41,9 @@ internal sealed class UserValue<TItem> : SourceValue
 
     public override Type Type => _steps.Length > 0 ? _steps[^1].Type : _alternative?.Type ?? _value.Type;
 
+    /// <summary>The types the caller can read the value as: its own, and those of its alternatives.</summary>
+    public IEnumerable<Type> Types => [_value.Type, .. _value.Alternatives.Select(alternative => alternative.Type)];
+
     public override string Description => _value.Description;
 
     public override int Order => _value.Order;
@@ -245,6 +248,12 @@ internal sealed class UserValue<TItem> : SourceValue
             return With(collection);
         }
 
+        // What the caller registered for the two types comes before a way there through another.
+        if (Conversions.HasCustom(own, wanted))
+        {
+            return this;
+        }
+
         foreach ((Type from, Type to, Delegate function) in converts)
         {
             if (from == own
@@ -291,7 +300,7 @@ internal sealed class UserValue<TItem> : SourceValue
         {
             Type entries = typeof(KeyValuePair<,>).MakeGenericType(entry.Key, typeof(TItem));
 
-            return Sequence(own, entries, converts, out Delegate? function, out SequenceForm? form)
+            return Sequence(own, entries, converts, out Delegate? function, out SequenceForm? form) || Opened(own, entries, out function, out form)
                 ? Steps(function, own, form!, TargetOps<TItem>.For(entry.Value).Entries(_source, entry.Key, form!))
                 : null;
         }
@@ -329,6 +338,15 @@ internal sealed class UserValue<TItem> : SourceValue
         }
 
         return false;
+    }
+
+    /// <summary>The sequence of <paramref name="element"/>s an open conversion of the source gives, asked for it as an <see cref="IEnumerable{T}"/>.</summary>
+    private bool Opened(Type own, Type element, out Delegate? function, out SequenceForm? form)
+    {
+        Type sequence = typeof(IEnumerable<>).MakeGenericType(element);
+        function = _source.Open(own, sequence);
+        form = function == null ? null : SequenceForm.Of(sequence, element, held: false);
+        return form != null;
     }
 
     /// <summary>

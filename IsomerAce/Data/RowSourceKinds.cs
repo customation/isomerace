@@ -20,6 +20,8 @@ internal static class RowSourceKinds
         SourceKinds.Add(new TableKind());
         SourceKinds.Add(new RowCollectionKind());
         SourceKinds.Add(new RecordKind());
+        SourceKinds.Add(new RowViewKind());
+        SourceKinds.Add(new ViewKind());
     }
 
     /// <summary>
@@ -58,6 +60,11 @@ internal static class RowSourceKinds
     /// <summary>As <see cref="Adapt"/>, for the function that writes every item and counts them.</summary>
     private static Func<TSource, TWriter, long> AdaptCount<TBase, TSource, TWriter>(Func<TBase, TWriter, long> write)
         => (object)write as Func<TSource, TWriter, long> ?? ((source, writer) => write((TBase)(object)source!, writer));
+
+    /// <summary>As <see cref="AdaptCount"/>, for the function that has what is written sent on between the items.</summary>
+    private static WriteAwaited<TSource, TWriter> AdaptAwaited<TBase, TSource, TWriter>(WriteAwaited<TBase, TWriter> write)
+        => (object)write as WriteAwaited<TSource, TWriter>
+            ?? ((source, writer, written, cancellationToken) => write((TBase)(object)source!, writer, written, cancellationToken));
 
     /// <summary>As <see cref="Adapt"/>, for a function that also takes a cancellation token.</summary>
     private static Func<TSource, CancellationToken, TResult> AdaptAsync<TBase, TSource, TResult>(Func<TBase, CancellationToken, TResult> function)
@@ -169,6 +176,9 @@ internal static class RowSourceKinds
         public override Func<TSource, TWriter, long> WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
             => AdaptCount<DataTable, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).WriteAll);
 
+        public override WriteAwaited<TSource, TWriter> WriteManyAsync<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
+            => AdaptAwaited<DataTable, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).WriteAllAsync);
+
         public override WriteStart<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
             => throw NoMethodForMany("A DataTable");
 
@@ -218,13 +228,98 @@ internal static class RowSourceKinds
         public override Func<TSource, TWriter, long> WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
             => AdaptCount<DataRowCollection, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).WriteAll);
 
+        public override WriteAwaited<TSource, TWriter> WriteManyAsync<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
+            => AdaptAwaited<DataRowCollection, TSource, TWriter>(RowWriters<TWriter, TName>.Of(table).WriteAllAsync);
+
         public override WriteStart<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
             => throw NoMethodForMany("A DataRowCollection");
+
+        public override bool HasShape(object source) => ((DataRowCollection)source).Count > 0;
 
         public override WritePlan WritePlanFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
             => ((DataRowCollection)(object)sample!) is { Count: > 0 } rows
                 ? RowWriters<TWriter, TName>.Of(table).PlanOf(rows[0].Table)
                 : throw new InvalidOperationException("A DataRowCollection has no rows, so its columns are not known.");
+    }
+
+    /// <summary>A row of a view, which is read and written as the record of its values.</summary>
+    private sealed class RowViewKind : SourceKind
+    {
+        public override string Name => "a DataRowView";
+
+        public override bool Handles(Type sourceType) => typeof(DataRowView).IsAssignableFrom(sourceType);
+
+        public override Func<TSource, TTarget> One<TSource, TTarget>()
+            => Adapt<DataRowView, TSource, TTarget>(row =>
+            {
+                ViewRecord record = new(row);
+                return RowMappers<TTarget>.ForRecord(record)(record);
+            });
+
+        public override Action<TSource, TTarget> Fill<TSource, TTarget>()
+            => AdaptFill<DataRowView, TSource, TTarget>((row, target) => RowMappers<TTarget>.Fill(new ViewRecord(row), target));
+
+        public override Func<TSource, TTarget> For<TSource, TTarget>(TSource sample)
+        {
+            Func<IDataRecord, TTarget> map = RowMappers<TTarget>.ForRecord(new ViewRecord((DataRowView)(object)sample!));
+            return Adapt<DataRowView, TSource, TTarget>(row => map(new ViewRecord(row)));
+        }
+
+        public override Action<TSource, TWriter, int> WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
+        {
+            RowWriters<TWriter, TName> writers = RowWriters<TWriter, TName>.Of(table);
+            return AdaptWrite<DataRowView, TSource, TWriter>((row, writer, depth) => writers.Write(row is null ? null : new ViewRecord(row), writer, depth));
+        }
+
+        public override WriteStart<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
+        {
+            Action<IDataRecord, TWriter, int> write = RowWriters<TWriter, TName>.Of(table).RecordFor(new ViewRecord((DataRowView)(object)sample!)).Method;
+            return AdaptStart<DataRowView, TSource, TWriter>(new((row, writer, depth) => write(new ViewRecord(row), writer, depth)));
+        }
+
+        public override WritePlan WritePlanFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
+            => RowWriters<TWriter, TName>.Of(table).PlanOf(new ViewRecord((DataRowView)(object)sample!));
+    }
+
+    /// <summary>A view of a table: the rows it shows, in its order.</summary>
+    private sealed class ViewKind : SourceKind
+    {
+        public override string Name => "a DataView";
+
+        public override bool Handles(Type sourceType) => typeof(DataView).IsAssignableFrom(sourceType);
+
+        public override Func<TSource, TTarget>? One<TSource, TTarget>() => null;
+
+        public override Action<TSource, TTarget>? Fill<TSource, TTarget>() => null;
+
+        public override Func<TSource, List<TTarget>> Many<TSource, TTarget>()
+            => Adapt<DataView, TSource, List<TTarget>>(view => RowMappers<TTarget>.MapAll(new ViewReader(view)));
+
+        public override Func<TSource, IEnumerable<TTarget>> Stream<TSource, TTarget>()
+            => Adapt<DataView, TSource, IEnumerable<TTarget>>(view => RowMappers<TTarget>.Stream(new ViewReader(view)));
+
+        public override Func<TSource, TTarget> For<TSource, TTarget>(TSource sample) => throw NoMethodForMany("A DataView");
+
+        public override Action<TSource, TWriter, int>? WriteOne<TSource, TWriter, TName>(WriteTable<TWriter, TName> table) => null;
+
+        public override Func<TSource, TWriter, long> WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
+        {
+            RowWriters<TWriter, TName> writers = RowWriters<TWriter, TName>.Of(table);
+            return AdaptCount<DataView, TSource, TWriter>((view, writer) => writers.WriteAll(new ViewReader(view), writer));
+        }
+
+        public override WriteAwaited<TSource, TWriter> WriteManyAsync<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
+        {
+            RowWriters<TWriter, TName> writers = RowWriters<TWriter, TName>.Of(table);
+            return AdaptAwaited<DataView, TSource, TWriter>((view, writer, written, cancellationToken)
+                => writers.WriteAllAsync(new ViewReader(view), writer, written, cancellationToken));
+        }
+
+        public override WriteStart<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
+            => throw NoMethodForMany("A DataView");
+
+        public override WritePlan WritePlanFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
+            => RowWriters<TWriter, TName>.Of(table).PlanOf(new ViewReader((DataView)(object)sample!));
     }
 
     /// <summary>Readers, and records that are not readers: the row they are on.</summary>
@@ -360,6 +455,28 @@ internal static class RowSourceKinds
             return AdaptCount<IDataRecord, TSource, TWriter>((record, writer) => record is IDataReader reader
                 ? writers.WriteAll(reader, writer)
                 : throw WriteKinds.OneItem("A data record that is not a reader"));
+        }
+
+        public override WriteAwaited<TSource, TWriter>? WriteManyAsync<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
+        {
+            RowWriters<TWriter, TName> writers = RowWriters<TWriter, TName>.Of(table);
+
+            if (typeof(DbDataReader).IsAssignableFrom(typeof(TSource)))
+            {
+                return AdaptAwaited<DbDataReader, TSource, TWriter>(writers.WriteAllAsync);
+            }
+
+            if (typeof(IDataReader).IsAssignableFrom(typeof(TSource)))
+            {
+                return AdaptAwaited<IDataReader, TSource, TWriter>(writers.WriteAllAsync);
+            }
+
+            // As for WriteMany: a record is moved on where it turns out to be a reader, and one that is a sequence is that sequence.
+            return CollectionMaps.ElementType(typeof(TSource)) != null
+                ? null
+                : AdaptAwaited<IDataRecord, TSource, TWriter>((record, writer, written, cancellationToken) => record is IDataReader reader
+                    ? writers.WriteAllAsync(reader, writer, written, cancellationToken)
+                    : throw WriteKinds.OneItem("A data record that is not a reader"));
         }
 
         public override WriteStart<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)

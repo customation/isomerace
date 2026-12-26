@@ -64,6 +64,13 @@
     <Compile Include="..\IsomerAce\Compatibility\TranscodingStream.cs" Link="Compatibility\TranscodingStream.cs" />
   </ItemGroup>
 
+  <!-- What the tests of the documents compare: the documents, and the code that runs their lines. -->
+  <ItemGroup>
+    <Content Include="..\README.md" Link="Documents\README.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\docs\*.md" Link="Documents\docs\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="CsvWritingDocumentationTests.cs" Link="Documents\CsvWritingDocumentationTests.cs" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>

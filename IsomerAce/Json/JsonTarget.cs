@@ -17,7 +17,7 @@ namespace IsomerAce.Json;
 /// class, the columns of a reader or a table, the entries of a dictionary. The
 /// naming policy changes the names of members and columns; the keys of a
 /// dictionary are data and are written as they are, as <see cref="JsonSerializer"/>
-/// writes them. A member with <c>[JsonPropertyName]</c> is written under exactly that
+/// writes them: a string, or the text of a number, a date, an enum and the other keys that have one. A member with <c>[JsonPropertyName]</c> is written under exactly that
 /// name, and one with <c>[JsonIgnore]</c> is left out.
 /// </para>
 /// <para>
@@ -40,6 +40,7 @@ namespace IsomerAce.Json;
 /// instance and keep it; <see cref="Default"/> and <see cref="Web"/> are ready.
 /// </para>
 /// </remarks>
+[JsonTextKeys]
 public class JsonTarget : Target<Utf8JsonWriter, JsonEncodedText>
 {
     private readonly JsonWriterOptions _options;
@@ -124,13 +125,14 @@ public class JsonTarget : Target<Utf8JsonWriter, JsonEncodedText>
 
     /// <summary>
     /// Lets go of a writer after a failure: what it still holds is dropped, not sent on, so that the
-    /// failure that is thrown is the one that happened and not one of a stream that is gone.
+    /// failure that is thrown is the one that happened and not one of a stream that is gone. Disposing
+    /// flushes where the writer writes to, which it is taken from first: a stream may be one that is only awaited.
     /// </summary>
     internal static void Abandon(Utf8JsonWriter writer)
     {
         try
         {
-            writer.Reset();
+            writer.Reset(Stream.Null);
             writer.Dispose();
         }
         catch (Exception)
@@ -245,8 +247,6 @@ public class JsonTarget : Target<Utf8JsonWriter, JsonEncodedText>
         Put<TimeSpan>(static (writer, name, value) => writer.WriteString(name, Duration(value)));
         Put<byte[]>(static (writer, name, value) => writer.WriteBase64String(name, value));
         Put<char>(static (writer, name, value) => writer.WriteString(name, value.ToString()));
-        Put<Uri>(static (writer, name, value) => writer.WriteString(name, value.OriginalString));
-        Put<Version>(static (writer, name, value) => writer.WriteString(name, value.ToString()));
         Put<JsonElement>(static (writer, name, value) =>
         {
             writer.WritePropertyName(name);
@@ -259,8 +259,6 @@ public class JsonTarget : Target<Utf8JsonWriter, JsonEncodedText>
         PutElement<TimeSpan>(static (writer, value) => writer.WriteStringValue(Duration(value)));
         PutElement<byte[]>(static (writer, value) => writer.WriteBase64StringValue(value));
         PutElement<char>(static (writer, value) => writer.WriteStringValue(value.ToString()));
-        PutElement<Uri>(static (writer, value) => writer.WriteStringValue(value.OriginalString));
-        PutElement<Version>(static (writer, value) => writer.WriteStringValue(value.ToString()));
         PutElement<JsonElement>(static (writer, value) => value.WriteTo(writer));
 
 #if NET
@@ -269,6 +267,10 @@ public class JsonTarget : Target<Utf8JsonWriter, JsonEncodedText>
         PutElement<DateOnly>(static (writer, value) => writer.WriteStringValue(value.ToString("yyyy'-'MM'-'dd", CultureInfo.InvariantCulture)));
         PutElement<TimeOnly>(static (writer, value) => writer.WriteStringValue(Duration(value.ToTimeSpan())));
 #endif
+
+        // An address, a version and the other types that are their text, and what derives from one.
+        Put(JsonTexts.Named);
+        PutElement(JsonTexts.Element);
     }
 
     private void Strings()
@@ -279,4 +281,10 @@ public class JsonTarget : Target<Utf8JsonWriter, JsonEncodedText>
 
     /// <summary>A duration as <see cref="JsonSerializer"/> writes it: the constant format, <c>[-][d.]hh:mm:ss[.fffffff]</c>.</summary>
     private static string Duration(TimeSpan value) => value.ToString("c", CultureInfo.InvariantCulture);
+}
+
+/// <summary>The names a <see cref="JsonTarget"/> gives numbers and dates that are keys: a plus sign is written as it is, as <see cref="JsonSerializer"/> writes it there.</summary>
+internal sealed class JsonTextKeysAttribute : TextKeysAttribute
+{
+    public override object PlainName(string text) => JsonEncodedText.Encode(text, JavaScriptEncoder.UnsafeRelaxedJsonEscaping);
 }

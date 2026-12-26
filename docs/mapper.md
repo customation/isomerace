@@ -29,6 +29,7 @@ Order copy = Mapper<Order>.DeepCopy(order);                               // a d
 string json = Mapper.Write(order, Json.ToText());                         // object to JSON text
 Mapper.WriteAll(orders, Json.To(stream));                                 // a list, a reader or a sequence to a stream
 await Mapper.WriteAllAsync(reader, Json.To(response.Body), cancellationToken);
+Mapper.WriteAll(orders, Csv.ToFile("orders.csv"));                        // a CSV file: a header and a line for each
 List<Order> rows = connection.Query<Order>(sql, new { id });              // the database
 connection.BulkInsert("Product", Csv.File("products.csv"));               // a file into a table
 ```
@@ -39,7 +40,7 @@ connection.BulkInsert("Product", Csv.File("products.csv"));               // a f
 |---|---|---|
 | An object, a record, a struct | `Mapper<OrderDto>.Map(order)` | a list or sequence of them |
 | A dictionary with string keys | `Mapper<Person>.Map(values)` | a list of them, folded |
-| A `DataRow`, the row a reader is on | `Mapper<Customer>.Map(dataRow)` | a `DataTable`, its `Rows`, the remaining rows of a reader |
+| A `DataRow`, a `DataRowView`, the row a reader is on | `Mapper<Customer>.Map(dataRow)` | a `DataTable`, its `Rows`, a `DataView`, the remaining rows of a reader |
 | A source of your own | `Mapper<Summary>.Map(ticket)` once registered, or `Mapper<Summary>.Map(source.Item(line))` | `Mapper<Summary>.MapAll(source.Items(lines))` |
 | JSON: `Json.From(text)`, `Json.From(utf8)`, `Json.From(stream)`, `Json.File(path)` | the one document | the elements of an array |
 | A CSV file: `Csv.File(path)`, `Csv.From(stream)` | the first row | one object per row, or per key where rows are folded |
@@ -160,9 +161,9 @@ The members that have no `T`:
 
 | Member | What it does |
 |---|---|
-| `Write(item, output)` | writes one item to an output: `Json.ToText()`, `Json.ToUtf8()`, `Json.To(stream)`, `target.To(writer)`, or an output of your own |
+| `Write(item, output)` | writes one item to an output: `Json.ToText()`, `Json.ToUtf8()`, `Json.To(stream)`, `Csv.ToText()`, `Csv.ToUtf8()`, `Csv.To(stream)`, `Csv.ToFile(path)`, `target.To(writer)`, or an output of your own |
 | `WriteAll(items, output)` | writes a list, a table, a reader or a sequence as a collection |
-| `WriteAllAsync(items, output, cancellationToken)` | the same without blocking, for a reader or an `IAsyncEnumerable<T>` |
+| `WriteAllAsync(items, output, cancellationToken)` | the same without blocking, for a reader, a sequence of either kind, a table or its rows |
 | `DeepCopy(value)` | a [deep copy](copying.md): `Mapper<T>.DeepCopy(value)` with the type taken from the argument |
 | `AddSource(source)` | registers a [source](sources.md#registration) of your own for an item type |
 | `AddConversion(convert)` | registers a [conversion](rows.md) from one type to another, with or without a value for the call |
@@ -174,7 +175,7 @@ mapped: a method compiled before keeps what it was compiled with.
 ## Inputs and outputs
 
 `Json.From` and `Json.File`, `Csv.File` and `Csv.From`, and a source's `Item` and `Items`, give
-an **input**: data, with what reads it. `Json.ToText`, `Json.ToUtf8`, `Json.To`
+an **input**: data, with what reads it. `Json.ToText`, `Json.ToUtf8`, `Json.To`, `Csv.ToText`, `Csv.ToUtf8`, `Csv.To`, `Csv.ToFile`
 and a target's `To` give an **output**: a place, with what writes to it. Both are
 small values that do nothing until they are handed to `Mapper<T>` or `Mapper`.
 You can make one of your own for a format of your own, written on the same

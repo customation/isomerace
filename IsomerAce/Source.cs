@@ -427,21 +427,26 @@ public abstract class Source<TItem> : IUserFailures
     /// The compiled method that writes an item through <paramref name="target"/> at a depth, with the
     /// form of it that starts a write, which is what <see cref="For{TWriter, TName}"/> gives.
     /// </summary>
-    internal WriteStart<TItem, TWriter> StartFor<TWriter, TName>(Target<TWriter, TName> target)
+    internal WriteStart<TItem, TWriter> StartFor<TWriter, TName>(Target<TWriter, TName> target) => WritesFor(target).Start;
+
+    /// <summary>What <paramref name="target"/> writes of an item.</summary>
+    internal WritePlan PlanFor<TWriter, TName>(Target<TWriter, TName> target) => WritesFor(target).Plan;
+
+    private SourceWrite<TItem, TWriter> WritesFor<TWriter, TName>(Target<TWriter, TName> target)
     {
         if (_writes.TryGetValue(target, out object? made))
         {
-            return (WriteStart<TItem, TWriter>)made;
+            return (SourceWrite<TItem, TWriter>)made;
         }
 
         // Compiled outside the lock: it may take other locks, and two threads that compile it once each make equal methods.
-        WriteStart<TItem, TWriter> write = new(target.ForSource(this));
+        SourceWrite<TItem, TWriter> write = target.ForSource(this);
 
         lock (_writesGate)
         {
             if (_writes.TryGetValue(target, out made))
             {
-                return (WriteStart<TItem, TWriter>)made;
+                return (SourceWrite<TItem, TWriter>)made;
             }
 
             _writes.Add(target, write);

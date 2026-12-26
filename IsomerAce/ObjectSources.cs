@@ -83,6 +83,17 @@ internal static class MapSources
     /// </summary>
     public static MapSource? ForKeys(Type type, string[] keys)
         => DictionarySource.Lookup(type) is MethodInfo tryGetValue ? new DictionarySource(type, tryGetValue, keys) : null;
+
+    /// <summary>
+    /// The source for one dictionary on its own that holds <paramref name="keys"/>, which are those an object can be
+    /// built from: a member is asked for as in <see cref="For"/>, by the dictionary itself, and an object that has no
+    /// key of its own is built from the keys with its name in front.
+    /// </summary>
+    /// <param name="type">The dictionary's type.</param>
+    /// <param name="keys">The keys.</param>
+    /// <param name="own">The names the dictionary has a value for, by its own comparer, each with the key it has it under.</param>
+    public static MapSource ForOne(Type type, string[] keys, (string Name, string Key)[] own)
+        => new DictionarySource(type, DictionarySource.Lookup(type)!, keys, own);
 }
 
 /// <summary>
@@ -134,7 +145,7 @@ internal sealed class ObjectSource(Type type) : MapSource
         // A struct that may be missing is an object whose values are missing when it is.
         Type objectType = Nullable.GetUnderlyingType(member.Type) ?? member.Type;
 
-        if (!SourceBinding.IsObject(objectType))
+        if (!SourceBinding.IsObject(objectType) && !TextTypes.HasParts(objectType))
         {
             return null;
         }
@@ -264,6 +275,13 @@ internal sealed class ObjectSource(Type type) : MapSource
     }
 }
 
+/// <summary>A value that is looked for under names when the mapper runs.</summary>
+internal interface INamedValue
+{
+    /// <summary>The names, best first.</summary>
+    string[] Names { get; }
+}
+
 /// <summary>The source argument itself, for targets made by one conversion of it.</summary>
 internal sealed class SelfValue(Type type) : SourceValue
 {
@@ -296,8 +314,22 @@ internal sealed class SelfValue(Type type) : SourceValue
 /// The keys every dictionary is taken to hold, when many of one shape are
 /// mapped together; null when nothing is known until a dictionary is read.
 /// </param>
-internal sealed class DictionarySource(Type type, MethodInfo tryGetValue, string[]? known = null) : MapSource
+/// <param name="own">
+/// Not null where <paramref name="known"/> are keys of one dictionary on its own, which hold what objects can be built
+/// from: a member is then asked for at run time all the same. The names that dictionary has a value for, each with the
+/// key it has it under, which its comparer may take for the name although it is written otherwise.
+/// </param>
+internal sealed class DictionarySource(Type type, MethodInfo tryGetValue, string[]? known = null, (string Name, string Key)[]? own = null) : MapSource
 {
+    /// <summary>What a key of <see cref="_parts"/> adds to <see cref="_found"/>, besides the one that every key adds.</summary>
+    private const long Part = 1L << 32;
+
+    /// <summary>How many keys have been found so far, and in the upper half how many of <see cref="_parts"/>; null where nothing asks.</summary>
+    private LocalBuilder? _found;
+
+    /// <summary>The values that stand for an object that could be built from other keys.</summary>
+    private SourceValue[] _parts = [];
+
     private readonly MethodInfo _tryGetValue = tryGetValue;
     private readonly Type _valueType = tryGetValue.GetParameters()[1].ParameterType.GetElementType()!;
 
@@ -329,7 +361,7 @@ internal sealed class DictionarySource(Type type, MethodInfo tryGetValue, string
 
     /// <summary>The known keys, in the order they were given; null when they are only known when a dictionary is read.</summary>
     public override IReadOnlyList<(string Name, SourceValue Value)>? Named
-        => known == null ? null : _named ??= [.. known.Select(key => (key, (SourceValue)new KeyValue(this, [key])))];
+        => known == null ? null : _named ??= [.. known.Select(key => (key, (SourceValue)new KeyValue(this, [key], key)))];
 
     /// <summary>
     /// With unknown keys every name is a candidate, tried when a dictionary
@@ -343,6 +375,23 @@ internal sealed class DictionarySource(Type type, MethodInfo tryGetValue, string
             return new KeyValue(this, [.. names]);
         }
 
+        if (own != null)
+        {
+            string[] asked = [.. names];
+            return new KeyValue(this, asked, asked.Select(name => Array.Find(own, value => value.Name == name).Key).FirstOrDefault(key => key != null));
+        }
+
+        return FindInside(names);
+    }
+
+    /// <summary>The known key a name refers to: exactly (ignoring case) first, then ignoring underscores.</summary>
+    public override SourceValue? FindInside(IEnumerable<string> names)
+    {
+        if (known == null)
+        {
+            return Find(names);
+        }
+
         // The key as written first, as one dictionary on its own would be asked for it.
         foreach (StringComparison comparison in (ReadOnlySpan<StringComparison>)[StringComparison.Ordinal, StringComparison.OrdinalIgnoreCase])
         {
@@ -350,7 +399,7 @@ internal sealed class DictionarySource(Type type, MethodInfo tryGetValue, string
             {
                 if (Array.Find(known, key => string.Equals(key, name, comparison)) is string key)
                 {
-                    return new KeyValue(this, [key]);
+                    return new KeyValue(this, [key], key);
                 }
             }
         }
@@ -360,7 +409,7 @@ internal sealed class DictionarySource(Type type, MethodInfo tryGetValue, string
             string loose = SourceBinding.Loose(name);
             if (Array.Find(known, key => string.Equals(SourceBinding.Loose(key), loose, StringComparison.OrdinalIgnoreCase)) is string key)
             {
-                return new KeyValue(this, [key]);
+                return new KeyValue(this, [key], key);
             }
         }
 
@@ -368,31 +417,128 @@ internal sealed class DictionarySource(Type type, MethodInfo tryGetValue, string
     }
 
     /// <summary>Only an object is filled key by key; anything else is one conversion of the whole dictionary.</summary>
-    public override bool IsSingle(Type target) => !SourceBinding.IsObject(target);
+    /// <remarks>But a type that is its text, or a number, is made from the known keys as from the columns of a row.</remarks>
+    public override bool IsSingle(Type target)
+        => (!SourceBinding.IsObject(target) && !TextTypes.HasParts(target)) || (IsRow(target) && IsOneValue(target, () => ValueConversion.IsKnown(_valueType, target)));
 
-    public override SourceValue Single(Type target) => new SelfValue(type);
+    public override SourceValue Single(Type target) => SourceBinding.IsObject(target) ? First! : new SelfValue(type);
+
+    private bool IsRow(Type target) => known is { Length: > 0 } && own == null && TextTypes.IsKnown(target);
+
+    /// <summary>The value of the first of the known keys.</summary>
+    public override SourceValue? First => Named is [{ } first, ..] ? first.Value : null;
 
     /// <summary>
     /// With unknown keys every name would seem to have a value, so nothing
-    /// can be told from prefixes. With known keys it can.
+    /// can be told from prefixes: <see cref="PrefixedKeys{TSource, TTarget}"/>
+    /// looks at the keys of one that has more than was asked for. With known keys it can.
     /// </summary>
     public override bool HasPrefixedValues => known != null;
 
-    public override bool Folds => known != null;
+    public override bool Folds => known != null && own == null;
+
+    /// <summary>Whether the known keys are those of one dictionary on its own.</summary>
+    public bool IsAlone => own != null;
+
+    /// <summary>What an object is built from is taken once, as the column of a row is.</summary>
+    public override bool ReadsInOrder => own != null;
+
+    public override bool Lacks(SourceValue value) => own != null && value is KeyValue { Key: null };
 
     public override bool CanBeNull => true;
 
-    private sealed class KeyValue(DictionarySource source, string[] names) : SourceValue
+    /// <summary>Counts the keys that are found from here on, in the method that is emitted.</summary>
+    /// <param name="context">The method.</param>
+    /// <param name="parts">The values that leave nothing to look for in other keys once each of them has its key; none where no values do.</param>
+    public void EmitCountFound(EmitContext context, SourceValue[] parts)
+    {
+        _found = context.IL.DeclareLocal(typeof(long));
+        _parts = parts;
+    }
+
+    /// <summary>Branches to <paramref name="all"/> when every key of the dictionary (argument 1) has been found, or no other key is of use.</summary>
+    public void EmitIfAllFound(EmitContext context, Label all)
+    {
+        ILGenerator il = context.IL;
+
+        if (_parts.Length > 0)
+        {
+            il.Emit(OpCodes.Ldloc, _found!);
+            il.Emit(OpCodes.Ldc_I8, _parts.Length * Part);
+            il.Emit(OpCodes.Bge, all);
+        }
+
+        il.Emit(OpCodes.Ldarg_1);
+        EmitCount(il);
+        il.Emit(OpCodes.Ldloc, _found!);
+        il.Emit(OpCodes.Conv_I4);
+        il.Emit(OpCodes.Beq, all);
+    }
+
+    /// <summary>With the dictionary on the stack: how many keys it has, read directly from the framework's own class; -1 for one of another class that does not say.</summary>
+    private void EmitCount(ILGenerator il)
+    {
+        if (type == typeof(Dictionary<,>).MakeGenericType(typeof(string), _valueType))
+        {
+            il.Emit(OpCodes.Callvirt, type.GetProperty(nameof(ICollection<int>.Count))!.GetMethod!);
+            return;
+        }
+
+        // Every dictionary interface is one of the two.
+        Type counted = type.GetInterfaces().Prepend(type)
+            .First(candidate => candidate.IsGenericType
+                && candidate.GetGenericTypeDefinition() is Type definition
+                && (definition == typeof(ICollection<>) || definition == typeof(IReadOnlyCollection<>))
+                && candidate.GenericTypeArguments[0] is { IsGenericType: true } entry
+                && entry.GetGenericTypeDefinition() == typeof(KeyValuePair<,>)
+                && entry.GenericTypeArguments[0] == typeof(string));
+
+        il.Emit(OpCodes.Call, typeof(DictionarySource)
+            .GetMethod(counted.GetGenericTypeDefinition() == typeof(ICollection<>) ? nameof(CountOf) : nameof(ReadOnlyCountOf))!
+            .MakeGenericMethod(counted.GenericTypeArguments));
+    }
+
+    /// <summary>How many entries a dictionary has; -1 for one that does not say.</summary>
+    public static int CountOf<TEntry>(ICollection<TEntry> dictionary)
+    {
+        try
+        {
+            return dictionary.Count;
+        }
+        catch (Exception)
+        {
+            return -1;
+        }
+    }
+
+    /// <summary>As <see cref="CountOf"/>, for a dictionary that is only read.</summary>
+    public static int ReadOnlyCountOf<TEntry>(IReadOnlyCollection<TEntry> dictionary)
+    {
+        try
+        {
+            return dictionary.Count;
+        }
+        catch (Exception)
+        {
+            return -1;
+        }
+    }
+
+    private sealed class KeyValue(DictionarySource source, string[] names, string? key = null) : SourceValue, INamedValue
     {
         // Two finds of one key give two of these; they are the same value.
         public override bool Equals(object? obj)
-            => obj is KeyValue other && ReferenceEquals(source, other.Source) && names.AsSpan().SequenceEqual(other.Names);
+            => obj is KeyValue other && ReferenceEquals(source, other.Source)
+                && (key != null ? key == other.Key : other.Key == null && names.AsSpan().SequenceEqual(other.Names));
 
-        public override int GetHashCode() => names[0].GetHashCode(StringComparison.Ordinal);
+        public override int GetHashCode() => (key ?? names[0]).GetHashCode(StringComparison.Ordinal);
+
+        /// <summary>The key the value is known to have; null for none.</summary>
+        public string? Key => key;
 
         private DictionarySource Source => source;
 
-        private string[] Names => names;
+        public string[] Names => names;
 
         private LocalBuilder _value = null!;
 
@@ -422,6 +568,14 @@ internal sealed class DictionarySource(Type type, MethodInfo tryGetValue, string
 
             il.Emit(OpCodes.Br, skip);
             il.MarkLabel(found);
+
+            if (source._found is { } count)
+            {
+                il.Emit(OpCodes.Ldloc, count);
+                il.Emit(OpCodes.Ldc_I8, source._parts.Contains(this) ? Part + 1 : 1);
+                il.Emit(OpCodes.Add);
+                il.Emit(OpCodes.Stloc, count);
+            }
 
             if (!Type.IsValueType)
             {

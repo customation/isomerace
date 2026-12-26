@@ -1,14 +1,13 @@
 using System.Buffers;
 using System.Text;
 
-namespace IsomerAce.Json;
+namespace IsomerAce;
 
 /// <summary>
-/// A growing buffer a <see cref="System.Text.Json.Utf8JsonWriter"/> writes to,
-/// kept for the next call on the same thread so that a call does not allocate a
-/// buffer of its own.
+/// A growing buffer of UTF-8 that an output writes to, kept for the next call on
+/// the same thread so that a call does not allocate a buffer of its own.
 /// </summary>
-internal sealed class JsonOutput : IBufferWriter<byte>
+internal sealed class Utf8Buffer : IBufferWriter<byte>
 {
     private const int InitialSize = 4096;
 
@@ -16,17 +15,17 @@ internal sealed class JsonOutput : IBufferWriter<byte>
     private const int KeptSize = 1 << 20;
 
     [ThreadStatic]
-    private static JsonOutput? s_kept;
+    private static Utf8Buffer? s_kept;
 
     private byte[] _buffer = new byte[InitialSize];
     private int _count;
 
     /// <summary>An empty buffer: the one this thread kept, or a new one. Give it back with <see cref="Return"/>.</summary>
-    public static JsonOutput Rent()
+    public static Utf8Buffer Rent()
     {
-        JsonOutput output = s_kept ?? new JsonOutput();
+        Utf8Buffer output = s_kept ?? new Utf8Buffer();
 
-        // Taken out of the slot while in use: a put that writes JSON of its own gets a buffer of its own.
+        // Taken out of the slot while in use: a put that writes something of its own gets a buffer of its own.
         s_kept = null;
         output._count = 0;
         return output;
@@ -40,6 +39,18 @@ internal sealed class JsonOutput : IBufferWriter<byte>
             s_kept = this;
         }
     }
+
+    /// <summary>How many bytes have been written.</summary>
+    public int Count => _count;
+
+    /// <summary>What has been written, where it lies: valid until the next write.</summary>
+    public ArraySegment<byte> Written => new(_buffer, 0, _count);
+
+    /// <summary>The last <paramref name="count"/> bytes written, to change where they lie: valid until the next write.</summary>
+    public Span<byte> Last(int count) => _buffer.AsSpan(_count - count, count);
+
+    /// <summary>Forgets what was written after the first <paramref name="count"/> bytes.</summary>
+    public void Cut(int count) => _count = count;
 
     /// <summary>What has been written, as text.</summary>
     public string Text() => Encoding.UTF8.GetString(_buffer, 0, _count);

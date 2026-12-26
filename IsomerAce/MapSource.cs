@@ -32,11 +32,23 @@ internal abstract class MapSource
     /// <summary>The value the first usable one of <paramref name="names"/> refers to, or null.</summary>
     public abstract SourceValue? Find(IEnumerable<string> names);
 
+    /// <summary>The value for a member of an object that is built from prefixed values, under its full names: as <see cref="Find"/>.</summary>
+    public virtual SourceValue? FindInside(IEnumerable<string> names) => Find(names);
+
+    /// <summary>
+    /// Whether <paramref name="value"/>, which <see cref="Find"/> gave, is known to be missing: the source gives a
+    /// value for every name, and has the key for some. An object can then be built from prefixed values in its place.
+    /// </summary>
+    public virtual bool Lacks(SourceValue value) => false;
+
     /// <summary>
     /// The values in the source's own order, for targets filled by position
     /// (tuples, single values). Null for a source without an order.
     /// </summary>
     public virtual IReadOnlyList<SourceValue>? Ordered => null;
+
+    /// <summary>The value a type that is one value is made from: the first of <see cref="Ordered"/>.</summary>
+    public virtual SourceValue? First => Ordered?[0];
 
     /// <summary>
     /// The values with the names they are written under, in the source's own
@@ -61,6 +73,49 @@ internal abstract class MapSource
 
     /// <summary>The one value a single-value target is made from.</summary>
     public abstract SourceValue Single(Type target);
+
+    /// <summary>
+    /// <see cref="IsSingle"/> for a type that is made from one value (<see cref="TargetBinding.IsOneValue"/>). A
+    /// type that is its text has constructors too, and is built by one from values of its parameters' names where
+    /// more than the one value has such a name (a version from columns named major and minor), or where the
+    /// one value cannot be read as it: an address from the bytes of a column named address.
+    /// </summary>
+    /// <param name="target">What is to be made.</param>
+    /// <param name="converts">Whether the one value can be read as <paramref name="target"/>; asked only for such a type.</param>
+    protected bool IsOneValue(Type target, Func<bool> converts)
+    {
+        if (!TargetBinding.IsOneValue(target))
+        {
+            return false;
+        }
+
+        if ((TargetBinding.IsScalar(target) && !TextTypes.HasParts(target)) || Nullable.GetUnderlyingType(target) != null)
+        {
+            return true;
+        }
+
+        List<SourceValue> found = [];
+        TargetConstructor? constructor = TargetBinding.UsableConstructor(target, [], names =>
+        {
+            if (Find(names) is not { } value)
+            {
+                return -1;
+            }
+
+            found.Add(value);
+            return found.Count - 1;
+        }, null, byMembers: false, null, (parameter, index) => Planner.Fits(parameter, found[index]));
+
+        if (constructor is not { Parameters.Length: > 0 })
+        {
+            return true;
+        }
+
+        SourceValue[] taken = [.. constructor.SourceIndexes.Where(index => index >= 0).Select(index => found[index])];
+        bool fits = constructor.Parameters.Zip(constructor.SourceIndexes, (parameter, index) => index < 0 || Planner.Fits(parameter, found[index]) > 0).All(fit => fit);
+
+        return converts() && !(fits && Array.Exists(taken, value => !Equals(value, First)));
+    }
 
     /// <summary>
     /// Whether a target member that is an object may be built from the values

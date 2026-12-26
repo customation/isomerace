@@ -76,7 +76,7 @@ internal abstract class JsonMemoryOutput<TResult> : JsonWriterOutput<TResult>
 
     protected sealed override TResult Write(Writable<Utf8JsonWriter> items)
     {
-        JsonOutput output = JsonOutput.Rent();
+        Utf8Buffer output = Utf8Buffer.Rent();
 
         try
         {
@@ -105,7 +105,7 @@ internal abstract class JsonMemoryOutput<TResult> : JsonWriterOutput<TResult>
 
     protected sealed override async Task<TResult> WriteAsync(Writable<Utf8JsonWriter> items, CancellationToken cancellationToken)
     {
-        JsonOutput output = JsonOutput.Rent();
+        Utf8Buffer output = Utf8Buffer.Rent();
 
         try
         {
@@ -119,19 +119,19 @@ internal abstract class JsonMemoryOutput<TResult> : JsonWriterOutput<TResult>
     }
 
     /// <summary>What the call gives back of what was written.</summary>
-    protected abstract TResult Result(JsonOutput output);
+    protected abstract TResult Result(Utf8Buffer output);
 }
 
 /// <summary>What <see cref="Json.ToText"/> gives: the JSON as text.</summary>
 internal sealed class JsonTextOutput(JsonTarget target) : JsonMemoryOutput<string>(target)
 {
-    protected override string Result(JsonOutput output) => output.Text();
+    protected override string Result(Utf8Buffer output) => output.Text();
 }
 
 /// <summary>What <see cref="Json.ToUtf8"/> gives: the JSON in UTF-8, in a new array.</summary>
 internal sealed class JsonUtf8Output(JsonTarget target) : JsonMemoryOutput<byte[]>(target)
 {
-    protected override byte[] Result(JsonOutput output) => output.ToArray();
+    protected override byte[] Result(Utf8Buffer output) => output.ToArray();
 }
 
 /// <summary>

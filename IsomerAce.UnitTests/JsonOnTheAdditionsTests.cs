@@ -247,6 +247,26 @@ public sealed class JsonOnTheAdditionsTests
         public IEnumerable<JsonElement>? E { get; set; }
     }
 
+    /// <summary>The minus of many cultures is no hyphen, and the number of a value without a name is formatted in the thread's.</summary>
+    [Theory]
+    [InlineData("nb-NO")]
+    [InlineData("ar-SA")]
+    [InlineData("en-US")]
+    public void AnEnumWithoutANameIsItsNumberInEveryCulture(string culture)
+    {
+        System.Globalization.CultureInfo before = System.Globalization.CultureInfo.CurrentCulture;
+
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo(culture) { NumberFormat = { NegativeSign = culture == "en-US" ? "-" : "\u2212" } };
+            Assert.Equal("-9", Mapper.Write((Signed)(-9), Json.ToText(new Writing(null, enumNames: true))));
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = before;
+        }
+    }
+
     [Fact]
     public void AnEnumWrittenByNameIsWhatTheEnumConverterWrites()
     {

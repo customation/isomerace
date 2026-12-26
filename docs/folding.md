@@ -42,7 +42,8 @@ lines (the left join found none) has an empty list.
   such as `HashSet<T>`. One that the constructor made is used as it is. Arrays
   are not collected.
 - **Records** work as elements and as parents, also when the constructor
-  takes the collection: it is passed empty and filled afterwards.
+  takes the collection: it is passed empty and filled afterwards. **Structs** work
+  as elements.
 - Collections are read up to three deep. Deeper ones are refused, not left empty.
 - From the second row of an order on, only the order's key is read.
 
@@ -119,8 +120,8 @@ List<Order> same = Mapper<Order>.MapAll(dictionaries);         // one order with
   be of any type and is compared as what it is: the number 1 and the text "1"
   are different keys.
 - **One dictionary on its own** (`Mapper<Order>.Map(dictionary)`) is mapped
-  by its own keys as before and collects nothing: only a list says that the
-  dictionaries are alike.
+  by its own keys, [objects inside it](objects.md#from-a-dictionary) included, and
+  collects nothing: only a list says that the dictionaries are alike.
 - **The list must say what it holds:** a `List<OrderRow>`, an array, any
   `IEnumerable<OrderRow>`. A sequence of `object`, or one without an element
   type, has each item mapped on its own.

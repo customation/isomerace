@@ -1,7 +1,6 @@
 #if NETSTANDARD2_0
 using System.Collections.Concurrent;
 using System.Globalization;
-using System.Net;
 using System.Reflection;
 
 namespace IsomerAce;
@@ -15,12 +14,12 @@ namespace IsomerAce;
 internal static class TextParsers
 {
     // These parse with a Parse(string) that takes no format provider.
-    private static readonly Type[] PlainParse = [typeof(bool), typeof(char), typeof(Guid), typeof(IPAddress)];
+    private static readonly Type[] PlainParse = [typeof(bool), typeof(char), typeof(Guid)];
 
     private static readonly ConcurrentDictionary<Type, MethodInfo?> Methods = new();
 
     /// <summary>Whether text can become a <paramref name="type"/> by its own Parse method.</summary>
-    public static bool IsParsable(Type type) => Methods.GetOrAdd(type, Find) != null;
+    public static bool IsParsable(Type type) => type == typeof(IntPtr) || type == typeof(UIntPtr) || Methods.GetOrAdd(type, Find) != null;
 
     /// <summary>Text as a <typeparamref name="T"/>, in the invariant culture.</summary>
     public static T Parse<T>(string text) => TypeParser<T>.Function(text);
@@ -44,16 +43,27 @@ internal static class TextParsers
 
         private static Func<string, T> Create()
         {
-            // The same numbers as newer runtimes give for text too large for the type, and the same negative zero.
+            // The same numbers as newer runtimes give, to the last bit.
             const NumberStyles Style = NumberStyles.Float | NumberStyles.AllowThousands;
             if (typeof(T) == typeof(double))
             {
-                return (Func<string, T>)(object)new Func<string, double>(text => FloatingPointParsing.Parse(text, Style, CultureInfo.InvariantCulture));
+                return (Func<string, T>)(object)new Func<string, double>(text => FloatingPointParsing.Parse(text, Style));
             }
 
             if (typeof(T) == typeof(float))
             {
-                return (Func<string, T>)(object)new Func<string, float>(text => FloatingPointParsing.ParseSingle(text, Style, CultureInfo.InvariantCulture));
+                return (Func<string, T>)(object)new Func<string, float>(text => FloatingPointParsing.ParseSingle(text, Style));
+            }
+
+            // The parsers of the pointer-sized integers came with later runtimes.
+            if (typeof(T) == typeof(IntPtr))
+            {
+                return (Func<string, T>)(object)new Func<string, IntPtr>(text => new IntPtr(long.Parse(text, NumberStyles.Integer, CultureInfo.InvariantCulture)));
+            }
+
+            if (typeof(T) == typeof(UIntPtr))
+            {
+                return (Func<string, T>)(object)new Func<string, UIntPtr>(text => new UIntPtr(ulong.Parse(text, NumberStyles.Integer, CultureInfo.InvariantCulture)));
             }
 
             MethodInfo method = Methods.GetOrAdd(typeof(T), Find)

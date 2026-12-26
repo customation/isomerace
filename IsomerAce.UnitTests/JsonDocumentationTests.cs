@@ -455,6 +455,30 @@ public sealed class JsonDocumentationTests : IDisposable
         Assert.Equal("Property 'opaque' could not be read into Holder.Opaque (Opaque): A JSON object is wanted, and this is a JSON number.", Assert.Throws<DataException>(() => Mapper<Holder>.Map(Json.From("""{"opaque":5}"""))).Message);
     }
 
+    /// <summary>A number of many digits, and one out of range, under "Types".</summary>
+    [Fact]
+    public void AFloatingPointNumberOfManyDigitsOrOutOfRange()
+    {
+        // The middle between 2 to the power of 65, which is the nearest as its last bit is zero, and the number after it.
+        const string middle = "36893488147419107328.0";
+        const string large = "1e999";
+        // Just beyond the largest: the middle between it and the number that would follow.
+        const string beyond = "1.797693134862315808e308";
+        Assert.Equal(Math.Pow(2, 65), Mapper<double>.Map(Json.From(middle)));
+        Assert.Equal(Math.Pow(2, 65), Mapper<double>.Map(JsonDocument.Parse(middle).RootElement));
+        Assert.Equal(1.00000012f, Mapper<float>.Map(Json.From("1.00000017881393432617187499")));
+#if NET
+        Assert.Equal(double.PositiveInfinity, Mapper<double>.Map(Json.From(beyond)));
+        Assert.Equal(double.PositiveInfinity, Mapper<double>.Map(Json.From(large)));
+        Assert.Equal(float.NegativeInfinity, Mapper<float>.Map(Json.From("-" + large)));
+#else
+        Assert.Throws<DataException>(() => Mapper<double>.Map(Json.From(beyond)));
+        Assert.Throws<DataException>(() => Mapper<double>.Map(JsonDocument.Parse(beyond).RootElement));
+        Assert.Throws<DataException>(() => Mapper<double>.Map(Json.From(large)));
+        Assert.Throws<DataException>(() => Mapper<float>.Map(Json.From("-" + large)));
+#endif
+    }
+
     [Fact]
     public void TheLimitsOfWriting()
     {
@@ -466,9 +490,11 @@ public sealed class JsonDocumentationTests : IDisposable
         Assert.Equal("""{"A":1}""", Mapper.Write(new Dictionary<string, int> { ["A"] = 1 }, Json.ToText()));
         Assert.Equal("""{"FirstKey":1,"firstKey":2}""", Mapper.Write(new Dictionary<string, int> { ["FirstKey"] = 1, ["firstKey"] = 2 }, Json.ToText(JsonTarget.Web)));
         Assert.Equal("""{"a\uFFFDb":1}""", Mapper.Write(new Dictionary<string, int> { ["a\ud800b"] = 1 }, Json.ToText()));
-        Assert.Equal("""{"IsPowerOfTwo":false,"IsZero":false,"IsOne":false,"IsEven":true,"Sign":1}""", Mapper.Write(System.Numerics.BigInteger.Parse("123456789012345678901234567890"), Json.ToText()));
-        Assert.Equal("\"5\"", Mapper.Write((nint)5, Json.ToText()));
-        Assert.Equal("""[{"Key":1,"Value":"a"}]""", Mapper.Write(new Dictionary<int, string> { [1] = "a" }, Json.ToText()));
+        Assert.Equal("123456789012345678901234567890", Mapper.Write(System.Numerics.BigInteger.Parse("123456789012345678901234567890"), Json.ToText()));
+        Assert.Equal("5", Mapper.Write((nint)5, Json.ToText()));
+        Assert.Equal("5", Mapper.Write((nuint)5, Json.ToText()));
+        Assert.Equal("""{"1":"a"}""", Mapper.Write(new Dictionary<int, string> { [1] = "a" }, Json.ToText()));
+        Assert.Equal("""[{"Key":{"Item1":1,"Item2":2},"Value":"a"}]""", Mapper.Write(new Dictionary<(int, int), string> { [(1, 2)] = "a" }, Json.ToText()));
 #if NET
         Assert.Equal(JsonSerializer.Serialize((Half)1.5), Mapper.Write((Half)1.5, Json.ToText()));
         Assert.Equal(JsonSerializer.Serialize((Int128)5), Mapper.Write((Int128)5, Json.ToText()));

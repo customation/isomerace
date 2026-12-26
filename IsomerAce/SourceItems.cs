@@ -99,6 +99,9 @@ internal sealed class SourceItemsKind : SourceKind
     public override Func<TSource, TWriter, long> WriteMany<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
         => Writes<TSource, TWriter, TName>(table).Many;
 
+    public override WriteAwaited<TSource, TWriter> WriteManyAsync<TSource, TWriter, TName>(WriteTable<TWriter, TName> table)
+        => Writes<TSource, TWriter, TName>(table).ManyAsync;
+
     public override WriteStart<TSource, TWriter> WriteFor<TSource, TWriter, TName>(WriteTable<TWriter, TName> table, TSource sample)
         => throw new InvalidOperationException("A source's items hold many items. Ask for the method with one of them: source.Item(item).");
 
@@ -144,6 +147,8 @@ internal abstract class ItemsWrites<TSource, TWriter>
 {
     public abstract Func<TSource, TWriter, long> Many { get; }
 
+    public abstract WriteAwaited<TSource, TWriter> ManyAsync { get; }
+
     public abstract WritePlan Plan(TSource sample);
 }
 
@@ -171,7 +176,7 @@ internal sealed class ItemWrites<TItem, TSource, TWriter, TName>(Target<TWriter,
         => (Action<TSource, TWriter, int>)(object)(Action<SourceItem<TItem>, TWriter, int>)((item, writer, depth)
             => item.Source.StartFor(target).Method(item.Item, writer, depth));
 
-    public override WritePlan Plan(TSource sample) => target.PlanFor(((SourceItem<TItem>)(object)sample!).Source);
+    public override WritePlan Plan(TSource sample) => ((SourceItem<TItem>)(object)sample!).Source.PlanFor(target);
 }
 
 internal sealed class ItemsWrites<TItem, TSource, TWriter, TName>(Target<TWriter, TName> target) : ItemsWrites<TSource, TWriter>
@@ -180,5 +185,10 @@ internal sealed class ItemsWrites<TItem, TSource, TWriter, TName>(Target<TWriter
         => (Func<TSource, TWriter, long>)(object)(Func<SourceItems<TItem>, TWriter, long>)((items, writer)
             => target.WriteItems(items.Items, writer, items.Source.StartFor(target).Method));
 
-    public override WritePlan Plan(TSource sample) => target.PlanFor(((SourceItems<TItem>)(object)sample!).Source);
+    public override WriteAwaited<TSource, TWriter> ManyAsync
+        => (WriteAwaited<TSource, TWriter>)(object)(WriteAwaited<SourceItems<TItem>, TWriter>)((items, writer, written, cancellationToken)
+            => target.WriteItemsAsync(
+                Streams.Async(items.Items, cancellationToken), writer, items.Source.StartFor(target).Method, written, cancellationToken));
+
+    public override WritePlan Plan(TSource sample) => ((SourceItems<TItem>)(object)sample!).Source.PlanFor(target);
 }

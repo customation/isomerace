@@ -1,8 +1,12 @@
 using IsomerAce.Data;
 using System.Globalization;
+using System.Numerics;
 using System.Text;
+using System.Text.Json;
 
 namespace IsomerAce.UnitTests;
+
+using Json = IsomerAce.Json.Json;
 
 /// <summary>
 /// Floats and doubles as text and back. Every runtime gives the same value for
@@ -169,6 +173,39 @@ public sealed class FloatingPointTests
         }
     }
 
+    /// <summary>The logarithm of a number just below a power of ten can be rounded to that power: its text has no digit too many for that.</summary>
+    [Fact]
+    public void ANumberBesideAPowerOfTenIsWrittenWithTheDigitsItNeeds()
+    {
+        Assert.Equal("9.999999999999999E-19", Text(Beside(1e-18, -1)));
+        Assert.Equal("9.999999999999995E+124", Text(Beside(1e125, -2)));
+        Assert.Equal("9.999999999999997E+22", Text(Beside(1e23, -1)));
+        Assert.Equal("1E+23", Text(1e23));
+        Assert.Equal("1.0000000000000001E+23", Text(Beside(1e23, 1)));
+        Assert.Equal("999.9999999999999", Text(Beside(1000, -1)));
+        Assert.Equal("1000.0000000000001", Text(Beside(1000, 1)));
+
+        static double Beside(double value, int steps) => BitConverter.Int64BitsToDouble(Bits(value) + steps);
+    }
+
+    /// <summary>The number goes into the buffer as it is made: a string for some, which is a check of its digits.</summary>
+    [Fact]
+    public void AFloatAndADoubleGoIntoCsvWithoutAStringForEach()
+    {
+        const int count = 20_000;
+        Row[] rows = [.. Enumerable.Range(1, count).Select(i => new Row { Double = i / 100.0, Single = i / 7f, Maybe = -i / 4.0 })];
+        long smallest = long.MaxValue;
+
+        for (int i = 0; i < 10; i++)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            Mapper.WriteAll(rows, Csv.To(System.IO.Stream.Null));
+            smallest = Math.Min(smallest, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
+
+        Assert.True(smallest < count * 20L, $"{smallest / (double)count} bytes a row");
+    }
+
     [Fact]
     public void TheTextOfAFloatReadsBackAsTheSameBits()
     {
@@ -194,6 +231,122 @@ public sealed class FloatingPointTests
             float back = Mapper<Numbers>.Map(new NumberTexts { Single = text }).Single;
             Assert.True(Bits(value) == Bits(back), $"{text} read back as {back.ToString("R", Invariant)}");
         }
+    }
+
+    /// <summary>Texts and the numbers nearest to them, among them those that .NET Framework's own parser reads as a neighbour.</summary>
+    private static readonly (string Text, double Double, float Single)[] Nearest =
+    [
+        ("14366010481959329.001", 14366010481959330, 14366010481959329.001f),
+        ("1.8446744073709550592e19", 18446744073709551616.0, 1.8446744073709550592e19f),
+        ("34104026114946.97070312501", 34104026114946.97070312501, 34104026114946.97070312501f),
+        ("31198512218557602.055", 31198512218557604, 31198512218557602.055f),
+        ("9.83190635224E-322", 9.83E-322, 0f),
+        ("9007199254740993", 9007199254740992, 9007199254740992f),
+        ("9007199254740993.0000000000000000000000000001", 9007199254740994, 9007199254740992f),
+        ("9007199254740995", 9007199254740996, 9007199254740996f),
+        ("2.4703282292062327E-324", 0, 0f),
+        ("2.4703282292062328E-324", 5E-324, 0f),
+        ("2.2250738585072011E-308", 2.225073858507201E-308, 0f),
+        ("1.7976931348623157E+308", double.MaxValue, float.PositiveInfinity),
+        ("16777217", 16777217, 16777216f),
+        ("16777217.000000001", 16777217.000000001, 16777218f),
+        ("16777219", 16777219, 16777220f),
+        ("7.0064923216240853E-46", 7.0064923216240853E-46, 0f),
+        ("7.0064923216240863E-46", 7.0064923216240863E-46, 1E-45f),
+        ("3.4028235677973365E+38", 3.4028235677973365E+38, float.MaxValue),
+        ("0.0000000000000000000000000000000000000000000000000001", 1E-52, 0f),
+    ];
+
+    [Fact]
+    public void ANumberIsTheOneNearestToItsDigits()
+    {
+        AssertNearest([.. Nearest.Select(number => (number.Text, number.Double))], [.. Nearest.Select(number => (number.Text, number.Single)).Where(number => !float.IsInfinity(number.Single))]);
+
+        foreach ((string text, double value, _) in Nearest)
+        {
+            Assert.Equal(Bits(value), Bits(Mapper<Dictionary<double, int>>.Map(Json.From($"{{\"{text}\":1}}")).Keys.Single()));
+        }
+
+        Assert.Equal(Power(65), Mapper<Numbers>.Map(new NumberTexts { Double = "36893488147419107328.0" }).Double);
+        Assert.Equal(float.PositiveInfinity, Mapper<Numbers>.Map(new NumberTexts { Single = "3.4028235677973367E+38" }).Single);
+        Assert.Equal(double.PositiveInfinity, Mapper<Numbers>.Map(new NumberTexts { Double = "1.7976931348623159E+308" }).Double);
+    }
+
+    /// <summary>
+    /// The digits of the middle between two numbers read as the one whose last bit is zero, and those of a little more or
+    /// less as the nearer one. The digits are made with whole numbers, and no parser says what is right.
+    /// </summary>
+    [Fact]
+    public void TheMiddleBetweenTwoNumbersIsReadAsTheEvenOne()
+    {
+        Random random = new(20261225);
+        List<(string, double)> doubles = [];
+        List<(string, float)> singles = [];
+
+        for (int i = 0; i < 4000; i++)
+        {
+            long mantissa = (1L << 52) + ((long)random.Next(1 << 26) << 26) + random.Next(1 << 26);
+            int exponent = random.Next(-60, 20);
+            string middle = Middle(mantissa, exponent);
+            doubles.Add((middle, Scaled(mantissa + (mantissa & 1), exponent)));
+            doubles.Add((More(middle), Scaled(mantissa + 1, exponent)));
+            doubles.Add((Less(middle), Scaled(mantissa, exponent)));
+
+            mantissa = (1L << 23) + random.Next(1 << 23);
+            middle = Middle(mantissa, exponent);
+            singles.Add((middle, (float)Scaled(mantissa + (mantissa & 1), exponent)));
+            singles.Add((More(middle), (float)Scaled(mantissa + 1, exponent)));
+            singles.Add((Less(middle), (float)Scaled(mantissa, exponent)));
+        }
+
+        AssertNearest(doubles, singles);
+
+        static double Scaled(long mantissa, int exponent) => mantissa * Math.Pow(2, exponent);
+
+        // (2 mantissa + 1) times 2 to the power of (exponent - 1), which is a whole number or ends in a five.
+        static string Middle(long mantissa, int exponent)
+        {
+            BigInteger value = ((BigInteger)mantissa * 2) + 1;
+            int places = Math.Max(1 - exponent, 0);
+            value = places > 0 ? value * BigInteger.Pow(5, places) : value << (exponent - 1);
+            string digits = value.ToString(Invariant).PadLeft(places + 1, '0');
+            return places > 0 ? digits.Insert(digits.Length - places, ".") : digits;
+        }
+
+        static string More(string middle) => middle + (middle.Contains(".") ? "01" : ".01");
+
+        static string Less(string middle)
+            => middle.Contains(".") ? middle.Substring(0, middle.Length - 1) + "49" : (BigInteger.Parse(middle, Invariant) - 1).ToString(Invariant) + ".9";
+    }
+
+    /// <summary>Every way a text is read gives the same bits: a field of a file, a member that is text, and a number in JSON.</summary>
+    private static void AssertNearest(List<(string Text, double Value)> doubles, List<(string Text, float Value)> singles)
+    {
+        long[] expected = [.. doubles.Select(number => Bits(number.Value))];
+        string json = $"[{string.Join(",", doubles.Select(number => number.Text))}]";
+        using JsonDocument document = JsonDocument.Parse(json);
+        Assert.Equal(expected, Mapper<double>.MapAll(Csv.From(Stream("V\n" + string.Join("\n", doubles.Select(number => number.Text))))).Select(Bits));
+        Assert.Equal(expected, doubles.Select(number => Bits(Mapper<Numbers>.Map(new NumberTexts { Double = number.Text }).Double)));
+        Assert.Equal(expected, doubles.Select(number => Bits(Mapper<Numbers>.Map(new NumberTexts { Double = $" {number.Text} " }).Double)));
+        Assert.Equal(expected, Mapper<List<double>>.Map(Json.From(json)).Select(Bits));
+        Assert.Equal(expected, Mapper<List<double>>.Map(document.RootElement).Select(Bits));
+
+        int[] narrow = [.. singles.Select(number => Bits(number.Value))];
+        json = $"[{string.Join(",", singles.Select(number => number.Text))}]";
+        using JsonDocument other = JsonDocument.Parse(json);
+        Assert.Equal(narrow, Mapper<float>.MapAll(Csv.From(Stream("V\n" + string.Join("\n", singles.Select(number => number.Text))))).Select(Bits));
+        Assert.Equal(narrow, singles.Select(number => Bits(Mapper<Numbers>.Map(new NumberTexts { Single = number.Text }).Single)));
+        Assert.Equal(narrow, Mapper<List<float>>.Map(Json.From(json)).Select(Bits));
+        Assert.Equal(narrow, Mapper<List<float>>.Map(other.RootElement).Select(Bits));
+    }
+
+    [Fact]
+    public void ANegativeZeroInJsonKeepsItsSign()
+    {
+        Assert.Equal(long.MinValue, Bits(Mapper<double>.Map(Json.From("-0"))));
+        Assert.Equal(int.MinValue, Bits(Mapper<float>.Map(Json.From("-0.0"))));
+        using JsonDocument document = JsonDocument.Parse("-0");
+        Assert.Equal(long.MinValue, Bits(Mapper<double>.Map(document.RootElement)));
     }
 
     private enum Reading

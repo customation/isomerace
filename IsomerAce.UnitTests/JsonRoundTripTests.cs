@@ -56,7 +56,11 @@ public sealed class JsonRoundTripTests
 #endif
             )
         {
-            Assert.True(Equals(expected, actual), path + ": " + expected + " != " + actual);
+            // The message is made for a failure alone: a culture need not have a calendar with every date.
+            if (!Equals(expected, actual))
+            {
+                Assert.Fail(path + ": " + expected + " != " + actual);
+            }
         }
         else if (expected is byte[] bytes)
         {

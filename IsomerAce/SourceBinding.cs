@@ -17,8 +17,8 @@ internal static class SourceBinding
 
     /// <summary>
     /// The path on <paramref name="type"/> that <paramref name="name"/> names.
-    /// In order of preference: a member with that name (ignoring case), a
-    /// member with that name ignoring underscores as well, and a flattened
+    /// In order of preference: a member with that name (ignoring case, unless
+    /// one is written the same), a member with that name ignoring underscores as well, and a flattened
     /// path, where <c>CustomerName</c> is member <c>Name</c> of member
     /// <c>Customer</c>. Null when there is none.
     /// </summary>
@@ -28,12 +28,10 @@ internal static class SourceBinding
     {
         List<MemberInfo> members = Readable(type);
 
-        foreach (MemberInfo member in members)
+        if ((members.Find(member => member.Name == name)
+            ?? members.Find(member => string.Equals(member.Name, name, StringComparison.OrdinalIgnoreCase))) is MemberInfo named)
         {
-            if (string.Equals(member.Name, name, StringComparison.OrdinalIgnoreCase))
-            {
-                return new SourcePath([member], TypeOf(member));
-            }
+            return new SourcePath([named], TypeOf(named));
         }
 
         string loose = Loose(name);
@@ -58,7 +56,7 @@ internal static class SourceBinding
 
             if (loose.Length > prefix.Length
                 && loose.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                && IsObject(memberType)
+                && (IsObject(memberType) || TextTypes.HasParts(memberType))
                 && Find(memberType, loose[prefix.Length..], depth + 1) is SourcePath rest)
             {
                 return new SourcePath([member, .. rest.Members], rest.Type);

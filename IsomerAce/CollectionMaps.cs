@@ -77,7 +77,10 @@ internal static class CollectionMaps
         return method == null ? null : (method, fromElement, to.GenericTypeArguments[0]);
     }
 
-    /// <summary>The <c>T</c> of the <see cref="IEnumerable{T}"/> a type is; null for a string or a non-collection.</summary>
+    /// <summary>
+    /// The <c>T</c> of the <see cref="IEnumerable{T}"/> a type is; null for a string, a non-collection and an
+    /// array that is no such sequence: one of more than one dimension, or whose first index is not 0.
+    /// </summary>
     public static Type? ElementType(Type type)
     {
         if (type == typeof(string))
@@ -87,7 +90,8 @@ internal static class CollectionMaps
 
         if (type.IsArray)
         {
-            return type.GetElementType();
+            Type element = type.GetElementType()!;
+            return type == element.MakeArrayType() ? element : null;
         }
 
         foreach (Type implemented in type.IsInterface ? [type, .. type.GetInterfaces()] : type.GetInterfaces())
@@ -542,6 +546,8 @@ internal static class CollectionMaps
     {
         Dictionary<TKey, TTo> result = PreSize(count) is int size and >= 0 ? new(size) : [];
         TKey key = default!;
+
+        // Whether the value of an entry is being read, as opposed to the sequence of them.
         bool read = false;
         bool keyless = false;
 
@@ -564,7 +570,8 @@ internal static class CollectionMaps
         }
         catch (Exception error) when (!keyless && !UserReports.IsReported(error))
         {
-            throw EntryFailure<TTo, TKey>(read, key, error);
+            // A key that cannot be read is named by its own text, and is no failure of the entry before it.
+            throw EntryFailure<TTo, TKey>(read && error is not KeyException, key, error);
         }
         finally
         {
@@ -575,7 +582,7 @@ internal static class CollectionMaps
     }
 
     /// <summary>What a source's dictionary says of an entry that cannot be read: its key and what went wrong.</summary>
-    /// <param name="read">Whether an entry was read at all; if not, the sequence itself failed.</param>
+    /// <param name="read">Whether it is the value of an entry that failed; if not, the sequence itself did.</param>
     /// <param name="key">The key of the entry last read.</param>
     /// <param name="error">What was thrown, and not reported by the source yet.</param>
     private static InvalidOperationException EntryFailure<TTo, TKey>(bool read, TKey key, Exception error)
